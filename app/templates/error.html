@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ code }}{% endblock %}
+{% block body %}
+<div class="login-page">
+  <div class="login-card" style="text-align:center">
+    <div style="font-size:44px;font-weight:700;color:var(--brand);letter-spacing:-.03em">{{ code }}</div>
+    <p style="color:var(--muted);margin:10px 0 22px">{{ message }}</p>
+    <a class="btn btn-primary" href="{{ url_for('dashboard') }}">返回总览</a>
+  </div>
+</div>
+{% endblock %}

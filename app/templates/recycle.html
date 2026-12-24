@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}回收站{% endblock %}
+{% block crumb %}回收站{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>回收站</h1>
+    <div class="sub">通过 SFTP 删除的文件会先进入这里；超过保留天数后由维护任务自动清理。</div>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>待恢复文件</h2>
+    <span class="hint">共 {{ items|length }} 条</span>
+  </div>
+  <div class="card-body">
+    {% if items %}
+    <table class="table">
+      <thead><tr><th>文件名</th><th>原路径</th><th>大小</th><th>删除账号</th><th>删除时间</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for item in items %}
+        <tr>
+          <td><b>{{ item.name }}</b></td>
+          <td class="mono path">{{ item.original_path }}</td>
+          <td>{{ item.size_text }}</td>
+          <td>{{ item.username or '—' }}</td>
+          <td class="mono nowrap">{{ item.created_at }}</td>
+          <td>
+            <div class="table-actions">
+              <form method="post" action="{{ url_for('recycle_restore') }}" class="inline-form"
+                    data-confirm="把「{{ item.name }}」恢复到原路径？原位置已有同名文件时不会覆盖。">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <button class="btn btn-sm" type="submit">恢复</button>
+              </form>
+              <form method="post" action="{{ url_for('recycle_delete') }}" class="inline-form"
+                    data-confirm="永久清除「{{ item.name }}」？此操作不可恢复。">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="item_id" value="{{ item.id }}">
+                <button class="btn btn-sm btn-danger" type="submit">永久清除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>回收站为空</strong>删除文件后会自动出现在这里，便于误删恢复。</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,287 @@
+"""运行装配：数据库初始化、SFTP、Web 管理台与日志。"""
+from __future__ import annotations
+
+import logging
+import os
+import secrets
+import string
+import sys
+import threading
+import time
+from datetime import datetime
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+from . import database as db
+from .config import APP_NAME, APP_VERSION, DATA_DIR, LOG_PATH
+from .monitor import start_samples
+from .security import LoginGuard, hash_password
+from .sftp_server import SFTPServerApp
+from .ftp_server import FTPServerApp
+from .web import create_app
+
+log = logging.getLogger("runtime")
+ADMIN_PASSWORD_FILE = DATA_DIR / "管理员初始密码.txt"
+
+
+def setup_logging() -> None:
+    if logging.getLogger().handlers:
+        return
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s",
+                            datefmt="%Y-%m-%d %H:%M:%S")
+    file_handler = RotatingFileHandler(LOG_PATH, maxBytes=8 * 1024 * 1024, backupCount=5,
+                                       encoding="utf-8")
+    file_handler.setFormatter(fmt)
+    console = logging.StreamHandler()
+    console.setFormatter(fmt)
+    root = logging.getLogger()
+    root.setLevel(logging.INFO)
+    root.addHandler(file_handler)
+    root.addHandler(console)
+    logging.getLogger("paramiko").setLevel(logging.WARNING)
+    logging.getLogger("waitress").setLevel(logging.WARNING)
+
+
+def generate_password(length: int = 14) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def write_admin_password(password: str, note: str = "", username: str = "admin",
+                          https: bool = False) -> Path:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    scheme = "https" if https else "http"
+    content = (
+        f"{APP_NAME} 管理员初始密码\n"
+        f"生成时间：{now}\n"
+        f"管理台地址：{scheme}://127.0.0.1:8080\n"
+        f"管理员账号：{username}\n"
+        f"初始密码：{password}\n"
+        f"InitialPassword: {password}\n"
+        f"{note}\n"
+        "提示：登录后请立即到「管理员密码」页面修改，并删除本文件。\n"
+    )
+    ADMIN_PASSWORD_FILE.write_text(content, encoding="utf-8")
+    try:
+        os.chmod(ADMIN_PASSWORD_FILE, 0o600)
+    except Exception:
+        pass
+    return ADMIN_PASSWORD_FILE
+
+
+def ensure_web_certificate() -> tuple[str, str]:
+    """生成/复用管理台自签证书，返回 (cert, key)。"""
+    cert_path = DATA_DIR / "web_cert.pem"
+    key_path = DATA_DIR / "web_key.pem"
+    if cert_path.exists() and key_path.exists():
+        return str(cert_path), str(key_path)
+    from datetime import timedelta
+    from cryptography import x509
+    from cryptography.x509.oid import NameOID
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "WeishiFTP"),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Weishi Technology"),
+    ])
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(datetime.now() - timedelta(days=1))
+            .not_valid_after(datetime.now() + timedelta(days=820))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost"),
+                                                        x509.IPAddress(__import__("ipaddress").ip_address("127.0.0.1"))]),
+                           critical=False)
+            .sign(key, hashes.SHA256()))
+    key_path.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption()))
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    try:
+        os.chmod(key_path, 0o600)
+    except Exception:
+        pass
+    return str(cert_path), str(key_path)
+
+
+class Runtime:
+    def __init__(self):
+        setup_logging()
+        info = db.init_db()
+        if info.get("created_admin"):
+            created = info["created_admin"]
+            write_admin_password(created["password"], note="首次初始化自动生成")
+            self.initial_password = created["password"]
+        else:
+            self.initial_password = ""
+        self.guard = LoginGuard(
+            lambda: db.get_int_setting("ban_threshold", 5),
+            lambda: db.get_int_setting("ban_minutes", 15),
+            lambda: db.get_int_setting("account_lock_threshold", 8),
+            lambda: db.get_int_setting("account_lock_minutes", 15),
+            scope="sftp",
+        )
+        self.web_guard = LoginGuard(
+            lambda: db.get_int_setting("web_ban_threshold", 5),
+            lambda: db.get_int_setting("web_ban_minutes", 10),
+            lambda: db.get_int_setting("web_account_lock_threshold", 5),
+            lambda: db.get_int_setting("web_account_lock_minutes", 10),
+            scope="web",
+        )
+        self.sftp = SFTPServerApp(self.guard)
+        self.ftp = FTPServerApp(self.guard)
+        self.app = create_app(self.sftp, self.guard, self.web_guard, runtime=self, ftp_app=self.ftp)
+        self.web_server = None
+        self.web_thread: threading.Thread | None = None
+        self._web_lock = threading.Lock()
+        self.web_host = db.get_setting("web_host", "127.0.0.1")
+        self.web_port = db.get_int_setting("web_port", 8080)
+        start_samples()
+        self._maintenance_thread = threading.Thread(target=self._maintenance_loop,
+                                                     name="security-maintenance", daemon=True)
+        self._maintenance_thread.start()
+
+    # ---------------------------------------------------- 服务
+    def start_sftp(self) -> tuple[bool, str]:
+        return self.sftp.start()
+
+    def start_ftp(self) -> tuple[bool, str]:
+        return self.ftp.start()
+
+    def start_services(self) -> list[tuple[str, bool, str]]:
+        """按设置启动 SFTP 与 FTP（FTP 默认关闭，需在管理台开启）。"""
+        results: list[tuple[str, bool, str]] = []
+        ok, msg = self.sftp.start()
+        results.append(("SFTP", ok, msg))
+        if db.get_setting("ftp_enabled", "0") == "1":
+            ok_ftp, msg_ftp = self.ftp.start()
+            results.append(("FTP", ok_ftp, msg_ftp))
+        return results
+
+    def _maintenance_loop(self) -> None:
+        from . import protection
+        while True:
+            time.sleep(3600)
+            try:
+                removed = protection.purge_recycle()
+                if removed:
+                    log.info("回收站自动清理 %s 个过期文件", removed)
+            except Exception:
+                log.exception("回收站维护失败")
+            try:
+                days = db.get_int_setting("log_retention_days", 90)
+                if days > 0:
+                    db.prune_logs(days)
+            except Exception:
+                log.exception("日志保留策略执行失败")
+
+    def stop_sftp(self) -> None:
+        self.sftp.stop()
+
+    def start_web(self, block: bool = False) -> tuple[bool, str]:
+        if self.web_server:
+            return True, "管理台已在运行"
+        https = db.get_setting("web_https", "0") == "1"
+        try:
+            if https:
+                from werkzeug.serving import make_server
+                cert, key = ensure_web_certificate()
+                server = make_server(self.web_host, self.web_port, self.app,
+                                     threaded=True, ssl_context=(cert, key))
+                target = server.serve_forever
+            else:
+                from waitress import create_server
+                server = create_server(self.app, host=self.web_host, port=self.web_port, threads=8)
+                target = server.run
+        except OSError as exc:
+            log.error("管理台启动失败：%s", exc)
+            return False, f"管理台端口监听失败：{exc}"
+        self.web_server = server
+        self.web_thread = threading.Thread(target=target, name="admin-web", daemon=True)
+        self.web_thread.start()
+        log.info("管理台已启动 %s://%s:%s", "https" if https else "http", self.web_host,
+                 self.web_port)
+        return True, "管理台启动成功"
+
+    def stop_web(self) -> None:
+        server = self.web_server
+        thread = self.web_thread
+        self.web_server = None
+        self.web_thread = None
+        if server:
+            try:
+                if hasattr(server, "shutdown"):
+                    server.shutdown()
+                else:
+                    server.close()
+            except Exception:
+                pass
+            try:
+                if hasattr(server, "server_close"):
+                    server.server_close()
+            except Exception:
+                pass
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=3)
+
+    def restart_web_async(self, delay: float = 0.8) -> None:
+        """在响应返回后重启管理台监听，用于切换本机/局域网访问。"""
+        threading.Thread(target=self._restart_web, args=(delay,),
+                         name="admin-web-restart", daemon=True).start()
+
+    def _restart_web(self, delay: float) -> None:
+        time.sleep(max(0.0, delay))
+        with self._web_lock:
+            self.stop_web()
+            self.web_host = db.get_setting("web_host", "127.0.0.1")
+            self.web_port = db.get_int_setting("web_port", 8080)
+            ok, msg = False, ""
+            for attempt in range(3):
+                ok, msg = self.start_web()
+                if ok:
+                    break
+                time.sleep(1.0)
+            if ok:
+                log.info("管理台监听已切换为 %s:%s", self.web_host, self.web_port)
+            else:
+                log.error("管理台监听切换失败：%s", msg)
+
+    def shutdown(self) -> None:
+        self.stop_sftp()
+        try:
+            self.ftp.stop()
+        except Exception:
+            log.exception("停止 FTP 服务失败")
+        self.stop_web()
+        try:
+            db.flush_audit(timeout=3)
+            db.flush_suppressed()
+        except Exception:
+            pass
+
+    def web_url(self) -> str:
+        host = "127.0.0.1" if self.web_host in {"0.0.0.0", "::"} else self.web_host
+        scheme = "https" if db.get_setting("web_https", "0") == "1" else "http"
+        return f"{scheme}://{host}:{self.web_port}"
+
+    def reset_admin(self) -> str:
+        password = generate_password()
+        admin = db.get_primary_admin() or {}
+        username = str(admin.get("username") or "admin")
+        db.update_admin_password(username, hash_password(password))
+        write_admin_password(password, note="通过 --reset-admin 重置", username=username,
+                             https=db.get_setting("web_https", "0") == "1")
+        db.audit("admin_password", username=username, detail="命令行重置管理员密码")
+        return password
+
+    def run_forever(self, stop_event: threading.Event | None = None) -> None:
+        stop_event = stop_event or threading.Event()
+        try:
+            while not stop_event.is_set():
+                stop_event.wait(1)
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.shutdown()

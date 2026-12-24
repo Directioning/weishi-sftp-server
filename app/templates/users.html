@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% from "_macros.html" import perm_chips, empty_state %}
+{% block title %}账号管理{% endblock %}
+{% block crumb %}账号管理{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>账号管理</h1>
+    <div class="sub">账号按组隔离目录；可在组权限基础上单独设置读、写、删或完全控制。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('users_export') }}">导出 CSV</a>
+    <a class="btn" href="{{ url_for('users_import') }}">批量导入</a>
+    <a class="btn btn-primary" href="{{ url_for('user_new') }}">新建账号</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <form method="get" action="{{ url_for('users') }}" class="toolbar">
+      <input type="text" name="q" value="{{ keyword }}" placeholder="搜索账号名或备注" style="width:240px">
+      <button class="btn btn-sm" type="submit">搜索</button>
+      {% if keyword %}<a class="btn btn-ghost btn-sm" href="{{ url_for('users') }}">清除</a>{% endif %}
+    </form>
+    <span class="hint">共 {{ users|length }} 个账号 · 在线 {{ sessions|length }} 个连接</span>
+  </div>
+  <div class="card-body tight">
+    {% if users %}
+    <table class="table users-table">
+      <thead>
+        <tr><th>账号</th><th>账号组 / 目录</th><th>生效权限</th><th>状态</th><th>并发 / IP 白名单</th><th>协议</th><th>备份防护</th><th>最近登录</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+      {% for u in users %}
+        <tr>
+          <td>
+            <strong class="mono">{{ u.username }}</strong>
+            {% if u.note %}<div class="muted">{{ u.note }}</div>{% endif %}
+          </td>
+          <td>
+            {{ u.group_name or '未分组' }}
+            <div class="muted mono path" title="{{ u.root_dir or '' }}">{{ u.root_dir or '—' }}</div>
+          </td>
+          <td>
+            {{ perm_chips(u|eff_perm) }}
+            <div class="muted">
+              {{ '继承「' ~ u.group_name ~ '」' if u.perm_mode == 'inherit' else '自定义（覆盖组权限）' }}
+            </div>
+          </td>
+          <td>
+            <span class="badge {{ 'badge-on' if u.enabled else 'badge-off' }}">{{ '启用' if u.enabled else '停用' }}</span>
+            {% if online_counts.get(u.username) %}
+              <span class="badge badge-read">{{ online_counts[u.username] }} 在线</span>
+            {% endif %}
+          </td>
+          <td>
+            {{ u.max_sessions or '默认' }}
+            <div class="muted mono">{{ u.ip_allowlist or '不限来源 IP' }}</div>
+          </td>
+          <td>
+            {% set protos = u|protocols %}
+            {% if 'SFTP' in protos %}<span class="badge badge-on">SFTP</span>{% endif %}
+            {% if 'FTP' in protos %}<span class="badge badge-read">FTP</span>{% endif %}
+            {% if not protos %}<span class="muted">未开启</span>{% endif %}
+          </td>
+          <td>
+            {% if u.pubkey_only %}<span class="badge badge-read">仅公钥</span>{% endif %}
+            {% if u.deny_delete %}<span class="badge badge-read">禁删</span>{% endif %}
+            {% if u.deny_rename %}<span class="badge badge-read">禁改名</span>{% endif %}
+            {% if u.deny_overwrite %}<span class="badge badge-read">禁覆盖</span>{% endif %}
+            {% if not u.deny_delete and not u.deny_rename and not u.deny_overwrite and not u.pubkey_only %}
+              <span class="muted">未设置</span>
+            {% endif %}
+          </td>
+          <td class="muted">{{ u.last_login or '—' }}</td>
+          <td>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="{{ url_for('user_edit', user_id=u.id) }}">编辑</a>
+              {% if online_counts.get(u.username) %}
+              <form method="post" action="{{ url_for('user_kick', user_id=u.id) }}" class="inline-form">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <button class="btn btn-sm" type="submit">强制下线</button>
+              </form>
+              {% endif %}
+              <form method="post" action="{{ url_for('user_delete', user_id=u.id) }}" class="inline-form"
+                    data-confirm="删除账号「{{ u.username }}」？该账号的在线连接会被立即断开。">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      {{ empty_state('没有匹配的账号', '新建账号，或从 CSV / Excel 批量导入。') }}
+    {% endif %}
+  </div>
+  <div class="card-foot">
+    <span class="hint">密码以 scrypt 加盐哈希存储，任何页面都不会回显明文。</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('users_template') }}">下载导入模板</a>
+  </div>
+</section>
+{% endblock %}

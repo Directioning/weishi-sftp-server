@@ -1,0 +1,86 @@
+/* ---------------- 账号组文件夹选择器（1.6.0） ---------------- */
+.folder-picker{
+  position:fixed;top:0;right:0;bottom:0;left:0;z-index:1200;
+  display:flex;align-items:center;justify-content:center;padding:22px;
+  background:rgba(10,20,35,.46);
+}
+.folder-picker[hidden]{display:none!important}
+.folder-dialog{
+  width:760px;max-width:96vw;height:680px;max-height:90vh;
+  background:#fff;border-radius:14px;box-shadow:0 24px 70px rgba(15,23,42,.32);
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.folder-head{display:flex;align-items:center;justify-content:space-between;padding:15px 20px;border-bottom:1px solid var(--line)}
+.folder-head h2{font-size:15px;color:#273145}
+.folder-close{width:30px;height:30px;border:0;background:transparent;border-radius:7px;font-size:22px;line-height:1;color:#7b8497;cursor:pointer}
+.folder-close:hover{background:#f2f4f9;color:#273145}
+.folder-pathbar{display:flex;align-items:center;gap:9px;padding:12px 20px;border-bottom:1px solid var(--line);background:#fbfcff}
+.folder-path-label{font-size:12.5px;color:#5b6478;white-space:nowrap}
+.folder-pathbar input{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid #dfe3ee;border-radius:8px;background:#fff;font-family:Consolas,"Microsoft YaHei",monospace;font-size:12.5px;color:#3a4356}
+.folder-newbar{display:flex;align-items:center;gap:8px;padding:9px 20px;border-bottom:1px solid #e6ebf4;background:#f6f9ff;flex-wrap:wrap}
+.folder-newbar[hidden]{display:none!important}
+.folder-new-label{font-size:12.5px;color:#4b5563;white-space:nowrap}
+.folder-newbar input{flex:1;min-width:180px;height:32px;padding:0 9px;border:1px solid #ccd6ea;border-radius:7px;background:#fff;font-size:12.5px;color:#30394c;outline:none}
+.folder-newbar input:focus{border-color:#8ea7ec;box-shadow:0 0 0 2px rgba(92,124,220,.14)}
+.folder-new-error{font-size:12px;color:#b91c1c;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-new-error:empty{display:none}
+.folder-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 20px}
+.folder-space-bar{display:flex;align-items:center;gap:8px;margin-top:12px;padding:8px 10px;border:1px solid #e4e8f0;border-radius:8px;background:#fbfcff;font-size:12.5px;color:#3d465a}
+.folder-space-bar.hidden{display:none}
+.folder-space-bar[hidden]{display:none!important}
+.folder-tree-head{font-size:12px;font-weight:600;color:#4b5563;padding:12px 2px 2px;letter-spacing:.02em}
+.vol-badge{display:inline-flex;align-items:center;gap:7px;padding:2px 8px;border-radius:999px;font-size:11.5px;white-space:nowrap;line-height:1.7}
+.vol-badge.ok{color:#08775c;background:#e9f8f2}
+.vol-badge.low{color:#b91c1c;background:#fdecec}
+.vol-dot{width:8px;height:8px;border-radius:50%;background:#10b981;flex:none}
+.vol-badge.low .vol-dot,.folder-space-bar.low .vol-dot{background:#dc2626}
+.folder-space-bar.low{color:#b91c1c;border-color:#f4cccc;background:#fff7f7}
+.folder-space-bar.low .vol-meter span{background:#dc2626}
+.vol-meter{width:64px;height:6px;border-radius:3px;background:#e6eaf2;overflow:hidden;flex:none}
+.vol-meter span{display:block;height:100%;background:#10b981}
+.vol-total{color:#8a93a6;font-size:11px}
+.folder-tree{flex:1;min-height:0;overflow:auto;margin-top:10px;padding:6px 2px;border:1px solid var(--line);border-radius:9px;background:#fff}
+.folder-tree ul{list-style:none;margin:0;padding:0 0 0 20px}
+.tree-row{display:flex;align-items:center;gap:7px;padding:6px 9px;border-radius:6px;cursor:pointer;min-height:30px;outline:none}
+.tree-row:hover{background:#f5f7ff}
+.tree-row.selected{background:#e9edff;box-shadow:inset 0 0 0 1px #c7cff7}
+.tree-row:focus{box-shadow:inset 0 0 0 2px #b9c4fb}
+.tree-toggle{width:18px;height:18px;padding:0;border:0;background:transparent;color:#7a8395;font-size:12px;line-height:18px;text-align:center;cursor:pointer;flex:none;border-radius:3px}
+.tree-toggle:hover{background:#e8ecf7;color:#374151}
+.tree-toggle.leaf{visibility:hidden}
+.tree-ico{width:18px;height:15px;position:relative;background:#d9e2fb;border:1px solid #a9bcf3;border-radius:3px;flex:none;margin-top:2px}
+.tree-ico:before{content:"";position:absolute;left:1px;top:-5px;width:8px;height:5px;background:#d9e2fb;border:1px solid #a9bcf3;border-bottom:0;border-radius:3px 3px 0 0}
+.tree-ico.drive{background:#dceafe;border-color:#9bbdf2}
+.tree-ico.drive:before{background:#dceafe;border-color:#9bbdf2}
+.tree-name{font-size:13px;color:#30394c;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tree-name.drive-name{font-weight:600;font-family:Consolas,"Microsoft YaHei",monospace}
+.tree-spacer{flex:1;min-width:4px}
+.tree-row .vol-badge{flex:none}
+.folder-empty{padding:26px 12px;text-align:center;color:#8a93a6;font-size:13px}
+.folder-foot{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:14px 20px;border-top:1px solid var(--line);background:#fcfdff}
+.folder-status{font-size:12.5px;color:#6b7280;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.folder-status.low{color:#b91c1c}
+.folder-actions{display:flex;gap:9px;flex:none}
+
+@media (max-width:760px){
+  .folder-picker{padding:10px}
+  .folder-dialog{width:100%;height:92vh;max-height:92vh}
+  .folder-path-label{display:none}
+  .folder-new-label{display:none}
+  .folder-newbar input{min-width:0}
+  .folder-foot .folder-status{display:none}
+}
+
+/* 独立浏览页的磁盘容量提示 */
+.drive{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 10px}
+.drive-name{font-weight:700;font-family:Consolas,"Microsoft YaHei",monospace}
+.drive-vol{font-size:11.5px;font-weight:500;color:#4b5563;display:flex;align-items:center;gap:5px}
+.drive-vol.low{color:#b91c1c}
+.drive-vol .vol-dot{width:7px;height:7px}
+.current-volume{margin-top:10px;font-size:12.5px;display:flex;align-items:center;gap:7px}
+.current-volume.low{color:#b91c1c}
+
+/* 表单里的当前目录容量提示 */
+[data-space-hint]{display:flex;align-items:center;gap:6px;min-height:18px}
+[data-space-hint].low{color:#b91c1c}
+[data-space-hint] .vol-dot{width:7px;height:7px}

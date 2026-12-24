@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% from "_macros.html" import perm_chips, empty_state %}
+{% block title %}账号组{% endblock %}
+{% block crumb %}账号组{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>账号组</h1>
+    <div class="sub">每个账号组绑定一个服务器文件夹，组内账号默认继承组的权限。</div>
+  </div>
+  <div class="actions">
+    <a class="btn btn-primary" href="{{ url_for('group_new') }}">新建账号组</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>全部账号组</h2>
+    <span class="hint">共 {{ groups|length }} 个组 · 目录互不越界</span>
+  </div>
+  <div class="card-body tight">
+    {% if groups %}
+    <table class="table">
+      <thead>
+        <tr><th>组名称</th><th>访问文件夹</th><th>默认权限</th><th>空间配额</th><th class="num">账号数</th><th></th></tr>
+      </thead>
+      <tbody>
+      {% for g in groups %}
+        <tr>
+          <td>
+            <strong>{{ g.name }}</strong>
+            {% if g.description %}<div class="muted">{{ g.description }}</div>{% endif %}
+          </td>
+          <td>
+            <div class="path-cell">
+              <span class="mono path" title="{{ g.root_dir }}">{{ g.root_dir }}</span>
+              {% if g.volume %}
+                <span class="disk-space {{ 'low' if g.volume.low else 'ok' }}" title="{{ '磁盘剩余空间低于 10 GB' if g.volume.low else '磁盘剩余空间充足' }}">
+                  <span class="disk-dot"></span><b>{{ g.volume.drive }}</b> 剩余 {{ g.volume.free_text }} / 共 {{ g.volume.total_text }}
+                </span>
+              {% else %}
+                <span class="disk-space unknown"><span class="disk-dot"></span>容量未知</span>
+              {% endif %}
+            </div>
+          </td>
+          <td>{{ perm_chips(g.permissions) }}</td>
+          <td>
+            {% if g.quota_mb %}
+              {{ (g.quota_mb * 1024 * 1024)|filesizeformat }} 上限
+              <div class="muted">已用 {{ g.usage|filesizeformat }}</div>
+            {% else %}
+              <span class="muted">不限制</span>
+            {% endif %}
+          </td>
+          <td class="num">{{ g.user_count }}</td>
+          <td>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="{{ url_for('group_edit', group_id=g.id) }}">编辑</a>
+              <form method="post" action="{{ url_for('group_delete', group_id=g.id) }}" class="inline-form"
+                    data-confirm="删除账号组「{{ g.name }}」？组内账号必须先迁走，服务器文件夹不会被删除。">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      {{ empty_state('还没有账号组', '先创建一个账号组并指定它的访问文件夹，再往里面添加账号。') }}
+    {% endif %}
+  </div>
+  <div class="card-foot">
+    <span class="hint">提示：删除账号组不会删除磁盘文件；如需彻底清理请手动处理文件夹。</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('users') }}">查看账号</a>
+  </div>
+</section>
+{% endblock %}

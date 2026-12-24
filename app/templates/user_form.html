@@ -1,0 +1,174 @@
+{% extends "base.html" %}
+{% block title %}{{ '编辑账号' if user else '新建账号' }}{% endblock %}
+{% block crumb %}账号管理 / {{ '编辑' if user else '新建' }}{% endblock %}
+{% block content %}
+{% set mode = user.perm_mode if user else 'inherit' %}
+{% set custperms = user.permissions if user else 7 %}
+<div class="page-head">
+  <div>
+    <h1>{{ '编辑账号' if user else '新建账号' }}</h1>
+    <div class="sub">账号只能看到所属账号组的文件夹；权限可继承组，也可单独覆盖。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('users') }}">返回列表</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-body">
+    <form method="post" action="{{ url_for('user_save') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="user_id" value="{{ user.id if user else 0 }}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="username">账号名 <span class="req">*</span></label>
+          <input id="username" name="username" type="text" required maxlength="32"
+                 value="{{ user.username if user else '' }}" placeholder="例如：zhangsan"
+                 {{ 'readonly' if user }}>
+          <div class="hint">1-32 位字母、数字、点、下划线或短横线；账号名用于客户端登录（SFTP / FTP 共用）。</div>
+        </div>
+        <div class="field">
+          <label for="password">密码 {% if not user %}<span class="req">*</span>{% endif %}</label>
+          <input id="password" name="password" type="password" autocomplete="new-password"
+                 {{ 'required' if not user }} placeholder="{{ '留空表示不修改密码' if user else '至少 8 位，含字母和数字' }}">
+          <div class="hint">保存时使用 scrypt 加盐哈希，无法从数据库还原明文。</div>
+        </div>
+
+        <div class="field">
+          <label for="group_id">所属账号组 <span class="req">*</span></label>
+          <select id="group_id" name="group_id" required>
+            <option value="">请选择账号组</option>
+            {% for g in groups %}
+              <option value="{{ g.id }}" data-root="{{ g.root_dir }}"
+                {{ 'selected' if user and user.group_id|int == g.id|int }}>{{ g.name }}（{{ g.root_dir }}）</option>
+            {% endfor %}
+          </select>
+          <div class="hint" id="group-root-hint">
+            {% if user and user.root_dir %}当前目录：<span class="path-preview">{{ user.root_dir }}</span>{% endif %}
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="max_sessions">最大并发连接</label>
+          <input id="max_sessions" name="max_sessions" type="number" min="0" max="50"
+                 value="{{ user.max_sessions if user else 0 }}">
+          <div class="hint">0 表示使用系统默认值；超出后新连接会被拒绝。</div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>权限模式</label>
+          <div class="check-row">
+            <label class="check">
+              <input type="radio" name="perm_mode" value="inherit" {{ 'checked' if mode == 'inherit' }}>
+              继承账号组权限{% if user and user.group_permissions is defined and user.group_permissions is not none %}（组当前：{{ user.group_permissions|perm_text }}）{% endif %}
+            </label>
+            <label class="check">
+              <input type="radio" name="perm_mode" value="custom" {{ 'checked' if mode == 'custom' }}>
+              为此账号单独设置
+            </label>
+          </div>
+        </div>
+
+        <div class="field" id="custom-perms" style="grid-column:1/-1;{{ '' if mode == 'custom' else 'display:none' }}">
+          <label>自定义权限</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" id="perm_full" name="full" value="1" {{ 'checked' if custperms == 7 }}> 完全控制</label>
+            <label class="check"><input type="checkbox" name="read" value="1" data-perm-bit {{ 'checked' if custperms|has_bit(1) }}> 读</label>
+            <label class="check"><input type="checkbox" name="write" value="1" data-perm-bit {{ 'checked' if custperms|has_bit(2) }}> 写</label>
+            <label class="check"><input type="checkbox" name="delete" value="1" data-perm-bit {{ 'checked' if custperms|has_bit(4) }}> 删</label>
+          </div>
+          <div class="hint">完全控制 = 读 + 写 + 删；「写」允许上传、修改、建目录；「删」允许删除与重命名。</div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>备份防篡改策略</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" name="deny_delete" value="1" {{ 'checked' if user and user.deny_delete }}> 禁止删除文件/目录</label>
+            <label class="check"><input type="checkbox" name="deny_rename" value="1" {{ 'checked' if user and user.deny_rename }}> 禁止重命名</label>
+            <label class="check"><input type="checkbox" name="deny_overwrite" value="1" {{ 'checked' if user and user.deny_overwrite }}> 禁止覆盖已有文件</label>
+          </div>
+          <div class="hint">
+            备份同步账号建议三项全勾，只允许上传新文件；这样即使同步软件或勒索病毒拿着合法账号，也删不掉、改不掉已有备份。
+            如果 FreeFileSync 等工具依赖“临时文件改名后落盘”，先只勾“禁止删除”和“禁止覆盖”，确认同步正常后再决定是否勾“禁止重命名”。
+          </div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>接入协议</label>
+          {% set protos = user|protocols if user else ['SFTP'] %}
+          <div class="check-row">
+            <label class="check">
+              <input type="checkbox" name="allow_sftp" value="1" id="allow_sftp"
+                     {{ 'checked' if 'SFTP' in protos }}> SFTP（SSH，端口 2222，加密）
+            </label>
+            <label class="check">
+              <input type="checkbox" name="allow_ftp" value="1" id="allow_ftp"
+                     {{ 'checked' if 'FTP' in protos }}> FTP（旧设备兼容，需服务端开启 FTP）
+            </label>
+          </div>
+          <div class="hint">
+            账号只能从勾选的协议登录；两个都不勾无法保存。FTP 默认走 FTPS 加密，明文 FTP 需在系统设置里单独打开。
+            勾选“仅公钥登录”后 FTP 会自动关闭，因为 FTP 不支持公钥。
+          </div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label for="ip_allowlist">IP 白名单（可选）</label>
+          <textarea id="ip_allowlist" name="ip_allowlist" rows="2"
+                    placeholder="例如：192.168.1.0/24, 10.0.0.5">{{ user.ip_allowlist if user else '' }}</textarea>
+          <div class="hint">留空表示不限制来源 IP；支持多个 IP 或 CIDR 网段，用逗号、空格或换行分隔。不匹配的登录会被拒绝并记入审计。</div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label for="public_keys">SSH 公钥（每行一把，可选）</label>
+          <textarea id="public_keys" name="public_keys" rows="4" class="mono"
+                    placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5... user@host">{{ user.public_keys_text if user and user.public_keys_text else '' }}</textarea>
+          <div class="hint">支持 ssh-rsa、ssh-ed25519、ecdsa-sha2-nistp256/384/521。可直接粘贴客户端 ~/.ssh/id_ed25519.pub 的内容。</div>
+          <label class="check" style="font-weight:600;margin-top:8px">
+            <input type="checkbox" name="pubkey_only" id="pubkey_only" value="1" {{ 'checked' if user and user.pubkey_only }}> 仅允许公钥登录（密码登录对该账号失效）
+          </label>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label for="note">备注</label>
+          <input id="note" name="note" type="text" maxlength="100"
+                 value="{{ user.note if user else '' }}" placeholder="例如：外包同事，仅上传对账单">
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label class="check" style="font-weight:600">
+            <input type="checkbox" name="enabled" value="1" {{ 'checked' if not user or user.enabled }}> 启用此账号
+          </label>
+          <div class="hint">停用后立即无法通过任何协议登录，已有连接不会自动断开（可回列表强制下线）。</div>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">保存账号</button>
+        <a class="btn" href="{{ url_for('users') }}">取消</a>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var pubkeyOnly = document.getElementById('pubkey_only');
+  var allowFtp = document.getElementById('allow_ftp');
+  if (!pubkeyOnly || !allowFtp) { return; }
+  function sync() {
+    var label = allowFtp.closest('.check');
+    if (pubkeyOnly.checked) {
+      allowFtp.checked = false;
+      allowFtp.disabled = true;
+      if (label) { label.style.opacity = '.45'; }
+    } else {
+      allowFtp.disabled = false;
+      if (label) { label.style.opacity = ''; }
+    }
+  }
+  pubkeyOnly.addEventListener('change', sync);
+  sync();
+})();
+</script>
+{% endblock %}

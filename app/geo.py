@@ -1,0 +1,145 @@
+"""来源地域 / 来源 IP 白名单过滤：离线 CIDR 列表判定，不依赖在线服务。
+
+三种模式（设置项 geo_mode）：
+- `off` ：不限制；
+- `cn`  ：仅允许中国大陆来源（内置列表）+ 数据目录 `geo_allow.txt` 的追加网段；
+- `ip`  ：仅允许 `geo_allow.txt` 里显式列出的网段，相当于服务级来源白名单。
+
+私网、回环、链路本地永远放行，避免内网客户端与健康检查被误杀。
+判定用「排序区间 + 二分」，单次查询微秒级。
+
+注意：这是降低扫描噪声的手段，不是安全边界；真正的边界应该做在路由器/防火墙上。
+"""
+from __future__ import annotations
+
+import bisect
+import ipaddress
+import threading
+from pathlib import Path
+
+from .config import DATA_DIR, RESOURCE_DIR
+
+# 内置列表可能出现在两个位置：源码运行时 app/data，打包后 data（见 build.spec）
+_CN_CANDIDATES = (
+    RESOURCE_DIR / "data" / "cn_ip_list.txt",
+    Path(__file__).resolve().parent / "data" / "cn_ip_list.txt",
+)
+EXTRA_PATH = DATA_DIR / "geo_allow.txt"
+
+_cache: dict[tuple[str, str], tuple[bool, str]] = {}
+
+
+def _read_cidr_file(path: Path) -> list:
+    nets = []
+    try:
+        with path.open("r", encoding="utf-8-sig", errors="ignore") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                try:
+                    if "/" not in line and "-" in line:
+                        a, b = [p.strip() for p in line.split("-", 1)]
+                        nets.extend(ipaddress.summarize_address_range(
+                            ipaddress.IPv4Address(a), ipaddress.IPv4Address(b)))
+                    else:
+                        nets.append(ipaddress.ip_network(line, strict=False))
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return nets
+
+
+def _to_intervals(nets) -> tuple[list[int], list[int]]:
+    if not nets:
+        return [], []
+    pairs = sorted((int(n.network_address), int(n.broadcast_address))
+                   for n in ipaddress.collapse_addresses(nets))
+    return [p[0] for p in pairs], [p[1] for p in pairs]
+
+
+class GeoFilter:
+    """按 CIDR 列表判断来源是否允许。"""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cn = ([], [])
+        self._extra = ([], [])
+        self._signature: tuple = ()
+        self.error = ""
+
+    # -------------------------------------------------- 加载
+    def reload(self, force: bool = False) -> None:
+        cn_path = next((p for p in _CN_CANDIDATES if p.exists()), None)
+        signature = (
+            str(cn_path) if cn_path else "",
+            cn_path.stat().st_mtime if cn_path else 0,
+            EXTRA_PATH.stat().st_mtime if EXTRA_PATH.exists() else 0,
+        )
+        with self._lock:
+            if not force and signature == self._signature:
+                return
+            cn_nets = _read_cidr_file(cn_path) if cn_path else []
+            extra_nets = _read_cidr_file(EXTRA_PATH) if EXTRA_PATH.exists() else []
+            self._cn = _to_intervals(cn_nets)
+            self._extra = _to_intervals(extra_nets)
+            self._signature = signature
+            self.error = "" if self._cn[0] else "未找到内置 IP 段列表，地域限制将跳过"
+            _cache.clear()
+
+    @staticmethod
+    def _contains(pair: tuple[list[int], list[int]], value: int) -> bool:
+        starts, ends = pair
+        idx = bisect.bisect_right(starts, value) - 1
+        return idx >= 0 and value <= ends[idx]
+
+    # -------------------------------------------------- 判定
+    def allowed(self, ip: str, mode: str = "cn") -> tuple[bool, str]:
+        """返回 (是否允许, 说明)。模式未知或内置列表缺失时放行，避免误锁死现场。"""
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return True, ""
+        if addr.is_loopback or addr.is_private or addr.is_link_local:
+            return True, ""
+        if addr.version != 4:
+            return True, "IPv6 来源未启用地域过滤"
+        mode = (mode or "off").strip().lower()
+        if mode == "off":
+            return True, ""
+        self.reload()
+        key = (mode, ip)
+        cached = _cache.get(key)
+        if cached is not None:
+            return cached
+        value = int(addr)
+        if mode == "ip":
+            ok = self._contains(self._extra, value)
+            result = (True, "") if ok else (False, "来源不在白名单 geo_allow.txt 内")
+        else:
+            if not self._cn[0]:
+                return True, ""
+            ok = self._contains(self._cn, value) or self._contains(self._extra, value)
+            result = (True, "") if ok else (False, "来源不在允许地域（非中国大陆）")
+        if len(_cache) > 8192:
+            _cache.clear()
+        _cache[key] = result
+        return result
+
+    def describe(self) -> dict:
+        self.reload()
+        return {
+            "cn_ranges": len(self._cn[0]),
+            "extra_ranges": len(self._extra[0]),
+            "error": self.error,
+            "extra_file": str(EXTRA_PATH),
+            "extra_exists": EXTRA_PATH.exists(),
+        }
+
+
+_geo = GeoFilter()
+
+
+def get_filter() -> GeoFilter:
+    return _geo

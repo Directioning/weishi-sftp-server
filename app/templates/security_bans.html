@@ -1,0 +1,246 @@
+{% extends "base.html" %}
+{% block title %}安全封禁{% endblock %}
+{% block crumb %}安全封禁{% endblock %}
+
+{% macro ip_table(items, scope) %}
+  {% if items %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>来源 IP</th><th>触发账号</th><th>失败次数</th><th>封禁次数</th><th>封禁时间</th><th>剩余时长</th><th>解封时间</th><th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td class="mono">{{ item.ip }}</td>
+        <td>{{ item.username or '—' }}</td>
+        <td>{{ item.failures }}</td>
+        <td>{{ item.strikes }}</td>
+        <td class="mono nowrap">{{ item.banned_at_text }}</td>
+        <td class="nowrap"><b>{{ item.remaining_text }}</b></td>
+        <td class="mono nowrap">{{ item.until_text }}</td>
+        <td class="nowrap">
+          <form method="post" action="{{ url_for('security_bans_release') }}" class="inline-form" data-confirm="解除 IP {{ item.ip }} 的封禁？">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="scope" value="{{ scope }}">
+            <input type="hidden" name="kind" value="ip">
+            <input type="hidden" name="target" value="{{ item.ip }}">
+            <button class="btn btn-sm" type="submit">解除封禁</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty"><strong>当前没有 IP 封禁</strong>密码错误次数达到阈值后，来源 IP 会自动出现在这里。</div>
+  {% endif %}
+{% endmacro %}
+
+{% macro account_table(items, scope) %}
+  {% if items %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th>账号</th><th>来源 IP</th><th>失败次数</th><th>锁定时间</th><th>剩余时长</th><th>解锁时间</th><th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td><b>{{ item.username }}</b></td>
+        <td class="mono">{{ item.ip or '—' }}</td>
+        <td>{{ item.failures }}</td>
+        <td class="mono nowrap">{{ item.banned_at_text }}</td>
+        <td class="nowrap"><b>{{ item.remaining_text }}</b></td>
+        <td class="mono nowrap">{{ item.until_text }}</td>
+        <td class="nowrap">
+          <form method="post" action="{{ url_for('security_bans_release') }}" class="inline-form" data-confirm="解除账号 {{ item.username }} 的锁定？">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="scope" value="{{ scope }}">
+            <input type="hidden" name="kind" value="account">
+            <input type="hidden" name="target" value="{{ item.username }}">
+            <button class="btn btn-sm" type="submit">解除锁定</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty"><strong>当前没有账号锁定</strong>同一账号（按当前锁定范围）累计失败达到阈值后，会自动出现在这里。</div>
+  {% endif %}
+{% endmacro %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>安全封禁</h1>
+    <div class="sub">查看当前 IP 封禁与账号锁定，可单独解除或全部解除，立即生效。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('security_bans') }}">刷新列表</a>
+    <a class="btn btn-primary" href="{{ url_for('settings') }}">防暴破设置</a>
+  </div>
+</div>
+
+<div class="alert alert-info">
+  封禁记录已持久化到 SQLite，重启 Windows 服务后仍然生效；解除后立即放行。公网来源 IP 触发封禁时还会同步写入 Windows 防火墙 Block 规则。
+</div>
+
+<div class="stat-grid">
+  <div class="stat red"><div class="label">SFTP 封禁 IP</div><div class="value">{{ sftp_bans.ips|length }}</div><div class="hint">来源地址被拒绝登录</div></div>
+  <div class="stat amber"><div class="label">SFTP 锁定账号</div><div class="value">{{ sftp_bans.accounts|length }}</div><div class="hint">跨连接失败累计锁定</div></div>
+  <div class="stat red"><div class="label">管理台封禁 IP</div><div class="value">{{ web_bans.ips|length }}</div><div class="hint">后台登录失败封禁</div></div>
+  <div class="stat amber"><div class="label">管理台锁定账号</div><div class="value">{{ web_bans.accounts|length }}</div><div class="hint">后台登录账号锁定</div></div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>SFTP 登录保护</h2>
+    <span class="badge badge-full">客户端连接</span>
+  </div>
+  <div class="card-body">
+    <div class="panel-note">
+      IP 规则：10 分钟内同一 IP 失败达到 <b>{{ limits.sftp_ip_threshold }}</b> 次，封禁 <b>{{ limits.sftp_ip_minutes }}</b> 分钟（开启递增后继续升级）；
+      同一 IP 第 <b>5</b> 次触发封禁时会自动升级为永久封禁并进入下方永久池。
+      账号规则：同一账号跨连接累计失败达到 <b>{{ limits.sftp_account_threshold }}</b> 次，锁定 <b>{{ limits.sftp_account_minutes }}</b> 分钟。
+      <br>
+      {% if limits.account_scope == 'account_ip' %}
+      当前账号锁定范围为 <b>账号 + 来源 IP</b>：只锁定攻击来源，不会因为多个 IP 撞同一账号把正常客户端全局锁死。
+      {% else %}
+      当前账号锁定范围为 <b>全局账号</b>：换 IP 撞同一账号也会锁死该账号，属于旧行为，存在被多 IP 拒绝服务锁死的风险。
+      {% endif %}
+    </div>
+    <div class="bans-head">
+      <div>
+        <h3>IP 封禁</h3>
+        <div class="sub">按来源 IP 阻止新的 SFTP 登录。</div>
+      </div>
+      {% if sftp_bans.ips %}
+      <form method="post" action="{{ url_for('security_bans_release') }}" data-confirm="确定解除全部 SFTP IP 封禁？">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="scope" value="sftp">
+        <input type="hidden" name="kind" value="ip_all">
+        <button class="btn btn-sm" type="submit">全部解除 IP</button>
+      </form>
+      {% endif %}
+    </div>
+    {{ ip_table(sftp_bans.ips, 'sftp') }}
+
+    <div class="bans-head" style="margin-top:24px">
+      <div>
+        <h3>账号锁定</h3>
+        <div class="sub">锁定后即使密码正确也会拒绝登录，直到到期或被解除。</div>
+      </div>
+      {% if sftp_bans.accounts %}
+      <form method="post" action="{{ url_for('security_bans_release') }}" data-confirm="确定解除全部 SFTP 账号锁定？">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="scope" value="sftp">
+        <input type="hidden" name="kind" value="account_all">
+        <button class="btn btn-sm" type="submit">全部解除账号</button>
+      </form>
+      {% endif %}
+    </div>
+    {{ account_table(sftp_bans.accounts, 'sftp') }}
+  </div>
+  <div class="card-foot">
+    <span class="hint">单连接重试次数和封禁阈值可在「系统设置 → 防暴力破解」调整。</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('logs') }}">查看审计日志</a>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>永久封禁 IP 池</h2>
+    <span class="badge badge-full">手动 + 自动升级</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('help_page') }}#permanent">功能说明</a>
+  </div>
+  <div class="card-body">
+    <div class="panel-note">
+      同一来源第 <b>5</b> 次触发封禁时（需开启“封禁时长递增”），会自动升级并加入本池；自动加入同样只能在这里手动解封。
+      永久池不会因“全部解除自动封禁”而清空，也不会被成功登录清除；加入后会同步写入 Windows 防火墙 Block 规则。
+    </div>
+    <form method="post" action="{{ url_for('security_permanent_add') }}" class="inline-form" style="margin:12px 0">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input name="ip" type="text" placeholder="要永久封禁的 IP，如 203.0.113.10" required style="min-width:260px">
+      <input name="reason" type="text" placeholder="原因（可选）" maxlength="200" style="min-width:220px">
+      <button class="btn btn-danger" type="submit" data-confirm="确认把该 IP 加入永久封禁池？">加入永久池</button>
+    </form>
+    {% if permanent_bans %}
+    <table class="table">
+      <thead><tr><th>IP</th><th>原因</th><th>来源 / 操作人</th><th>加入时间</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for item in permanent_bans %}
+        <tr>
+          <td class="mono">{{ item.ip }}</td>
+          <td>{{ item.reason or '—' }}</td>
+          <td>{{ item.created_by or '—' }}</td>
+          <td class="mono nowrap">{{ item.created_at }}</td>
+          <td>
+            <form method="post" action="{{ url_for('security_permanent_release') }}" class="inline-form" data-confirm="确认从永久池解封 {{ item.ip }}？">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="ip" value="{{ item.ip }}">
+              <button class="btn btn-sm" type="submit">解封</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>永久池为空</strong>高频攻击来源达到第 5 次封禁会自动进入这里，也可在上方手动加入。</div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>管理台登录保护</h2>
+    <span class="badge badge-read">后台登录</span>
+  </div>
+  <div class="card-body">
+    <div class="panel-note">
+      IP 规则：连续失败达到 <b>{{ limits.web_ip_threshold }}</b> 次，封禁 <b>{{ limits.web_ip_minutes }}</b> 分钟；
+      账号规则：失败达到 <b>{{ limits.web_account_threshold }}</b> 次，锁定 <b>{{ limits.web_account_minutes }}</b> 分钟。
+      管理台封禁只影响后台登录，不影响 SFTP 客户端；反之亦然。
+    </div>
+    <div class="bans-head">
+      <div>
+        <h3>IP 封禁</h3>
+        <div class="sub">被封禁的地址无法提交后台登录表单。</div>
+      </div>
+      {% if web_bans.ips %}
+      <form method="post" action="{{ url_for('security_bans_release') }}" data-confirm="确定解除全部管理台 IP 封禁？">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="scope" value="web">
+        <input type="hidden" name="kind" value="ip_all">
+        <button class="btn btn-sm" type="submit">全部解除 IP</button>
+      </form>
+      {% endif %}
+    </div>
+    {{ ip_table(web_bans.ips, 'web') }}
+
+    <div class="bans-head" style="margin-top:24px">
+      <div>
+        <h3>账号锁定</h3>
+        <div class="sub">锁定到期前，后台账号无法登录。</div>
+      </div>
+      {% if web_bans.accounts %}
+      <form method="post" action="{{ url_for('security_bans_release') }}" data-confirm="确定解除全部管理台账号锁定？">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="scope" value="web">
+        <input type="hidden" name="kind" value="account_all">
+        <button class="btn btn-sm" type="submit">全部解除账号</button>
+      </form>
+      {% endif %}
+    </div>
+    {{ account_table(web_bans.accounts, 'web') }}
+  </div>
+  <div class="card-foot">
+    <span class="hint">管理台封禁同样持久化；若管理台 IP 被封且无法登录，可到服务器本机解除，或等待到期。</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('dashboard') }}">返回总览</a>
+  </div>
+</section>
+{% endblock %}

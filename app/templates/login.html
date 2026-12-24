@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}登录{% endblock %}
+{% block body %}
+<div class="login-page">
+  <div class="login-shell">
+    <section class="login-showcase">
+      <div class="login-showcase-top">
+        <span class="logo logo-lg">{{ brand.logo }}</span>
+        <span class="login-kicker">{{ brand.kicker }}</span>
+      </div>
+      <div class="login-showcase-copy">
+        <h1>让每一次文件传输<br>都清晰、可控、可追溯。</h1>
+        <p>面向企业内网的 SFTP 管理控制台。目录隔离、细粒度权限、实时审计与主动防护，在一个界面里完成。</p>
+      </div>
+      <div class="login-features">
+        <div><span class="login-feature-icon">01</span><div><b>目录级隔离</b><small>路径穿越与符号链接逃逸防护</small></div></div>
+        <div><span class="login-feature-icon">02</span><div><b>细粒度授权</b><small>账号组继承与单账号自定义权限</small></div></div>
+        <div><span class="login-feature-icon">03</span><div><b>主动安全防护</b><small>防暴力破解、IP 白名单与即时封禁</small></div></div>
+      </div>
+      <div class="login-showcase-foot">仅限授权管理员访问 · 所有操作写入审计日志</div>
+    </section>
+
+    <section class="login-panel">
+      <div class="login-card">
+        <div class="login-brand">
+          <span class="logo">{{ brand.logo }}</span>
+          <div>
+            <div class="login-eyebrow">ADMIN CONSOLE</div>
+            <h1>登录管理台</h1>
+            <p>{{ brand.product }}{% if brand.tagline %} · {{ brand.tagline }}{% endif %}</p>
+          </div>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            {% for category, message in messages %}
+              <div class="alert alert-error login-alert">{{ message }}</div>
+            {% endfor %}
+          {% endif %}
+        {% endwith %}
+
+        <form method="post" action="{{ url_for('login', next=request.args.get('next')) }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <div class="field">
+            <label for="username">管理员账号</label>
+            <input id="username" name="username" type="text" autocomplete="username" required autofocus placeholder="请输入管理员账号">
+          </div>
+          <div class="field">
+            <label for="password">密码</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required placeholder="请输入管理员密码">
+            <div class="hint">首次安装密码见安装完成页或数据目录中的「管理员初始密码.txt」。</div>
+          </div>
+          <div class="field">
+            <label for="totp">动态口令（可选）</label>
+            <input id="totp" name="totp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="启用双因素后填写 6 位动态码">
+            <div class="hint">未启用双因素认证时留空即可。</div>
+          </div>
+          <button class="btn btn-primary login-submit" type="submit">安全登录</button>
+        </form>
+
+        <div class="login-foot">
+          <span>默认仅监听 127.0.0.1，不对外网开放</span>
+          <span>SFTP 与网页管理独立认证 · 闲置 4 小时自动退出</span>
+        </div>
+      </div>
+      <div class="login-legal">版本 {{ APP_VERSION }} · {{ brand.company or brand.product }} · 企业文件传输管理平台</div>
+    </section>
+  </div>
+</div>
+{% endblock %}

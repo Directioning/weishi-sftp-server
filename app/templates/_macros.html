@@ -1,0 +1,9 @@
+{% macro perm_chips(perms) -%}
+  {%- for label in perms|perm_badges -%}
+    <span class="badge {{ {'完全控制':'badge-full','读':'badge-read','写':'badge-write','删':'badge-delete','无权限':'badge-none'}[label] }}">{{ label }}</span>
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro empty_state(title, text) -%}
+  <div class="empty"><strong>{{ title }}</strong>{{ text }}</div>
+{%- endmacro %}

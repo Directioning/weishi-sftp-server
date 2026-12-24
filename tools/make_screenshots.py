@@ -1,0 +1,124 @@
+"""生成 README 用界面截图：用测试客户端渲染页面，把静态资源改成本地绝对路径，
+再由 Edge headless 截图。仅用于文档，不参与运行。
+
+用法：
+    python tools/make_screenshots.py docs/screenshots
+"""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "docs" / "screenshots")
+OUT.mkdir(parents=True, exist_ok=True)
+
+TMP = Path(tempfile.mkdtemp(prefix="weishi-shot-"))
+os.environ["SFTP_DATA_DIR"] = str(TMP)
+sys.path.insert(0, str(ROOT))
+
+from app import database as db                      # noqa: E402
+from app.security import LoginGuard, hash_password  # noqa: E402
+from app.web import create_app                      # noqa: E402
+
+db.init_db()
+db.update_admin_password("admin", hash_password("AdminPass12345"))
+
+# ---- 演示数据：账号组 / 账号 / 审计 ----
+root_a = TMP / "SFTP" / "财务共享"
+root_b = TMP / "SFTP" / "备份同步"
+(root_a / "2026").mkdir(parents=True, exist_ok=True)
+(root_b / "每日增量").mkdir(parents=True, exist_ok=True)
+g1 = db.create_group("财务共享", str(root_a), 7, 20480, "财务凭证与报表交换")
+g2 = db.create_group("备份同步", str(root_b), 2, 0, "仅允许上传新文件，服务端备份")
+db.create_user("finance_li", hash_password("DemoPass123"), g1, "inherit", 7, 1, "", 4,
+               "财务小李", allow_sftp=1, allow_ftp=1)
+db.create_user("backup_sync", hash_password("DemoPass123"), g2, "inherit", 2, 1, "", 2,
+               "备份同步专用", deny_delete=1, deny_rename=1, deny_overwrite=1, allow_sftp=1)
+db.create_user("audit_viewer", hash_password("DemoPass123"), g1, "custom", 1, 1, "192.168.1.0/24", 2,
+               "只读审计账号")
+
+for ev, user, ip, path, detail in [
+    ("login_ok", "finance_li", "192.168.1.52", "", "SFTP 登录成功"),
+    ("ftp_conn", "", "45.148.10.71", "", "FTP 连接建立"),
+    ("ftp_conn", "", "45.148.10.71", "", "同来源 1 小时内已发生多次（汇总）"),
+    ("geo_deny", "", "103.94.108.14", "", "来源不在允许地域，握手前断开"),
+    ("upload", "backup_sync", "192.168.1.60", r"\每日增量\db_20261224.bak", "写入 1.8 GB"),
+    ("auth_fail", "", "185.220.101.9", "", "账号或密码错误"),
+    ("ban_add", "", "185.220.101.9", "", "第 5 次失败，写入防火墙封禁 15 分钟"),
+    ("delete", "finance_li", "192.168.1.52", r"\凭证\2025 旧凭证.xlsx", "进入回收站"),
+    ("settings", "admin", "127.0.0.1", "", "geo_mode: off -> cn"),
+]:
+    db.audit(ev, username=user, ip=ip, path=path, detail=detail)
+db.flush_audit()
+
+
+class FakeSFTP:
+    def status(self):
+        return {"running": True, "host": "0.0.0.0", "port": 2222,
+                "fingerprint": "SHA256:9fK2...dQ4", "sessions": 3}
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def online_sessions(self):
+        return []
+
+
+class FakeFTP:
+    def status(self):
+        return {"running": True, "port": 21, "sessions": 1}
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def online_sessions(self):
+        return []
+
+
+app = create_app(FakeSFTP(),
+                 LoginGuard(lambda: 5, lambda: 15, lambda: 8, lambda: 15, scope="sftp"),
+                 LoginGuard(lambda: 5, lambda: 10, lambda: 5, lambda: 10, scope="web"))
+app.config["TESTING"] = True
+c = app.test_client()
+
+static_prefix = (ROOT / "app").as_uri() + "/static/"
+
+
+def grab(path: str, name: str) -> None:
+    html = c.get(path).get_data(as_text=True)
+    html = html.replace('="/static/', f'="{static_prefix}')
+    html = html.replace("='/static/", f"='{static_prefix}")
+    (OUT / f"{name}.html").write_text(html, encoding="utf-8")
+    print("saved", name, len(html))
+
+
+# 登录页（未登录）
+grab("/login", "login")
+
+c.get("/login")
+with c.session_transaction() as sess:
+    token = sess.get("_csrf")
+c.post("/login", data={"username": "admin", "password": "AdminPass12345", "_csrf": token})
+
+for path, name in [("/", "dashboard"), ("/settings", "settings"),
+                   ("/logs", "logs"), ("/users", "users")]:
+    grab(path, name)
+
+# 单独出一张「接入控制（来源地域与连接记录）」卡片，供 README 做局部截图
+html = (OUT / "settings.html").read_text(encoding="utf-8")
+only_geo = (
+    '<style>main .card:not(#geo), main .settings-split, main .page-head,'
+    ' main .toolbar, main form > .card:not(#geo) { display: none !important; }</style></head>'
+)
+(OUT / "settings-geo.html").write_text(
+    html.replace("</head>", only_geo), encoding="utf-8")
+print("saved settings-geo")
+
+print("临时数据目录：", TMP)

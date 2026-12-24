@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}管理员身份{% endblock %}
+{% block crumb %}管理员身份{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>管理员身份</h1>
+    <p>登录名用于登录与审计追溯，显示名只影响界面展示。修改后旧登录名立即失效。</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body">
+    <form method="post" class="form-grid">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="field">
+        <label>当前登录名</label>
+        <input type="text" value="{{ admin.username }}" disabled>
+      </div>
+      <div class="field">
+        <label for="username">新登录名</label>
+        <input id="username" name="username" type="text" value="{{ admin.username }}" maxlength="32" required>
+        <div class="hint">字母开头，允许字母、数字、下划线、点和短横线。</div>
+      </div>
+      <div class="field">
+        <label for="display_name">显示名</label>
+        <input id="display_name" name="display_name" type="text" value="{{ admin.display_name or admin.username }}" maxlength="32" required>
+        <div class="hint">例如“方管理员”或“IT 运维”。右上角会显示这个名字。</div>
+      </div>
+      <div class="field">
+        <label for="current_password">当前密码（确认修改）</label>
+        <input id="current_password" name="current_password" type="password" autocomplete="current-password" required>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">保存身份设置</button>
+        <a class="btn btn-ghost" href="{{ url_for('dashboard') }}">取消</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

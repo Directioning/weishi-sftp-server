@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}选择文件夹{% endblock %}
+{% block crumb %}账号组 / 选择文件夹{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>选择服务器文件夹</h1>
+    <div class="sub">只浏览目录，不会读取文件内容。选定后作为账号组的根目录。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('groups') }}">返回账号组</a>
+  </div>
+</div>
+
+{% if error %}<div class="alert alert-error">{{ error }}</div>{% endif %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>目录浏览</h2>
+    {% if pick %}<span class="hint">选择后自动填入账号组表单</span>{% endif %}
+  </div>
+  <div class="card-body">
+    <form method="get" action="{{ url_for('browse') }}" class="browse-bar" data-browse-nav>
+      {% if pick %}<input type="hidden" name="pick" value="1">{% endif %}
+      <input type="text" name="path" value="{{ current }}" placeholder="输入绝对路径，例如 D:\SFTP" style="flex:1">
+      <button class="btn" type="submit">前往</button>
+      {% if parent %}<a class="btn" href="{{ url_for('browse', path=parent, pick='1' if pick else '') }}">上一级</a>{% endif %}
+      {% if pick and current %}
+        <button class="btn btn-primary" type="button" data-use-folder="{{ current }}">使用当前文件夹</button>
+      {% endif %}
+    </form>
+
+    {% if current %}
+      <form method="post" action="{{ url_for('browse_mkdir') }}" class="browse-bar browse-newbar">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="path" value="{{ current }}">
+        {% if pick %}<input type="hidden" name="pick" value="1">{% endif %}
+        <span class="newbar-label">新建文件夹</span>
+        <input type="text" name="name" required maxlength="80"
+               placeholder="例如：财务组、项目资料" style="flex:1;max-width:340px">
+        <button class="btn" type="submit">新建</button>
+        <span class="hint">在 {{ current }} 下创建</span>
+      </form>
+    {% endif %}
+
+    {% if not current and drives %}
+      <div class="drive-grid">
+        {% for d in drives %}
+          <a class="drive" href="{{ url_for('browse', path=d.path, pick='1' if pick else '') }}">
+            <span class="drive-name">{{ d.name }}</span>
+            {% if d.volume %}
+              <span class="drive-vol {{ 'low' if d.volume.low }}">
+                <span class="vol-dot"></span>剩余 {{ d.volume.free_text }} / {{ d.volume.total_text }}
+              </span>
+            {% else %}
+              <span class="drive-vol">容量未知</span>
+            {% endif %}
+          </a>
+        {% endfor %}
+      </div>
+    {% elif entries %}
+      <div class="browse-list">
+        {% for e in entries %}
+          <div class="browse-item">
+            <div class="name"><span class="folder-ico">D</span><span class="mono">{{ e.name }}</span></div>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="{{ url_for('browse', path=e.path, pick='1' if pick else '') }}">进入</a>
+              {% if pick %}
+                <button class="btn btn-sm btn-primary" type="button" data-use-folder="{{ e.path }}">选择</button>
+              {% endif %}
+            </div>
+          </div>
+        {% endfor %}
+      </div>
+    {% elif current %}
+      <div class="empty"><strong>该目录下没有子文件夹</strong>可以直接使用当前文件夹，或返回上一级。</div>
+    {% else %}
+      <div class="empty"><strong>未检测到可浏览的磁盘</strong>请手动输入绝对路径。</div>
+    {% endif %}
+    {% if current and volume %}
+      <div class="current-volume {{ 'low' if volume.low }}">
+        <span class="vol-dot"></span>
+        <strong>{{ volume.drive }}</strong> 剩余 {{ volume.free_text }} / 共 {{ volume.total_text }}
+        {% if volume.low %}<span class="vol-badge low"><span class="vol-dot"></span>空间不足 10 GB</span>{% endif %}
+      </div>
+    {% endif %}
+  </div>
+  <div class="card-foot">
+    <span class="hint">提示：若安装为 Windows 服务，服务以 LocalSystem 身份运行，网络盘（映射盘）通常不可见，请使用本地磁盘路径。</span>
+  </div>
+</section>
+{% endblock %}

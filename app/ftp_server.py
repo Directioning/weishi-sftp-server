@@ -1,0 +1,721 @@
+"""FTP / FTPS 服务端：复用账号、账号组、权限位与安全策略。
+
+设计要点：
+- 认证走 users 表，协议开关 allow_ftp 决定能否登录；
+- 目录、权限、配额、防篡改、回收站、版本快照、上传扫描与 SFTP 完全一致；
+- 失败计数、IP 封禁、永久池与 SFTP 共用同一个 LoginGuard；
+- 默认只允许显式 FTPS（AUTH TLS），明文 FTP 需显式开启。
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import os
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from pyftpdlib.authorizers import AuthenticationFailed
+from pyftpdlib.filesystems import AbstractedFS, FilesystemError
+from pyftpdlib.handlers import DTPHandler, FTPHandler, TLS_DTPHandler, TLS_FTPHandler
+from pyftpdlib.log import logger
+from pyftpdlib.servers import ThreadedFTPServer
+
+from . import database as db
+from . import geo, netlog, policy, protection
+from .config import DATA_DIR
+from .security import (
+    PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
+    verify_password,
+)
+
+log = logging.getLogger("ftp")
+
+CERT_PATH = DATA_DIR / "ftp_cert.pem"
+KEY_PATH = DATA_DIR / "ftp_key.pem"
+
+
+def _audit(event: str, ctx: dict | None, path: str = "", detail: str = "",
+           ok: bool = True) -> None:
+    db.audit_async(event, username=(ctx or {}).get("username", ""),
+                   ip=(ctx or {}).get("ip", ""), path=path, detail=detail, success=ok)
+
+
+def ensure_certificate() -> tuple[str, str]:
+    """生成/复用 FTP 自签证书。"""
+    if CERT_PATH.exists() and KEY_PATH.exists():
+        return str(CERT_PATH), str(KEY_PATH)
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    import ipaddress
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([
+        x509.NameAttribute(NameOID.COMMON_NAME, "WeishiFTP"),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Weishi Technology"),
+    ])
+    cert = (x509.CertificateBuilder().subject_name(subject).issuer_name(issuer)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(datetime.now() - timedelta(days=1))
+            .not_valid_after(datetime.now() + timedelta(days=820))
+            .add_extension(x509.SubjectAlternativeName([
+                x509.DNSName("localhost"),
+                x509.IPAddress(ipaddress.ip_address("127.0.0.1")),
+            ]), critical=False)
+            .sign(key, hashes.SHA256()))
+    CERT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    KEY_PATH.write_bytes(key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption()))
+    CERT_PATH.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    try:
+        os.chmod(KEY_PATH, 0o600)
+    except Exception:
+        pass
+    return str(CERT_PATH), str(KEY_PATH)
+
+
+def cert_fingerprint() -> str:
+    if not CERT_PATH.exists():
+        return "-"
+    try:
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes
+        cert = x509.load_pem_x509_certificate(CERT_PATH.read_bytes())
+        digest = cert.fingerprint(hashes.SHA256())
+        return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+    except Exception:
+        return "-"
+
+
+class _Session:
+    __slots__ = ("sid", "username", "ip", "handler", "created", "last", "bytes_in",
+                 "bytes_out", "protocol")
+
+    def __init__(self, sid: str, username: str, ip: str, handler) -> None:
+        self.sid = sid
+        self.username = username
+        self.ip = ip
+        self.handler = handler
+        self.created = time.time()
+        self.last = time.time()
+        self.bytes_in = 0
+        self.bytes_out = 0
+        self.protocol = "FTP"
+
+    def add_bytes(self, uploaded: int, downloaded: int) -> None:
+        if uploaded:
+            self.bytes_in += int(uploaded)
+        if downloaded:
+            self.bytes_out += int(downloaded)
+        self.last = time.time()
+
+
+class _VirtualFS(AbstractedFS):
+    """在 pyftpdlib 2.x 的“真实路径”语义上执行权限位与防护策略。
+
+    注意：pyftpdlib 2.x 在 pre_process_command 中已把客户端参数转成真实路径，
+    因此这里所有方法收到的是绝对真实路径，不再重复 ftp2fs。
+    """
+
+    def __init__(self, root, cmd_channel):
+        super().__init__(root, cmd_channel)
+        self.ctx = dict(getattr(cmd_channel, "session_ctx", {}) or {})
+
+    @property
+    def perms(self) -> int:
+        return int(self.ctx.get("perms", 0))
+
+    def _need(self, bit: int, vpath: str, need: str) -> None:
+        if not has_perm(self.perms, bit):
+            _audit("deny", self.ctx, vpath, f"无{need}权限", ok=False)
+            log.warning("FTP 拒绝访问 user=%s ip=%s path=%s need=%s",
+                        self.ctx.get("username"), self.ctx.get("ip"), vpath, need)
+            raise FilesystemError(f"无{need}权限")
+
+    def _vpath(self, real: str) -> str:
+        try:
+            return self.fs2ftp(real)
+        except Exception:
+            return "/"
+
+    def _quota_full(self) -> bool:
+        quota_mb = int(self.ctx.get("quota_mb") or 0)
+        if quota_mb <= 0:
+            return False
+        usage = getattr(self.cmd_channel.server, "app", None)
+        used = usage.group_usage(self.root) if usage else 0
+        return used >= quota_mb * 1024 * 1024
+
+    # -------------------------------------------------- 目录
+    def listdir(self, path):
+        self._need(PERM_READ, self._vpath(path), "读取")
+        return os.listdir(path)
+
+    def chdir(self, path):
+        self._need(PERM_READ, self._vpath(path), "读取")
+        if os.path.isdir(path):
+            self._cwd = self.fs2ftp(path)
+
+    def mkdir(self, path):
+        vpath = self._vpath(path)
+        self._need(PERM_WRITE, vpath, "写入")
+        if self._quota_full():
+            raise FilesystemError("账号组存储配额已满")
+        os.mkdir(path)
+        _audit("mkdir", self.ctx, vpath, "FTP 新建目录")
+
+    def rmdir(self, path):
+        vpath = self._vpath(path)
+        self._need(PERM_DELETE, vpath, "删除")
+        if int(self.ctx.get("deny_delete") or 0):
+            _audit("deny", self.ctx, vpath, "账号禁止删除", ok=False)
+            raise FilesystemError("该账号禁止删除")
+        os.rmdir(path)
+        _audit("rmdir", self.ctx, vpath, "FTP 删除目录")
+
+    # -------------------------------------------------- 文件
+    def open(self, filename, mode):
+        vpath = self._vpath(filename)
+        writing = any(flag in mode for flag in ("w", "a", "+"))
+        if writing:
+            self._need(PERM_WRITE, vpath, "写入")
+            if "w" in mode and os.path.exists(filename):
+                if int(self.ctx.get("deny_overwrite") or 0):
+                    _audit("deny", self.ctx, vpath, "账号禁止覆盖已有文件", ok=False)
+                    raise FilesystemError("该账号禁止覆盖已有文件")
+                protection.version_snapshot(filename, vpath, self.ctx)
+            if self._quota_full():
+                raise FilesystemError("账号组存储配额已满")
+        else:
+            self._need(PERM_READ, vpath, "读取")
+        return open(filename, mode)
+
+    def remove(self, path):
+        vpath = self._vpath(path)
+        self._need(PERM_DELETE, vpath, "删除")
+        if int(self.ctx.get("deny_delete") or 0):
+            _audit("deny", self.ctx, vpath, "账号禁止删除", ok=False)
+            raise FilesystemError("该账号禁止删除")
+        moved = protection.recycle_file(path, vpath, self.ctx, "FTP 删除")
+        if not moved:
+            os.remove(path)
+        _audit("delete", self.ctx, vpath, "FTP 删除文件" + ("（已移入回收站）" if moved else ""))
+
+    def rename(self, src, dst):
+        vpath = self._vpath(src)
+        self._need(PERM_DELETE, vpath, "删除")
+        self._need(PERM_WRITE, vpath, "写入")
+        if int(self.ctx.get("deny_rename") or 0):
+            _audit("deny", self.ctx, vpath, "账号禁止重命名", ok=False)
+            raise FilesystemError("该账号禁止重命名")
+        if os.path.exists(dst) and int(self.ctx.get("deny_overwrite") or 0):
+            _audit("deny", self.ctx, self._vpath(dst), "账号禁止覆盖已有文件", ok=False)
+            raise FilesystemError("该账号禁止覆盖已有文件")
+        os.rename(src, dst)
+        _audit("rename", self.ctx, vpath, f"FTP 重命名 → {self._vpath(dst)}")
+
+
+class _DTPLimitMixin:
+    """限制单文件上传大小，并把实际传输字节计入会话统计。"""
+
+    def close(self):
+        limit = int(getattr(self.cmd_channel, "upload_limit", 0) or 0)
+        if self.receive and limit and self.tot_bytes_received > limit:
+            setattr(self.cmd_channel, "_limit_exceeded", True)
+            # 丢弃超限文件并直接向控制通道回 552（覆盖 pyftpdlib 默认的 226）
+            name = getattr(self.file_obj, "name", "") if self.file_obj else ""
+            try:
+                if self.file_obj and not self.file_obj.closed:
+                    self.file_obj.close()
+                if name:
+                    os.remove(name)
+            except OSError:
+                pass
+            self._resp = None
+            try:
+                self.cmd_channel.respond("552 Exceeded storage allocation.", logfun=logger.info)
+            except Exception:
+                log.debug("回写 552 失败", exc_info=True)
+        try:
+            session = getattr(self.cmd_channel, "ftp_session", None)
+            if session is not None and not getattr(self, "_counted", False):
+                self._counted = True
+                session.add_bytes(getattr(self, "tot_bytes_received", 0),
+                                  getattr(self, "tot_bytes_sent", 0))
+        finally:
+            try:
+                super().close()
+            except Exception:
+                # 客户端已发 close_notify 时 pyOpenSSL 关闭可能抛 SysCallError，
+                # 数据通道已无用，忽略即可。
+                log.debug("关闭数据通道时忽略异常", exc_info=True)
+
+
+class _DTP(_DTPLimitMixin, DTPHandler):
+    pass
+
+
+class _TLSDTP(_DTPLimitMixin, TLS_DTPHandler):
+    pass
+
+
+class _HandlerMixin:
+    """SFTP/FTP 共用的认证、审计、会话与防护钩子。"""
+
+    abstracted_fs = _VirtualFS
+    dtp_handler = _TLSDTP
+    encoding = "utf8"
+    use_gmt_times = True
+    banner = "唯识科技 SFTP/FTP 服务"
+
+    # -------------------------------------------------- 认证
+    def on_connect(self):
+        self.session_ctx = {}
+        self.ftp_session = None
+        self._limit_exceeded = False
+        self.upload_limit = int(self.server.app.upload_limit_bytes or 0)
+        net_cfg = policy.net()
+        if net_cfg["geo_mode"] != "off":
+            allowed, reason = geo.get_filter().allowed(self.remote_ip, net_cfg["geo_mode"])
+            if not allowed:
+                netlog.note("geo_block", self.remote_ip, net_cfg["geo_log_policy"],
+                            f"来源地域限制：{reason}（FTP）")
+                try:
+                    self.close()
+                except Exception:
+                    pass
+                return
+        netlog.note("connect", self.remote_ip, net_cfg["log_connect"], "FTP 连接建立")
+
+    def on_disconnect(self):
+        sess = getattr(self, "ftp_session", None)
+        if sess is not None:
+            self.server.app.remove_session(sess.sid, sess)
+            _audit("disconnect", {"username": sess.username, "ip": self.remote_ip}, "/",
+                   f"FTP 会话结束，上传 {sess.bytes_in} 字节，下载 {sess.bytes_out} 字节")
+
+    def _log_passive_port(self, kind: str) -> None:
+        """被动模式下把实际监听端口写进日志，便于排查 NAT 端口映射。"""
+        try:
+            sock = getattr(self, "_dtp_acceptor", None)
+            if sock is not None:
+                addr = sock.getsockname()
+                log.info("FTP %s 被动数据通道监听 %s:%s（客户需能连到此端口）",
+                         kind, addr[0], addr[1])
+        except Exception:
+            log.debug("记录被动端口失败", exc_info=True)
+
+    def ftp_PASV(self, line):
+        result = super().ftp_PASV(line)
+        self._log_passive_port("PASV")
+        return result
+
+    def ftp_EPSV(self, line):
+        result = super().ftp_EPSV(line)
+        self._log_passive_port("EPSV")
+        return result
+
+    def on_login(self, username):
+        ctx = dict(self.session_ctx or {})
+        sid = os.urandom(8).hex()
+        ctx["sid"] = sid
+        self.session_ctx = ctx
+        sess = _Session(sid, username, self.remote_ip, self)
+        self.ftp_session = sess
+        self.server.app.add_session(sess)
+        db.touch_login(username)
+        tls = "FTPS" if getattr(self, "_ssl_established", False) else "FTP"
+        _audit("login", ctx, "/", f"登录成功（{tls}），权限：{perm_text(int(ctx.get('perms', 0)))}")
+        log.info("FTP 登录成功 user=%s ip=%s tls=%s perms=%s",
+                 username, self.remote_ip, bool(getattr(self, "_ssl_established", False)),
+                 int(ctx.get("perms", 0)))
+
+    def on_login_failed(self, username, password):
+        # 失败计数与审计已在认证阶段完成，这里只记一条精简日志
+        log.warning("FTP 认证失败 user=%s ip=%s", username, self.remote_ip)
+
+    def on_logout(self, username):
+        pass
+
+    # -------------------------------------------------- 传输完成
+    def on_file_sent(self, file):
+        vpath = self.fs.fs2ftp(file)
+        try:
+            size = os.path.getsize(file)
+        except OSError:
+            size = 0
+        _audit("download", self.session_ctx, vpath, f"FTP 下载 {size} 字节")
+
+    def on_file_received(self, file):
+        vpath = self.fs.fs2ftp(file)
+        if getattr(self, "_limit_exceeded", False):
+            try:
+                os.remove(file)
+            except OSError:
+                pass
+            _audit("upload", self.session_ctx, vpath,
+                   "FTP 上传超过单文件上限，已丢弃", ok=False)
+            return
+        try:
+            size = os.path.getsize(file)
+        except OSError:
+            size = 0
+        _audit("upload", self.session_ctx, vpath, f"FTP 上传 {size} 字节")
+        protection.scan_upload_async(file, vpath, self.session_ctx)
+
+    def on_incomplete_file_received(self, file):
+        if getattr(self, "_limit_exceeded", False):
+            try:
+                os.remove(file)
+            except OSError:
+                pass
+
+
+class _TLSHandler(_HandlerMixin, TLS_FTPHandler):
+    pass
+
+
+class _PlainHandler(_HandlerMixin, FTPHandler):
+    pass
+
+
+class _Authorizer:
+    """pyftpdlib 认证入口：复用 users 表、IP 白名单、封禁与账号锁定。"""
+
+    def __init__(self, app: "FTPServerApp") -> None:
+        self.app = app
+
+    def validate_authentication(self, username, password, handler):
+        app = self.app
+        ip = handler.remote_ip or ""
+        username = str(username or "")
+
+        banned, remain = app.guard.is_banned(ip)
+        if banned:
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   f"IP 已封禁，剩余 {remain} 秒", ok=False)
+            raise AuthenticationFailed(f"IP 已封禁，剩余 {remain} 秒，请稍后再试")
+
+        locked, remain = app.guard.account_locked(username, ip)
+        if locked:
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   f"账号已锁定，剩余 {remain} 秒", ok=False)
+            raise AuthenticationFailed("账号已锁定，请稍后再试")
+
+        user = db.get_user_by_name(username)
+        if not user:
+            app.guard.record_failure(ip, username)
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "账号不存在（FTP）", ok=False)
+            raise AuthenticationFailed("账号或密码错误")
+
+        if int(user.get("pubkey_only") or 0):
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "该账号仅允许公钥登录（FTP 不支持公钥）", ok=False)
+            raise AuthenticationFailed("该账号仅允许公钥登录（SFTP）")
+
+        if not int(user.get("allow_ftp") or 0):
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "该账号未开启 FTP 访问", ok=False)
+            raise AuthenticationFailed("该账号未开启 FTP 访问")
+
+        if not int(user.get("enabled") or 0):
+            app.guard.record_failure(ip, username)
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "账号已停用（FTP）", ok=False)
+            raise AuthenticationFailed("账号或密码错误")
+
+        if not ip_allowed(user.get("ip_allowlist") or "", ip):
+            app.guard.record_failure(ip, username)
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   f"来源 IP 不在白名单（{user.get('ip_allowlist')}）", ok=False)
+            raise AuthenticationFailed("来源 IP 不在允许范围")
+
+        if not verify_password(password, user.get("password_hash") or ""):
+            app.guard.record_failure(ip, username)
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "密码错误（FTP）", ok=False)
+            raise AuthenticationFailed("账号或密码错误")
+
+        group = db.get_group(int(user["group_id"])) if user.get("group_id") else None
+        if not group:
+            app.guard.record_failure(ip, username)
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "账号未绑定账号组", ok=False)
+            raise AuthenticationFailed("账号配置不完整")
+
+        root = str(group.get("root_dir") or "")
+        if not root or not os.path.isdir(root):
+            app.guard.record_failure(ip, username)
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "账号组根目录不存在或不可访问", ok=False)
+            raise AuthenticationFailed("账号组根目录不可用")
+
+        max_sessions = int(user.get("max_sessions") or 0) or app.default_max_sessions
+        if max_sessions > 0 and app.count_user_sessions(username) >= max_sessions:
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   f"并发连接已达上限 {max_sessions}", ok=False)
+            raise AuthenticationFailed("并发连接已达上限")
+
+        perms = effective_perms(user)
+        handler.session_ctx = {
+            "username": username,
+            "ip": ip,
+            "root": root,
+            "perms": perms,
+            "quota_mb": int(group.get("quota_mb") or 0),
+            "group": group.get("name", ""),
+            "deny_delete": int(user.get("deny_delete") or 0),
+            "deny_rename": int(user.get("deny_rename") or 0),
+            "deny_overwrite": int(user.get("deny_overwrite") or 0),
+        }
+        app.guard.record_success(ip, username)
+        return True
+
+    def get_home_dir(self, username):
+        user = db.get_user_by_name(str(username or ""))
+        group = db.get_group(int(user["group_id"])) if user and user.get("group_id") else None
+        return str((group or {}).get("root_dir") or self.app.fallback_root)
+
+    def get_msg_login(self, username):
+        return "Login successful."
+
+    def get_msg_quit(self, username):
+        return "Goodbye."
+
+    def has_user(self, username):
+        user = db.get_user_by_name(str(username or ""))
+        return bool(user and int(user.get("allow_ftp") or 0))
+
+    def get_perms(self, username):
+        # MLSD/MLST 需要整串权限字符；这里返回全集，真正拦截在 _VirtualFS 里做，
+        # 保证目录列表能正常输出，同时写入/删除仍受账号策略限制。
+        return "elradfmwMT"
+
+    def has_perm(self, username, perm, path=None):
+        # 细节权限在 _VirtualFS 中按路径与账号策略执行；这里统一放行，
+        # 避免 pyftpdlib 用粗粒度权限位提前拦截造成提示含糊。
+        return True
+
+    # pyftpdlib 2.x 要求实现的两个钩子（本服务不做系统级用户切换）
+    def impersonate_user(self, username, password):
+        return None
+
+    def terminate_impersonation(self, username):
+        return None
+
+
+class FTPServerApp:
+    def __init__(self, guard):
+        self.guard = guard
+        self.fallback_root = str(DATA_DIR)
+        self._server = None
+        self._thread = None
+        self._lock = threading.Lock()
+        self.sessions: dict[str, _Session] = {}
+        self._session_lock = threading.Lock()
+        self._usage_cache: dict[str, tuple[float, int]] = {}
+        self.error = ""
+        self.started_at = 0.0
+        self.host = "0.0.0.0"
+        self.port = 21
+        self.plain_enabled = False
+        self.passive_start = 30000
+        self.passive_end = 30009
+        self.masquerade = ""
+        self.max_conn_per_ip = 0
+        self.upload_limit_bytes = 10 * 1024 * 1024 * 1024
+        self.idle_timeout = 900
+        self.default_max_sessions = 3
+        self.max_conn = 200
+
+    # -------------------------------------------------- 配置
+    def refresh_config(self) -> None:
+        self.host = db.get_setting("ftp_host", "0.0.0.0")
+        self.port = db.get_int_setting("ftp_port", 21)
+        self.plain_enabled = db.get_setting("ftp_plain_enabled", "0") == "1"
+        self.passive_start = db.get_int_setting("ftp_passive_start", 30000)
+        self.passive_end = db.get_int_setting("ftp_passive_end", 30009)
+        self.masquerade = (db.get_setting("ftp_masquerade_address", "") or "").strip()
+        self.max_conn_per_ip = db.get_int_setting("ftp_max_conn_per_ip", 10)
+        self.max_conn = db.get_int_setting("ftp_max_conn", 200)
+        self.upload_limit_bytes = max(0, db.get_int_setting("upload_limit_mb", 10240)) * 1024 * 1024
+        self.idle_timeout = max(0, db.get_int_setting("idle_timeout", 900))
+        self.default_max_sessions = db.get_int_setting("max_sessions_per_user", 3)
+
+    def _build_handler(self):
+        cert, key = ensure_certificate()
+        attrs: dict[str, Any] = {
+            "authorizer": _Authorizer(self),
+            "passive_ports": range(self.passive_start, self.passive_end + 1),
+            "masquerade_address": self.masquerade or None,
+            "timeout": self.idle_timeout or 300,
+            "max_login_attempts": max(1, db.get_int_setting("max_auth_tries", 3)),
+            "auth_failed_timeout": 3.0,
+            "permit_foreign_addresses": True,
+        }
+        attrs.update({
+            "certfile": cert,
+            "keyfile": key,
+            "tls_control_required": not self.plain_enabled,
+            "tls_data_required": not self.plain_enabled,
+        })
+        return type("WeishiFTPHandler", (_TLSHandler,), attrs)
+
+    # -------------------------------------------------- 生命周期
+    def start(self) -> tuple[bool, str]:
+        with self._lock:
+            if self._server is not None:
+                return True, "FTP 服务已在运行"
+            self.refresh_config()
+            if not (1 <= self.port <= 65535):
+                self.error = "FTP 端口配置不合法"
+                return False, self.error
+            if self.passive_start > self.passive_end:
+                self.error = "FTP 被动端口范围配置不合法"
+                return False, self.error
+            try:
+                handler = self._build_handler()
+                server = ThreadedFTPServer((self.host, self.port), handler)
+            except OSError as exc:
+                self.error = f"FTP 端口监听失败：{exc}"
+                log.error(self.error)
+                return False, self.error
+            server.app = self
+            server.max_cons = max(1, self.max_conn)
+            server.max_cons_per_ip = max(0, self.max_conn_per_ip)
+            self._server = server
+            self._thread = threading.Thread(target=server.serve_forever,
+                                            name="ftp-accept", daemon=True)
+            self._thread.start()
+            self.started_at = time.time()
+            self.error = ""
+            db.audit("server_start", path="/",
+                     detail=f"FTP 服务启动，监听 {self.host}:{self.port}，"
+                            f"明文 {'允许' if self.plain_enabled else '禁止'}")
+            log.info("FTP 已启动 %s:%s（明文=%s）", self.host, self.port, self.plain_enabled)
+            return True, "FTP 启动成功"
+
+    def stop(self) -> tuple[bool, str]:
+        with self._lock:
+            server, self._server = self._server, None
+            if server is not None:
+                try:
+                    server.close_all()
+                except Exception:
+                    log.exception("关闭 FTP 监听失败")
+                db.audit("server_stop", detail="FTP 服务停止")
+                log.info("FTP 已停止")
+            with self._session_lock:
+                self.sessions.clear()
+            return True, "已停止" if server is not None else "FTP 服务未运行"
+
+    def is_running(self) -> bool:
+        return self._server is not None
+
+    def status(self) -> dict[str, Any]:
+        uptime = int(time.time() - self.started_at) if self.is_running() and self.started_at else 0
+        days, rem = divmod(max(0, uptime), 86400)
+        hours, rem = divmod(rem, 3600)
+        minutes, seconds = divmod(rem, 60)
+        with self._session_lock:
+            count = len(self.sessions)
+        return {
+            "running": self.is_running(),
+            "host": self.host,
+            "port": self.port,
+            "tls": CERT_PATH.exists() and KEY_PATH.exists(),
+            "plain": self.plain_enabled,
+            "passive": f"{self.passive_start}-{self.passive_end}",
+            "sessions": count,
+            "uptime_seconds": uptime,
+            "uptime_text": f"{days}天 {hours:02d}:{minutes:02d}:{seconds:02d}",
+            "fingerprint": cert_fingerprint(),
+            "error": self.error,
+        }
+
+    # -------------------------------------------------- 会话
+    def add_session(self, session: _Session) -> None:
+        with self._session_lock:
+            self.sessions[session.sid] = session
+
+    def remove_session(self, sid: str, session: _Session | None = None) -> None:
+        with self._session_lock:
+            current = self.sessions.get(sid)
+            if current is not None:
+                self.sessions.pop(sid, None)
+
+    def count_user_sessions(self, username: str) -> int:
+        with self._session_lock:
+            return sum(1 for s in self.sessions.values() if s.username == username)
+
+    def online_sessions(self) -> list[dict[str, Any]]:
+        with self._session_lock:
+            items = list(self.sessions.values())
+        return [{
+            "sid": s.sid,
+            "username": s.username,
+            "ip": s.ip,
+            "protocol": "FTP",
+            "created": s.created,
+            "last": s.last,
+            "bytes_in": s.bytes_in,
+            "bytes_out": s.bytes_out,
+            "idle": int(time.time() - s.last),
+            "pid": 0,
+        } for s in items]
+
+    def kick_session(self, sid: str) -> bool:
+        with self._session_lock:
+            session = self.sessions.get(sid)
+        if not session:
+            return False
+        try:
+            handler = session.handler
+            handler.ioloop.call_soon_threadsafe(handler.close)
+            return True
+        except Exception:
+            log.exception("断开 FTP 会话失败 sid=%s", sid)
+            return False
+
+    def kick_user(self, username: str) -> int:
+        count = 0
+        with self._session_lock:
+            sids = [sid for sid, s in self.sessions.items() if s.username == username]
+        for sid in sids:
+            if self.kick_session(sid):
+                count += 1
+        return count
+
+    # -------------------------------------------------- 容量
+    def group_usage(self, root: str) -> int:
+        now = time.time()
+        cached = self._usage_cache.get(root)
+        if cached and now - cached[0] < 15:
+            return cached[1]
+        total = 0
+        try:
+            for current, _dirs, files in os.walk(root):
+                for name in files:
+                    try:
+                        total += os.path.getsize(os.path.join(current, name))
+                    except OSError:
+                        continue
+        except OSError:
+            total = 0
+        self._usage_cache[root] = (now, total)
+        return total
+
+    def invalidate_usage(self, root: str = "") -> None:
+        if root:
+            self._usage_cache.pop(root, None)
+        else:
+            self._usage_cache.clear()
+

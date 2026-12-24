@@ -1,0 +1,1902 @@
+"""Web 管理控制台：账号组、账号、批量导入导出、审计、服务控制。"""
+from __future__ import annotations
+
+import csv
+import io
+import hmac
+import ipaddress
+import os
+import re
+import secrets
+import shutil
+import string
+import tarfile
+import time
+from datetime import datetime
+from functools import wraps
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+from flask import (Flask, Response, flash, jsonify, redirect, render_template, request,
+                   session, url_for)
+
+from . import database as db
+from . import firewall
+from . import alerts
+from . import geo, policy, protection
+from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
+from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
+from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
+                       effective_perms, generate_totp_secret,
+                       hash_password, ip_allowed, load_or_create_secret, parse_permissions,
+                       perm_badges, perm_text, totp_step, totp_uri, valid_username,
+                       verify_password, verify_totp)
+
+PAGE_SIZE = 40
+PUBLIC_ENDPOINTS = {"login", "healthz", "static"}
+SESSION_IDLE_SECONDS = 4 * 60 * 60
+ADMIN_PASSWORD_MIN_LEN = 12
+# 账号不存在时也执行一次等成本校验，降低通过响应时间枚举账号的风险
+DUMMY_PASSWORD_HASH = ("scrypt$16384$8$1$hvazwPOk4sAdxj8tuLrGFg==$"
+                       "nwaOG9CiEbEus8VSTVMsXzIbk+fWgzMXAMzgJMTtK3M=")
+COMMON_PASSWORDS = {
+    "password", "password1", "password123", "password1234", "admin", "admin123", "admin1234",
+    "12345678", "123456789", "1234567890", "qwerty123", "abc12345", "p@ssw0rd",
+    "passw0rd", "welcome123", "letmein123", "iloveyou", "changeme",
+}
+
+
+def _protocol_names(allow_sftp: int | None, allow_ftp: int | None) -> list[str]:
+    """账号接入协议显示名；老数据缺列时按“仅 SFTP”处理。"""
+    names: list[str] = []
+    if int(allow_sftp if allow_sftp is not None else 1):
+        names.append("SFTP")
+    if int(allow_ftp or 0):
+        names.append("FTP")
+    return names
+
+
+def _parse_protocols(text: str) -> tuple[int, int] | None:
+    """导入用：把 sftp / ftp / both / SFTP+FTP 解析成 (allow_sftp, allow_ftp)。"""
+    raw = re.sub(r"[\s,，/、+|]+", " ", str(text or "")).strip().lower()
+    if not raw:
+        return None
+    if raw in {"both", "all", "两者", "全部", "sftp ftp", "ftp sftp", "sfpt+ftp"}:
+        return 1, 1
+    allow_sftp = 1 if "sftp" in raw else 0
+    allow_ftp = 1 if ("ftp" in raw.replace("sftp", "")) else 0
+    if not allow_sftp and not allow_ftp:
+        return None
+    return allow_sftp, allow_ftp
+
+
+def admin_password_error(password: str, username: str) -> str | None:
+    """管理员密码使用比 SFTP 账号更严格的最小长度，并拒绝常见口令。"""
+    min_len = max(ADMIN_PASSWORD_MIN_LEN, db.get_int_setting("min_password_len", 8))
+    error = check_password_policy(password, min_len)
+    if error:
+        return error
+    lowered = password.lower()
+    if username and username.lower() in lowered:
+        return "新密码不能包含管理员账号名"
+    if lowered in COMMON_PASSWORDS:
+        return "该密码过于常见，请更换更独立的管理员密码"
+    return None
+
+
+EVENT_LABELS = {
+    "login": "登录成功", "login_denied": "登录失败", "upload": "上传", "download": "下载",
+    "login_denied_summary": "重复拒绝汇总",
+    "connect": "连接建立", "connect_summary": "连接汇总",
+    "geo_block": "地域拒绝", "geo_block_summary": "地域拒绝汇总",
+    "delete": "删除文件", "rmdir": "删除目录", "mkdir": "新建目录", "rename": "重命名",
+    "deny": "权限拒绝", "ip_ban": "IP 封禁", "account_lock": "账号锁定",
+    "permanent_ban": "永久封禁", "permanent_release": "永久解封",
+    "firewall_check": "防火墙校验", "session_kick": "强制下线",
+    "virus": "病毒隔离", "virus_scan": "上传扫描", "virus_scan_error": "扫描异常",
+    "recycle": "移入回收站", "recycle_restore": "回收站恢复",
+    "security_release": "解除封禁", "timeout": "空闲断开", "server_start": "服务启动",
+    "server_stop": "服务停止", "admin_login": "管理台登录", "admin_logout": "管理台退出",
+    "admin_password": "管理员改密", "admin_identity": "管理员改名",
+    "totp_enable": "启用双因素", "totp_disable": "关闭双因素", "settings_update": "修改设置",
+    "user_create": "新建账号", "user_update": "更新账号", "user_delete": "删除账号",
+    "group_create": "新建账号组", "import": "批量导入", "export": "导出账号",
+    "log_archive": "日志归档",
+}
+
+
+def event_label(event: str) -> str:
+    return EVENT_LABELS.get(event, event or "—")
+
+
+def _human_size(size: int) -> str:
+    value = float(max(0, size))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def csv_safe(value: Any) -> Any:
+    """阻止 Excel/CSV 公式注入：危险前缀统一加单引号。"""
+    if value is None:
+        return ""
+    text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + text
+    return text
+
+
+def parse_public_keys(text: str) -> list[dict[str, str]]:
+    """解析 authorized_keys 文本，只接受 RSA/Ed25519/ECDSA 公钥。"""
+    import base64
+    import paramiko
+    allowed = {
+        "ssh-rsa": paramiko.RSAKey,
+        "ssh-ed25519": paramiko.Ed25519Key,
+        "ecdsa-sha2-nistp256": paramiko.ECDSAKey,
+        "ecdsa-sha2-nistp384": paramiko.ECDSAKey,
+        "ecdsa-sha2-nistp521": paramiko.ECDSAKey,
+    }
+    keys: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split()
+        if len(parts) < 2 or parts[0] not in allowed:
+            raise ValueError(f"不支持的密钥行：{line[:40]}")
+        try:
+            blob = base64.b64decode(parts[1], validate=True)
+            key = allowed[parts[0]](data=blob)
+        except Exception:
+            raise ValueError(f"公钥内容无效：{line[:40]}")
+        if key.get_base64() != parts[1]:
+            raise ValueError(f"公钥编码不一致：{line[:40]}")
+        if key.get_base64() in seen:
+            continue
+        seen.add(key.get_base64())
+        keys.append({"key_type": parts[0], "key_data": key.get_base64(),
+                     "comment": " ".join(parts[2:])[:100]})
+    return keys
+
+
+def ip_allowed_by_settings(ip: str) -> bool:
+    """管理台来源白名单；空配置表示不限制。"""
+    raw = (db.get_setting("web_allowed_ips", "") or "").strip()
+    if not raw:
+        return True
+    try:
+        addr = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    for token in re.split(r"[,;\s]+", raw):
+        token = token.strip()
+        if not token:
+            continue
+        try:
+            if addr in ipaddress.ip_network(token, strict=False):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def attachment_header(filename: str, ascii_fallback: str) -> dict[str, str]:
+    """HTTP 头只允许 latin-1，中文文件名用 RFC 5987 编码。"""
+    return {"Content-Disposition":
+            f"attachment; filename=\"{ascii_fallback}\"; filename*=UTF-8''{quote(filename)}"}
+
+
+def format_remaining(seconds: int) -> str:
+    seconds = max(0, int(seconds))
+    hours, remainder = divmod(seconds, 3600)
+    minutes, secs = divmod(remainder, 60)
+    if hours:
+        return f"{hours}小时{minutes:02d}分{secs:02d}秒"
+    if minutes:
+        return f"{minutes}分{secs:02d}秒"
+    return f"{secs}秒"
+
+
+def format_timestamp(value: float) -> str:
+    if not value:
+        return "—"
+    return datetime.fromtimestamp(value).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def decorate_bans(entries: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """给封禁明细补上页面展示用的时间文本，不改动 guard 内部状态。"""
+    for group in ("ips", "accounts"):
+        for item in entries.get(group, []):
+            if item.get("permanent"):
+                item["remaining_text"] = "永久"
+                item["until_text"] = "—"
+            else:
+                item["remaining_text"] = format_remaining(item.get("remaining", 0))
+                item["until_text"] = format_timestamp(item.get("until", 0))
+            item["banned_at_text"] = format_timestamp(item.get("banned_at", 0))
+    return entries
+
+
+def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
+               ftp_app=None) -> Flask:
+    app = Flask(
+        __name__,
+        template_folder=str(TEMPLATE_DIR),
+        static_folder=str(STATIC_DIR),
+        static_url_path="/static",
+    )
+    app.secret_key = load_or_create_secret(SECRET_KEY_PATH)
+    if ftp_app is None:
+        from .ftp_server import FTPServerApp
+        ftp_app = FTPServerApp(guard)
+    app.config.update(
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_NAME="weishi_sftp_session",
+        PERMANENT_SESSION_LIFETIME=60 * 60 * 8,
+        MAX_CONTENT_LENGTH=20 * 1024 * 1024,
+        JSON_AS_ASCII=False,
+    )
+
+    # ------------------------------------------------------------ 模板辅助
+    def _csrf_token() -> str:
+        if "_csrf" not in session:
+            session["_csrf"] = secrets.token_urlsafe(32)
+        return session["_csrf"]
+
+    def _csrf_valid() -> bool:
+        token = request.form.get("_csrf") or request.headers.get("X-CSRF-Token", "")
+        expected = session.get("_csrf") or ""
+        return bool(token and expected and secrets.compare_digest(str(token), str(expected)))
+
+    app.jinja_env.filters["perm_text"] = perm_text
+    app.jinja_env.filters["perm_badges"] = perm_badges
+    app.jinja_env.filters["eff_perm"] = effective_perms
+    app.jinja_env.filters["has_bit"] = lambda value, bit: bool(int(value or 0) & bit)
+    app.jinja_env.filters["event_label"] = event_label
+    app.jinja_env.filters["protocols"] = (
+        lambda u: _protocol_names((u or {}).get("allow_sftp"), (u or {}).get("allow_ftp")))
+    app.jinja_env.globals.update(
+        APP_NAME=APP_NAME,
+        APP_VERSION=APP_VERSION,
+        DATA_DIR=str(DATA_DIR),
+        csrf_token=_csrf_token,
+        now=lambda: datetime.now().strftime("%Y-%m-%d %H:%M"),
+    )
+
+    def _brand() -> dict[str, str]:
+        """品牌信息：允许客户换成自己的公司名/产品名，默认沿用唯识科技。"""
+        settings = db.get_settings()
+        product = (settings.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
+        company = (settings.get("brand_company") or "").strip()[:40]
+        tagline = (settings.get("brand_tagline") or "").strip()[:60]
+        kicker = (settings.get("brand_kicker") or "").strip()[:60] or "SECURE TRANSFER"
+        return {
+            "product": product,
+            "company": company,
+            "tagline": tagline,
+            "kicker": kicker.upper(),
+            "logo": (company or product)[:1],
+        }
+
+    @app.context_processor
+    def _inject_status():
+        admin = db.get_admin(session.get("admin", "")) if session.get("admin") else None
+        return {"server_status": sftp_app.status(), "current_admin": admin, "brand": _brand()}
+
+    def login_required(view):
+        @wraps(view)
+        def wrapper(*args, **kwargs):
+            if not session.get("admin"):
+                return redirect(url_for("login", next=request.path))
+            return view(*args, **kwargs)
+        return wrapper
+
+    # ------------------------------------------------------------ 请求钩子
+    @app.before_request
+    def _guard_request():
+        if request.endpoint == "static":
+            return None
+        ip = _client_ip()
+        if not ip_allowed_by_settings(ip):
+            db.audit("deny", username="", ip=ip, detail="管理台来源 IP 不在白名单",
+                     success=False)
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "forbidden"}), 403
+            return render_template("error.html", code=403,
+                                   message="当前来源 IP 不在管理台白名单内。"), 403
+        if request.endpoint in PUBLIC_ENDPOINTS:
+            return None
+        if not session.get("admin"):
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "unauthorized"}), 401
+            return redirect(url_for("login", next=request.path))
+
+        # 空闲超时：状态轮询不续期，避免页面整夜开着导致会话永不失效
+        now = time.time()
+        if request.path != "/api/status":
+            last_seen = session.get("last_seen")
+            try:
+                last_seen = float(last_seen) if last_seen is not None else now
+            except (TypeError, ValueError):
+                last_seen = now
+            if now - last_seen > SESSION_IDLE_SECONDS:
+                db.audit("admin_logout", username=session.get("admin", ""),
+                         ip=_client_ip(), detail="会话空闲超时")
+                session.clear()
+                if request.path.startswith("/api/"):
+                    return jsonify({"error": "session expired"}), 401
+                flash("登录状态已超时，请重新登录。", "error")
+                return redirect(url_for("login", next=request.path))
+            session["last_seen"] = now
+
+        # 管理员密码变更后，旧会话中的密码指纹不再匹配，立即失效
+        admin_row = db.get_admin(session["admin"])
+        stamp = (admin_row or {}).get("password_changed_at") or ""
+        if not admin_row or session.get("pwd_stamp", "") != stamp:
+            db.audit("admin_logout", username=session.get("admin", ""),
+                     ip=_client_ip(), detail="密码已变更或账号不可用，会话失效")
+            session.clear()
+            if request.path.startswith("/api/"):
+                return jsonify({"error": "session expired"}), 401
+            flash("登录状态已失效，请使用最新密码重新登录。", "error")
+            return redirect(url_for("login", next=request.path))
+
+        if request.method == "POST" and not _csrf_valid():
+            return render_template("error.html", code=400,
+                                   message="表单校验失败（CSRF），请返回页面重试。"), 400
+        return None
+
+    @app.after_request
+    def _security_headers(resp):
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("Permissions-Policy",
+                                "camera=(), microphone=(), geolocation=(), payment=()")
+        resp.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+        resp.headers.setdefault("Cross-Origin-Resource-Policy", "same-origin")
+        resp.headers.setdefault("X-Robots-Tag", "noindex, nofollow, noarchive")
+        resp.headers.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+        if request.is_secure:
+            resp.headers.setdefault("Strict-Transport-Security",
+                                    "max-age=31536000; includeSubDomains")
+        resp.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; connect-src 'self'; object-src 'none'; frame-src 'none'; "
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+        )
+        if request.endpoint != "static":
+            resp.headers["Cache-Control"] = "no-store, max-age=0"
+            resp.headers["Pragma"] = "no-cache"
+            resp.headers["Expires"] = "0"
+        return resp
+
+    # ------------------------------------------------------------ 登录
+    @app.route("/login", methods=["GET", "POST"])
+    def login():
+        if session.get("admin"):
+            return redirect(url_for("dashboard"))
+        if request.method == "POST":
+            if not _csrf_valid():
+                flash("页面已过期，请刷新后重新登录。", "error")
+                return render_template("login.html"), 400
+            ip = _client_ip()
+            banned, remain = web_guard.is_banned(ip)
+            if banned:
+                flash(f"尝试过于频繁，请 {remain} 秒后再试。", "error")
+                return render_template("login.html"), 429
+            username = (request.form.get("username") or "").strip()[:64]
+            password = (request.form.get("password") or "")[:128]
+            totp_code = (request.form.get("totp") or "").strip()[:12]
+            locked, lock_remain = web_guard.account_locked(username, ip)
+            if locked:
+                flash(f"该账号暂时锁定，请 {lock_remain} 秒后再试，或到「安全封禁」页解除。", "error")
+                return render_template("login.html"), 429
+            admin = db.get_admin(username)
+            if admin:
+                password_ok = verify_password(password, admin["password_hash"])
+            else:
+                verify_password(password, DUMMY_PASSWORD_HASH)
+                password_ok = False
+            totp_error = ""
+            if admin and password_ok and int(admin.get("totp_enabled") or 0):
+                step = verify_totp(decrypt_secret(str(admin.get("totp_secret") or "")), totp_code)
+                if step is None or (int(admin.get("totp_last_step") or 0) and
+                                    step < int(admin.get("totp_last_step") or 0)):
+                    password_ok = False
+                    totp_error = "动态口令错误或已使用，请重新输入。" if totp_code else "该账号已启用双因素，请填写 6 位动态码。"
+                    db.audit("admin_login", username=username, ip=ip,
+                             detail="动态口令错误或已使用", success=False)
+                else:
+                    db.set_admin_last_step(username, step)
+            if admin and password_ok:
+                web_guard.record_success(ip, username)
+                session.clear()
+                session.permanent = True
+                session["admin"] = username
+                session["_csrf"] = secrets.token_urlsafe(32)
+                session["last_seen"] = time.time()
+                session["pwd_stamp"] = admin.get("password_changed_at") or ""
+                db.touch_admin_login(username)
+                db.audit("admin_login", username=username, ip=ip, detail="管理界面登录")
+                next_url = request.args.get("next") or ""
+                if (not next_url.startswith("/") or next_url.startswith("//")
+                        or "\\" in next_url or "\r" in next_url or "\n" in next_url):
+                    next_url = url_for("dashboard")
+                return redirect(next_url)
+            web_guard.record_failure(ip, username)
+            db.audit("admin_login", username=username, ip=ip, detail=totp_error or "管理界面登录失败",
+                     success=False)
+            flash(totp_error or "账号或密码错误。", "error")
+        return render_template("login.html")
+
+    @app.route("/logout", methods=["POST"])
+    def logout():
+        db.audit("admin_logout", username=session.get("admin", ""), ip=_client_ip())
+        session.clear()
+        return redirect(url_for("login"))
+
+    # ------------------------------------------------------------ 概览
+    @app.route("/")
+    @login_required
+    def dashboard():
+        data = db.stats()
+        status = sftp_app.status()
+        ftp_status = ftp_app.status()
+        sessions = sftp_app.online_sessions() + ftp_app.online_sessions()
+        sessions.sort(key=lambda item: item.get("created", 0), reverse=True)
+        logs, _total = db.list_logs(page=1, per_page=10)
+        guard_stats = guard.snapshot()
+        data.update(status)
+        data["guard"] = guard_stats
+        root_warning = _root_warnings()
+        drives = [item["volume"] for item in local_drives()]
+        return render_template("dashboard.html", stats=data, sessions=sessions, logs=logs,
+                               root_warnings=root_warning, active="dashboard",
+                               metrics=METRICS.snapshot(), drives=drives,
+                               ftp=ftp_status, ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
+
+    @app.route("/api/status")
+    @login_required
+    def api_status():
+        status = sftp_app.status()
+        status["sessions"] = len(sftp_app.online_sessions()) + len(ftp_app.online_sessions())
+        status["guard"] = guard.snapshot()
+        status["ftp"] = ftp_app.status()
+        return jsonify(status)
+
+    @app.route("/api/system/stats")
+    @login_required
+    def api_system_stats():
+        """后台线程每 2 秒采样一次；接口只读缓存，避免多个页面互相干扰采样间隔。"""
+        return jsonify(METRICS.snapshot())
+
+    @app.route("/api/storage/history")
+    @login_required
+    def api_storage_history():
+        kind = (request.args.get("range") or "day").strip().lower()
+        if kind not in {"day", "week", "month", "year"}:
+            kind = "day"
+        return jsonify(build_storage_history(kind))
+
+    @app.route("/help")
+    @login_required
+    def help_page():
+        """功能说明：集中说明 1.6.9/1.6.9.x 新增安全能力与操作路径。"""
+        return render_template("help.html", active="help")
+
+    @app.route("/security/bans")
+    @login_required
+    def security_bans():
+        sftp_bans = decorate_bans(guard.entries())
+        web_bans = decorate_bans(web_guard.entries())
+        limits = {
+            "sftp_ip_threshold": db.get_int_setting("ban_threshold", 5),
+            "sftp_ip_minutes": db.get_int_setting("ban_minutes", 15),
+            "sftp_account_threshold": db.get_int_setting("account_lock_threshold", 8),
+            "sftp_account_minutes": db.get_int_setting("account_lock_minutes", 15),
+            "account_scope": db.get_setting("account_lock_scope", "account_ip"),
+            "web_ip_threshold": db.get_int_setting("web_ban_threshold", 5),
+            "web_ip_minutes": db.get_int_setting("web_ban_minutes", 10),
+            "web_account_threshold": db.get_int_setting("web_account_lock_threshold", 5),
+            "web_account_minutes": db.get_int_setting("web_account_lock_minutes", 10),
+        }
+        return render_template(
+            "security_bans.html",
+            sftp_bans=sftp_bans, web_bans=web_bans, limits=limits,
+            permanent_bans=guard.permanent_entries(), active="security",
+        )
+
+    @app.route("/security/bans/release", methods=["POST"])
+    @login_required
+    def security_bans_release():
+        scope = (request.form.get("scope") or "").strip()
+        kind = (request.form.get("kind") or "").strip()
+        target = (request.form.get("target") or "").strip()[:128]
+        selected = {"sftp": guard, "web": web_guard}.get(scope)
+        if selected is None:
+            flash("无效的解封范围。", "error")
+            return redirect(url_for("security_bans"))
+
+        scope_label = "SFTP 登录" if scope == "sftp" else "管理台登录"
+        if kind == "ip":
+            if not target:
+                flash("缺少要解除的 IP。", "error")
+                return redirect(url_for("security_bans"))
+            selected.reset_ip(target)
+            detail = f"解除{scope_label} IP 封禁：{target}"
+            audit_ip = _client_ip()
+            message = f"已解除 IP 封禁：{target}"
+        elif kind == "account":
+            if not target:
+                flash("缺少要解除的账号。", "error")
+                return redirect(url_for("security_bans"))
+            selected.reset_account(target)
+            detail = f"解除{scope_label}账号锁定：{target}"
+            audit_ip = _client_ip()
+            message = f"已解除账号锁定：{target}"
+        elif kind == "ip_all":
+            count = selected.clear_ips()
+            detail = f"全部解除{scope_label} IP 封禁，共 {count} 个"
+            audit_ip = _client_ip()
+            message = (f"已全部解除 {count} 个 IP 封禁。" if count
+                       else "当前没有有效的 IP 封禁。")
+        elif kind == "account_all":
+            count = selected.clear_accounts()
+            detail = f"全部解除{scope_label}账号锁定，共 {count} 个"
+            audit_ip = _client_ip()
+            message = (f"已全部解除 {count} 个账号锁定。" if count
+                       else "当前没有有效的账号锁定。")
+        else:
+            flash("无效的解封类型。", "error")
+            return redirect(url_for("security_bans"))
+
+        db.audit("security_release", username=session["admin"], ip=audit_ip, detail=detail)
+        flash(message + " 已即时生效，无需重启服务。", "success")
+        return redirect(url_for("security_bans"))
+
+    @app.route("/security/permanent/add", methods=["POST"])
+    @login_required
+    def security_permanent_add():
+        ip = (request.form.get("ip") or "").strip()[:64]
+        reason = (request.form.get("reason") or "").strip()[:200]
+        try:
+            ipaddress.ip_address(ip)
+        except ValueError:
+            flash("IP 地址格式不正确。", "error")
+            return redirect(url_for("security_bans"))
+        ok, msg = guard.add_permanent(ip, reason, session["admin"])
+        flash(msg if ok else msg, "success" if ok else "error")
+        return redirect(url_for("security_bans"))
+
+    @app.route("/security/permanent/release", methods=["POST"])
+    @login_required
+    def security_permanent_release():
+        ip = (request.form.get("ip") or "").strip()[:64]
+        ok, msg = guard.remove_permanent(ip, session["admin"])
+        flash(msg, "success" if ok else "error")
+        return redirect(url_for("security_bans"))
+
+    @app.route("/security/session/kick", methods=["POST"])
+    @login_required
+    def security_session_kick():
+        sid = (request.form.get("sid") or "").strip()[:64]
+        ok = sftp_app.kick_session(sid) or ftp_app.kick_session(sid)
+        flash("已强制下线该会话。" if ok else "会话不存在或已断开。",
+              "success" if ok else "error")
+        return redirect(request.referrer or url_for("dashboard"))
+
+    @app.route("/server/<action>", methods=["POST"])
+    @login_required
+    def server_control(action: str):
+        if action == "start":
+            ok, msg = sftp_app.start()
+        elif action == "stop":
+            ok, msg = sftp_app.stop()
+        elif action == "restart":
+            sftp_app.stop()
+            ok, msg = sftp_app.start()
+        else:
+            ok, msg = False, "未知操作"
+        flash(msg, "success" if ok else "error")
+        return redirect(url_for("dashboard"))
+
+    @app.route("/server/ftp/<action>", methods=["POST"])
+    @login_required
+    def ftp_control(action: str):
+        if action == "start":
+            db.set_settings({"ftp_enabled": "1"})
+            ok, msg = ftp_app.start()
+        elif action == "stop":
+            db.set_settings({"ftp_enabled": "0"})
+            ok, msg = ftp_app.stop()
+        elif action == "restart":
+            db.set_settings({"ftp_enabled": "1"})
+            ftp_app.stop()
+            ok, msg = ftp_app.start()
+        else:
+            ok, msg = False, "未知操作"
+        flash(msg, "success" if ok else "error")
+        return redirect(url_for("dashboard"))
+
+    # ------------------------------------------------------------ 账号组
+    @app.route("/groups")
+    @login_required
+    def groups():
+        items = db.list_groups()
+        for item in items:
+            item["usage"] = sftp_app.group_usage(item["root_dir"]) if os.path.isdir(item["root_dir"]) else 0
+            item["volume"] = volume_info(item["root_dir"])
+        return render_template("groups.html", groups=items, active="groups")
+
+    @app.route("/groups/new")
+    @login_required
+    def group_new():
+        return render_template("group_form.html", group=None, active="groups")
+
+    @app.route("/groups/<int:group_id>/edit")
+    @login_required
+    def group_edit(group_id: int):
+        group = db.get_group(group_id)
+        if not group:
+            flash("账号组不存在。", "error")
+            return redirect(url_for("groups"))
+        return render_template("group_form.html", group=group, active="groups")
+
+    @app.route("/groups/save", methods=["POST"])
+    @login_required
+    def group_save():
+        group_id = _form_int("group_id", 0)
+        name = (request.form.get("name") or "").strip()
+        root_dir = (request.form.get("root_dir") or "").strip().strip('"')
+        quota_mb = _form_int("quota_mb", 0)
+        description = (request.form.get("description") or "").strip()
+        perms = _form_perms()
+        errors: list[str] = []
+        if not name or len(name) > 40:
+            errors.append("账号组名称必填，且不超过 40 个字符。")
+        if not re.match(r"^[\w\u4e00-\u9fa5 ._-]{1,40}$", name):
+            errors.append("账号组名称只能包含中文、字母、数字、空格、点、下划线或短横线。")
+        if not root_dir or not os.path.isabs(root_dir):
+            errors.append("访问文件夹必须是绝对路径，例如 D:\\SFTP\\人事部。")
+        else:
+            root_dir = os.path.normpath(root_dir)
+            if not os.path.isdir(root_dir):
+                if request.form.get("create_dir"):
+                    try:
+                        os.makedirs(root_dir, exist_ok=True)
+                    except OSError as exc:
+                        errors.append(f"无法创建目录：{exc}")
+                else:
+                    errors.append("文件夹不存在，请勾选“自动创建”或重新选择。")
+        if perms == 0:
+            errors.append("请至少为账号组选择一项默认权限。")
+        if quota_mb < 0:
+            errors.append("配额不能为负数。")
+        existing = db.get_group_by_name(name)
+        if existing and int(existing["id"]) != group_id:
+            errors.append("账号组名称已存在。")
+        if errors:
+            for err in errors:
+                flash(err, "error")
+            group = {"id": group_id, "name": name, "root_dir": root_dir,
+                     "permissions": perms, "quota_mb": quota_mb, "description": description}
+            return render_template("group_form.html", group=group, active="groups"), 400
+
+        if group_id:
+            old = db.get_group(group_id)
+            db.update_group(group_id, name=name, root_dir=root_dir, permissions=perms,
+                            quota_mb=quota_mb, description=description)
+            db.audit("group_update", username=session["admin"], detail=f"更新账号组 {name}")
+            flash("账号组已更新。", "success")
+        else:
+            db.create_group(name, root_dir, perms, quota_mb, description)
+            db.audit("group_create", username=session["admin"], detail=f"新建账号组 {name}")
+            flash("账号组已创建。", "success")
+        return redirect(url_for("groups"))
+
+    @app.route("/groups/<int:group_id>/delete", methods=["POST"])
+    @login_required
+    def group_delete(group_id: int):
+        group = db.get_group(group_id)
+        if not group:
+            flash("账号组不存在。", "error")
+            return redirect(url_for("groups"))
+        in_use = db.group_user_count(group_id)
+        if in_use:
+            flash(f"该账号组下仍有 {in_use} 个账号，请先迁移或删除账号。", "error")
+            return redirect(url_for("groups"))
+        db.delete_group(group_id)
+        db.audit("group_delete", username=session["admin"], detail=f"删除账号组 {group['name']}")
+        flash("账号组已删除（服务器上的文件夹未删除）。", "success")
+        return redirect(url_for("groups"))
+
+    # ------------------------------------------------------------ 账号
+    @app.route("/users")
+    @login_required
+    def users():
+        keyword = (request.args.get("q") or "").strip()
+        items = db.list_users(keyword)
+        sessions = sftp_app.online_sessions()
+        online_counts: dict[str, int] = {}
+        for s in sessions:
+            online_counts[s["username"]] = online_counts.get(s["username"], 0) + 1
+        return render_template("users.html", users=items, keyword=keyword, active="users",
+                               sessions=sessions, online_counts=online_counts)
+
+    @app.route("/users/new")
+    @login_required
+    def user_new():
+        return render_template("user_form.html", user=None, groups=db.list_groups(), active="users")
+
+    @app.route("/users/<int:user_id>/edit")
+    @login_required
+    def user_edit(user_id: int):
+        user = db.get_user(user_id)
+        if not user:
+            flash("账号不存在。", "error")
+            return redirect(url_for("users"))
+        user = dict(user)
+        user["public_keys_text"] = "\n".join(
+            f"{item['key_type']} {item['key_data']} {item.get('comment','')}".strip()
+            for item in db.list_user_public_keys(user_id))
+        return render_template("user_form.html", user=user, groups=db.list_groups(), active="users")
+
+    @app.route("/users/save", methods=["POST"])
+    @login_required
+    def user_save():
+        user_id = _form_int("user_id", 0)
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+        group_id = _form_int("group_id", 0)
+        perm_mode = request.form.get("perm_mode") or "inherit"
+        custom_perms = _form_perms()
+        enabled = 1 if request.form.get("enabled") else 0
+        ip_allowlist = (request.form.get("ip_allowlist") or "").strip()
+        max_sessions = _form_int("max_sessions", 0)
+        deny_delete = 1 if request.form.get("deny_delete") else 0
+        deny_rename = 1 if request.form.get("deny_rename") else 0
+        deny_overwrite = 1 if request.form.get("deny_overwrite") else 0
+        pubkey_only = 1 if request.form.get("pubkey_only") else 0
+        allow_sftp = 1 if request.form.get("allow_sftp") else 0
+        allow_ftp = 1 if request.form.get("allow_ftp") else 0
+        public_keys_text = (request.form.get("public_keys") or "").strip()
+        note = (request.form.get("note") or "").strip()
+        try:
+            public_keys = parse_public_keys(public_keys_text)
+        except ValueError as exc:
+            public_keys = []
+            errors_public_key = str(exc)
+        else:
+            errors_public_key = ""
+
+        errors: list[str] = []
+        if errors_public_key:
+            errors.append(errors_public_key)
+        if pubkey_only and not public_keys:
+            errors.append("启用“仅公钥登录”前至少配置一把公钥。")
+        if pubkey_only:
+            allow_ftp = 0
+        if not allow_sftp and not allow_ftp:
+            errors.append("至少开启一种接入协议（SFTP 或 FTP）。")
+        if not valid_username(username):
+            errors.append("账号名需为 1-32 位字母、数字、点、下划线或短横线，且以字母或数字开头。")
+        if user_id:
+            current = db.get_user(user_id)
+            if not current:
+                errors.append("账号不存在。")
+            elif current["username"].lower() != username.lower():
+                existing = db.get_user_by_name(username)
+                if existing:
+                    errors.append("账号名已存在。")
+        else:
+            if db.get_user_by_name(username):
+                errors.append("账号名已存在。")
+        if not group_id or not db.get_group(group_id):
+            errors.append("请选择有效的账号组。")
+        if password:
+            policy = check_password_policy(password, db.get_int_setting("min_password_len", 8))
+            if policy:
+                errors.append(policy)
+        elif not user_id:
+            errors.append("新账号必须设置密码。")
+        if ip_allowlist:
+            for token in re.split(r"[,，;；\s]+", ip_allowlist):
+                if not token:
+                    continue
+                try:
+                    ipaddress.ip_network(token, strict=False)
+                except ValueError:
+                    errors.append(f"IP 白名单格式不正确：{token}")
+                    break
+        if max_sessions < 0:
+            errors.append("并发上限不能为负数。")
+        if perm_mode not in {"inherit", "custom"}:
+            perm_mode = "inherit"
+
+        if errors:
+            for err in errors:
+                flash(err, "error")
+            user = {"id": user_id, "username": username, "group_id": group_id,
+                    "perm_mode": perm_mode, "permissions": custom_perms, "enabled": enabled,
+                    "ip_allowlist": ip_allowlist, "max_sessions": max_sessions,
+                    "deny_delete": deny_delete, "deny_rename": deny_rename,
+                    "deny_overwrite": deny_overwrite, "pubkey_only": pubkey_only,
+                    "allow_sftp": allow_sftp, "allow_ftp": allow_ftp,
+                    "note": note, "public_keys_text": public_keys_text,
+                    "group_permissions": None, "last_login": ""}
+            return render_template("user_form.html", user=user, groups=db.list_groups(),
+                                   active="users"), 400
+
+        try:
+            if user_id:
+                fields: dict[str, Any] = dict(group_id=group_id, perm_mode=perm_mode,
+                                              permissions=custom_perms, enabled=enabled,
+                                              ip_allowlist=ip_allowlist,
+                                              max_sessions=max_sessions,
+                                              deny_delete=deny_delete,
+                                              deny_rename=deny_rename,
+                                              deny_overwrite=deny_overwrite,
+                                              pubkey_only=pubkey_only,
+                                              allow_sftp=allow_sftp, allow_ftp=allow_ftp,
+                                              note=note)
+                if password:
+                    fields["password_hash"] = hash_password(password)
+                db.update_user(user_id, **fields)
+                db.replace_user_public_keys(user_id, public_keys)
+                db.audit("user_update", username=session["admin"],
+                         detail=f"更新账号 {username}，公钥 {len(public_keys)} 把")
+                flash("账号已更新。", "success")
+            else:
+                new_id = db.create_user(username, hash_password(password), group_id, perm_mode,
+                                        custom_perms, enabled, ip_allowlist, max_sessions, note,
+                                        deny_delete, deny_rename, deny_overwrite,
+                                        allow_sftp, allow_ftp)
+                db.update_user(new_id, pubkey_only=pubkey_only)
+                db.replace_user_public_keys(new_id, public_keys)
+                db.audit("user_create", username=session["admin"],
+                         detail=f"新建账号 {username}，协议 {', '.join(_protocol_names(allow_sftp, allow_ftp))}，"
+                                f"公钥 {len(public_keys)} 把")
+                flash("账号已创建。", "success")
+        except Exception as exc:
+            flash(f"保存失败：{exc}", "error")
+            return redirect(url_for("users"))
+        return redirect(url_for("users"))
+
+    @app.route("/users/<int:user_id>/delete", methods=["POST"])
+    @login_required
+    def user_delete(user_id: int):
+        user = db.get_user(user_id)
+        if not user:
+            flash("账号不存在。", "error")
+        else:
+            sftp_app.kick_user(user["username"])
+            db.delete_user(user_id)
+            db.audit("user_delete", username=session["admin"],
+                     detail=f"删除账号 {user['username']}")
+            flash(f"账号 {user['username']} 已删除。", "success")
+        return redirect(url_for("users"))
+
+    @app.route("/users/<int:user_id>/kick", methods=["POST"])
+    @login_required
+    def user_kick(user_id: int):
+        user = db.get_user(user_id)
+        if user:
+            n = sftp_app.kick_user(user["username"])
+            flash(f"已断开 {n} 个在线会话。" if n else "该账号当前没有在线会话。", "success")
+        return redirect(url_for("users"))
+
+    # ------------------------------------------------------------ 导入导出
+    @app.route("/users/export.csv")
+    @login_required
+    def users_export():
+        items = db.list_users()
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["用户名", "密码", "账号组", "权限模式", "权限", "启用", "协议",
+                         "IP白名单", "最大并发", "禁止删除", "禁止重命名", "禁止覆盖",
+                         "备注", "最近登录"])
+        for u in items:
+            writer.writerow([
+                csv_safe(u["username"]), "", csv_safe(u.get("group_name") or ""),
+                "继承账号组" if u["perm_mode"] == "inherit" else "自定义",
+                perm_text(effective_perms(u)),
+                "启用" if u["enabled"] else "停用",
+                "+".join(_protocol_names(u.get("allow_sftp"), u.get("allow_ftp"))),
+                csv_safe(u["ip_allowlist"]), u["max_sessions"] or "",
+                "是" if u.get("deny_delete") else "否",
+                "是" if u.get("deny_rename") else "否",
+                "是" if u.get("deny_overwrite") else "否",
+                csv_safe(u["note"]), csv_safe(u["last_login"] or ""),
+            ])
+        data = "\ufeff" + out.getvalue()
+        filename = f"SFTP账号_{datetime.now():%Y%m%d_%H%M}.csv"
+        db.audit("export", username=session["admin"], detail=f"导出 {len(items)} 个账号")
+        return Response(data, mimetype="text/csv; charset=utf-8",
+                        headers=attachment_header(filename, "sftp-users.csv"))
+
+    @app.route("/users/template.csv")
+    @login_required
+    def users_template():
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["用户名", "密码", "账号组", "权限", "启用", "协议", "IP白名单",
+                         "最大并发", "禁止删除", "禁止重命名", "禁止覆盖", "备注"])
+        writer.writerow(["zhangsan", "Abc123456", "财务组", "完全控制", "启用", "SFTP", "",
+                         "2", "是", "是", "是", "财务备份同步账号"])
+        writer.writerow(["lisi", "Abc123456", "财务组", "读", "启用", "SFTP+FTP", "192.168.1.0/24",
+                         "1", "否", "否", "否", "只读，老设备走 FTP"])
+        data = "\ufeff" + out.getvalue()
+        return Response(data, mimetype="text/csv; charset=utf-8",
+                        headers=attachment_header("SFTP账号导入模板.csv", "sftp-import-template.csv"))
+
+    @app.route("/users/import", methods=["GET", "POST"])
+    @login_required
+    def users_import():
+        result = None
+        if request.method == "POST":
+            file = request.files.get("file")
+            if not file or not file.filename:
+                flash("请选择 CSV 或 XLSX 文件。", "error")
+            else:
+                try:
+                    rows = _read_table(file)
+                except Exception as exc:
+                    flash(f"文件解析失败：{exc}", "error")
+                    return render_template("import_users.html", result=None, active="users")
+                if len(rows) > 3000:
+                    flash("单次导入不能超过 3000 行。", "error")
+                    return render_template("import_users.html", result=None, active="users")
+                result = _import_users(rows)
+                db.audit("import", username=session["admin"],
+                         detail=f"导入完成：成功 {result['created'] + result['updated']}，"
+                                f"失败 {len(result['errors'])}")
+        return render_template("import_users.html", result=result, active="users")
+
+    # ------------------------------------------------------------ 日志
+    @app.route("/logs")
+    @login_required
+    def logs():
+        page = max(1, _form_int("page", 1, request.args))
+        event = (request.args.get("event") or "").strip()
+        username = (request.args.get("username") or "").strip()
+        only_failed = request.args.get("failed") == "1"
+        items, total = db.list_logs(page, PAGE_SIZE, event, username, only_failed)
+        pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        return render_template("logs.html", logs=items, page=page, pages=pages, total=total,
+                               event=event, username=username, only_failed=only_failed,
+                               active="logs")
+
+    @app.route("/logs/export.csv")
+    @login_required
+    def logs_export():
+        items, _ = db.list_logs(page=1, per_page=5000,
+                               event=(request.args.get("event") or "").strip(),
+                               username=(request.args.get("username") or "").strip(),
+                               only_failed=request.args.get("failed") == "1")
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["时间", "事件", "账号", "来源IP", "路径", "详情", "结果"])
+        for item in items:
+            writer.writerow([csv_safe(item["ts"]), csv_safe(item["event"]),
+                             csv_safe(item["username"]), csv_safe(item["ip"]),
+                             csv_safe(item["path"]), csv_safe(item["detail"]),
+                             "成功" if item["success"] else "失败"])
+        data = "\ufeff" + out.getvalue()
+        return Response(data, mimetype="text/csv; charset=utf-8",
+                        headers=attachment_header("SFTP审计日志.csv", "sftp-audit-logs.csv"))
+
+    @app.route("/logs/prune", methods=["POST"])
+    @login_required
+    def logs_prune():
+        days = db.get_int_setting("log_retention_days", 90)
+        removed = db.prune_logs(days)
+        flash(f"已清理 {removed} 条超过 {days} 天的日志。", "success")
+        return redirect(url_for("logs"))
+
+    @app.route("/logs/clear", methods=["POST"])
+    @login_required
+    def logs_clear():
+        total = db.clear_audit_logs()
+        db.audit("log_clear", username=session["admin"], ip=_client_ip(),
+                 detail=f"手动清空审计日志 {total} 条")
+        flash(f"已清空 {total} 条审计日志（本次清空操作本身已记入新的日志）。", "success")
+        return redirect(url_for("logs"))
+
+    @app.route("/logs/verify", methods=["POST"])
+    @login_required
+    def logs_verify():
+        result = db.verify_audit_chain()
+        if result.get("ok"):
+            flash(f"审计哈希链校验通过，共校验 {result.get('checked', 0)} 条。", "success")
+        else:
+            flash(f"审计链在记录 #{result.get('bad_id')} 处校验失败，可能存在篡改。", "error")
+        return redirect(url_for("logs"))
+
+    @app.route("/logs/archive", methods=["POST"])
+    @login_required
+    def logs_archive():
+        import gzip
+        archive_dir = DATA_DIR / (db.get_setting("log_archive_dir", "archive") or "archive")
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        items, total = db.list_logs(page=1, per_page=100000)
+        name = f"sftp-audit-{datetime.now():%Y%m%d-%H%M%S}.csv.gz"
+        target = archive_dir / name
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["时间", "事件", "账号", "来源IP", "路径", "详情", "结果", "行哈希"])
+        for item in items:
+            writer.writerow([csv_safe(item["ts"]), csv_safe(item["event"]),
+                             csv_safe(item["username"]), csv_safe(item["ip"]),
+                             csv_safe(item["path"]), csv_safe(item["detail"]),
+                             "成功" if item["success"] else "失败",
+                             csv_safe(item.get("row_hash", ""))])
+        raw = ("\ufeff" + out.getvalue()).encode("utf-8")
+        with gzip.open(target, "wb") as fh:
+            fh.write(raw)
+        db.audit("log_archive", username=session["admin"],
+                 detail=f"归档 {len(items)}/{total} 条日志到 {target}")
+        flash(f"已归档 {len(items)} 条日志：{target}", "success")
+        return redirect(url_for("logs"))
+
+    # ------------------------------------------------------------ 设置
+    @app.route("/settings", methods=["GET", "POST"])
+    @login_required
+    def settings():
+        if request.method == "POST":
+            errors = []
+            sftp_port = _form_int("sftp_port", 2222)
+            if not (1 <= sftp_port <= 65535):
+                errors.append("SFTP 端口需在 1-65535 之间。")
+            max_tries = _form_int("max_auth_tries", 3)
+            ban_threshold = _form_int("ban_threshold", 5)
+            ban_minutes = _form_int("ban_minutes", 15)
+            ban_escalate = "1" if request.form.get("ban_escalate") else "0"
+            firewall_auto_block = "1" if request.form.get("firewall_auto_block") else "0"
+            max_preauth_ip = _form_int("max_preauth_per_ip", 8)
+            max_preauth_global = _form_int("max_preauth_global", 64)
+            max_new_conn = _form_int("max_new_conn_per_min", 60)
+            max_channels = _form_int("max_channels_per_conn", 4)
+            auth_timeout = _form_int("auth_timeout_sec", 10)
+            max_threads = _form_int("max_server_threads", 128)
+            acct_threshold = _form_int("account_lock_threshold", 8)
+            acct_minutes = _form_int("account_lock_minutes", 15)
+            acct_scope = (request.form.get("account_lock_scope") or "account_ip").strip()
+            if acct_scope not in {"account_ip", "account"}:
+                acct_scope = "account_ip"
+            bulk_threshold = _form_int("bulk_op_threshold", 50)
+            bulk_window = _form_int("bulk_op_window_sec", 600)
+            log_connect = (request.form.get("log_connect") or "summary").strip().lower()
+            if log_connect not in {"off", "summary", "all"}:
+                log_connect = "summary"
+            geo_mode = (request.form.get("geo_mode") or "off").strip().lower()
+            if geo_mode not in {"off", "cn", "ip"}:
+                geo_mode = "off"
+            geo_log_policy = (request.form.get("geo_log_policy") or "summary").strip().lower()
+            if geo_log_policy not in {"off", "summary", "all"}:
+                geo_log_policy = "summary"
+            web_ban_threshold = _form_int("web_ban_threshold", 5)
+            web_ban_minutes = _form_int("web_ban_minutes", 10)
+            web_acct_threshold = _form_int("web_account_lock_threshold", 5)
+            web_acct_minutes = _form_int("web_account_lock_minutes", 10)
+            idle_timeout = _form_int("idle_timeout", 900)
+            max_sessions = _form_int("max_sessions_per_user", 3)
+            upload_limit = _form_int("upload_limit_mb", 10240)
+            min_password = _form_int("min_password_len", 8)
+            retention = _form_int("log_retention_days", 90)
+            sftp_host = (request.form.get("sftp_host") or "0.0.0.0").strip()
+            ftp_host = (request.form.get("ftp_host") or "0.0.0.0").strip()
+            ftp_port = _form_int("ftp_port", 21)
+            ftp_plain = "1" if request.form.get("ftp_plain_enabled") else "0"
+            ftp_passive_start = _form_int("ftp_passive_start", 30000)
+            ftp_passive_end = _form_int("ftp_passive_end", 30009)
+            ftp_masq = (request.form.get("ftp_masquerade_address") or "").strip()[:100]
+            ftp_max_conn = _form_int("ftp_max_conn", 200)
+            ftp_max_conn_per_ip = _form_int("ftp_max_conn_per_ip", 10)
+            web_host = (request.form.get("web_host") or "127.0.0.1").strip()
+            web_port = _form_int("web_port", 8080)
+            web_https = "1" if request.form.get("web_https") else "0"
+            web_allowed = (request.form.get("web_allowed_ips") or "").strip()[:500]
+            alert_webhook = (request.form.get("alert_webhook_url") or "").strip()[:500]
+            alert_secret = (request.form.get("alert_webhook_secret") or "").strip()[:200]
+            smtp_host = (request.form.get("alert_smtp_host") or "").strip()[:200]
+            smtp_to = (request.form.get("alert_smtp_to") or "").strip()[:200]
+            smtp_user = (request.form.get("alert_smtp_user") or "").strip()[:200]
+            smtp_password = (request.form.get("alert_smtp_password") or "")[:200]
+            smtp_port = _form_int("alert_smtp_port", 587)
+            smtp_tls = (request.form.get("alert_smtp_tls") or "starttls").strip().lower()
+            if smtp_tls not in {"starttls", "ssl", "none"}:
+                smtp_tls = "starttls"
+            alert_interval = _form_int("alert_min_interval", 300)
+            recycle_enabled = "1" if request.form.get("recycle_enabled") else "0"
+            recycle_days = _form_int("recycle_retention_days", 30)
+            recycle_max = _form_int("recycle_single_max_mb", 2048)
+            version_backup = "1" if request.form.get("version_backup") else "0"
+            version_keep = _form_int("version_keep", 10)
+            upload_scan = "1" if request.form.get("upload_scan") else "0"
+            upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
+            brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
+            brand_company = (request.form.get("brand_company") or "").strip()[:40]
+            brand_tagline = (request.form.get("brand_tagline") or "").strip()[:60]
+            brand_kicker = (request.form.get("brand_kicker") or "").strip()[:60]
+            if web_allowed:
+                for token in re.split(r"[,;\s]+", web_allowed):
+                    token = token.strip()
+                    if not token:
+                        continue
+                    try:
+                        ipaddress.ip_network(token, strict=False)
+                    except ValueError:
+                        errors.append(f"管理台白名单格式不正确：{token}")
+            if web_host not in {"127.0.0.1", "0.0.0.0", "::1"}:
+                errors.append("管理台监听地址只能是 127.0.0.1、::1 或 0.0.0.0。")
+            if not (1 <= web_port <= 65535):
+                errors.append("管理台端口需在 1-65535 之间。")
+            if max_tries < 1 or max_tries > 10:
+                errors.append("认证尝试次数需在 1-10 之间。")
+            for label, value, low, high in [
+                ("单 IP 未认证并发", max_preauth_ip, 1, 50),
+                ("全局未认证并发", max_preauth_global, 1, 1000),
+                ("单 IP 每分钟新连接", max_new_conn, 1, 600),
+                ("单连接通道上限", max_channels, 1, 64),
+                ("认证超时", auth_timeout, 3, 120),
+                ("TCP 线程上限", max_threads, 16, 1024),
+                ("SMTP 端口", smtp_port, 1, 65535),
+                ("告警抑制间隔", alert_interval, 30, 86400),
+                ("回收站保留天数", recycle_days, 1, 3650),
+                ("回收站单文件上限", recycle_max, 0, 102400),
+                ("版本保留份数", version_keep, 1, 100),
+                ("FTP 端口", ftp_port, 1, 65535),
+                ("FTP 被动起始端口", ftp_passive_start, 1024, 65535),
+                ("FTP 被动结束端口", ftp_passive_end, 1024, 65535),
+                ("FTP 连接总数上限", ftp_max_conn, 1, 2048),
+                ("FTP 单 IP 连接上限", ftp_max_conn_per_ip, 0, 512),
+            ]:
+                if value < low or value > high:
+                    errors.append(f"{label}需在 {low}-{high} 之间。")
+            if ftp_passive_start > ftp_passive_end:
+                errors.append("FTP 被动端口起始值不能大于结束值。")
+            elif ftp_passive_end - ftp_passive_start + 1 > 200:
+                errors.append("FTP 被动端口范围建议不超过 200 个，当前过多。")
+            for label, value in [("FTP 监听地址", ftp_host), ("FTP 外网映射地址", ftp_masq)]:
+                if value and value not in {"0.0.0.0"}:
+                    try:
+                        ipaddress.ip_address(value)
+                    except ValueError:
+                        errors.append(f"{label}需填写合法的 IP 地址，例如 0.0.0.0 或 192.168.1.100。")
+            if ban_threshold < 1:
+                errors.append("封禁阈值至少为 1。")
+            if acct_threshold < 1:
+                errors.append("账号锁定阈值至少为 1。")
+            if bulk_threshold < 1 or bulk_threshold > 10000:
+                errors.append("批量操作告警阈值需在 1-10000 之间。")
+            if bulk_window < 60 or bulk_window > 86400:
+                errors.append("批量操作统计窗口需在 60-86400 秒之间。")
+            if min_password < 6:
+                errors.append("最小密码长度至少 6 位。")
+            for label, value in [("管理台 IP 封禁阈值", web_ban_threshold),
+                                 ("管理台账号锁定阈值", web_acct_threshold)]:
+                if value < 1 or value > 100:
+                    errors.append(f"{label}需在 1-100 之间。")
+            for label, value in [("管理台 IP 封禁时长", web_ban_minutes),
+                                 ("管理台账号锁定时长", web_acct_minutes)]:
+                if value < 1 or value > 1440:
+                    errors.append(f"{label}需在 1-1440 分钟之间。")
+            for label, value in [("空闲超时", idle_timeout), ("并发上限", max_sessions),
+                                 ("上传上限", upload_limit), ("日志保留", retention)]:
+                if value < 0:
+                    errors.append(f"{label}不能为负数。")
+            if errors:
+                for err in errors:
+                    flash(err, "error")
+                return redirect(url_for("settings"))
+            old_values = db.get_settings()
+            db.set_settings({
+                "sftp_host": sftp_host, "sftp_port": str(sftp_port),
+                "ftp_host": ftp_host, "ftp_port": str(ftp_port),
+                "ftp_plain_enabled": ftp_plain,
+                "ftp_passive_start": str(ftp_passive_start),
+                "ftp_passive_end": str(ftp_passive_end),
+                "ftp_masquerade_address": ftp_masq,
+                "ftp_max_conn": str(ftp_max_conn),
+                "ftp_max_conn_per_ip": str(ftp_max_conn_per_ip),
+                "max_auth_tries": str(max_tries), "ban_threshold": str(ban_threshold),
+                "ban_minutes": str(ban_minutes), "ban_escalate": ban_escalate,
+                "firewall_auto_block": firewall_auto_block,
+                "max_preauth_per_ip": str(max_preauth_ip),
+                "max_preauth_global": str(max_preauth_global),
+                "max_new_conn_per_min": str(max_new_conn),
+                "max_channels_per_conn": str(max_channels),
+                "auth_timeout_sec": str(auth_timeout),
+                "max_server_threads": str(max_threads),
+                "account_lock_threshold": str(acct_threshold),
+                "account_lock_minutes": str(acct_minutes),
+                "account_lock_scope": acct_scope,
+                "bulk_op_threshold": str(bulk_threshold),
+                "bulk_op_window_sec": str(bulk_window),
+                "idle_timeout": str(idle_timeout),
+                "web_ban_threshold": str(web_ban_threshold),
+                "web_ban_minutes": str(web_ban_minutes),
+                "web_account_lock_threshold": str(web_acct_threshold),
+                "web_account_lock_minutes": str(web_acct_minutes),
+                "max_sessions_per_user": str(max_sessions),
+                "upload_limit_mb": str(upload_limit), "min_password_len": str(min_password),
+                "log_retention_days": str(retention),
+                "web_host": web_host, "web_port": str(web_port),
+                "web_https": web_https, "web_allowed_ips": web_allowed,
+                "alert_webhook_url": alert_webhook, "alert_webhook_secret": alert_secret,
+                "alert_smtp_host": smtp_host, "alert_smtp_to": smtp_to,
+                "alert_smtp_user": smtp_user, "alert_smtp_password": smtp_password,
+                "alert_smtp_port": str(smtp_port), "alert_smtp_tls": smtp_tls,
+                "alert_min_interval": str(alert_interval),
+                "recycle_enabled": recycle_enabled,
+                "recycle_retention_days": str(recycle_days),
+                "recycle_single_max_mb": str(recycle_max),
+                "version_backup": version_backup, "version_keep": str(version_keep),
+                "upload_scan": upload_scan, "upload_scan_action": upload_action,
+                "log_connect": log_connect, "geo_mode": geo_mode,
+                "geo_log_policy": geo_log_policy,
+                "brand_product": brand_product, "brand_company": brand_company,
+                "brand_tagline": brand_tagline, "brand_kicker": brand_kicker,
+            })
+            policy.reset()
+            geo.get_filter().reload(force=True)
+            db.audit("settings_update", username=session["admin"], detail="修改系统设置")
+            if web_host == "0.0.0.0":
+                remote = ",".join(token.strip() for token in re.split(r"[,;\s]+", web_allowed)
+                                  if token.strip())
+                ok, msg = firewall.enable_management_rule(web_port, remote)
+                if not ok:
+                    flash(f"设置已保存，但管理台防火墙规则添加失败：{msg or '未知错误'}。"
+                          f"请点「开放局域网访问」重试，或手动放行 TCP {web_port}。", "error")
+            else:
+                firewall.remove_management_rule()
+            web_changed = (old_values.get("web_host") != web_host
+                           or old_values.get("web_port") != str(web_port)
+                           or old_values.get("web_https") != web_https)
+            if web_changed and runtime is not None:
+                runtime.restart_web_async()
+            ftp_changed = any(old_values.get(key) != new_value for key, new_value in {
+                "ftp_host": ftp_host, "ftp_port": str(ftp_port),
+                "ftp_plain_enabled": ftp_plain,
+                "ftp_passive_start": str(ftp_passive_start),
+                "ftp_passive_end": str(ftp_passive_end),
+                "ftp_masquerade_address": ftp_masq,
+                "ftp_max_conn": str(ftp_max_conn),
+                "ftp_max_conn_per_ip": str(ftp_max_conn_per_ip),
+            }.items())
+            if ftp_changed and ftp_app.is_running():
+                ftp_app.stop()
+                ftp_app.start()
+                flash("设置已保存，FTP 服务已按新参数重启。", "success")
+            elif web_changed:
+                flash("设置已保存；管理台监听正在重启，约 2 秒后生效。", "success")
+            elif request.form.get("restart_sftp") and sftp_app.is_running():
+                sftp_app.stop()
+                sftp_app.start()
+                flash("设置已保存，SFTP 服务已重启。", "success")
+            elif ftp_changed:
+                flash("设置已保存；FTP 服务当前未运行，下次启动时生效。", "success")
+            else:
+                flash("设置已保存；SFTP 端口/绑定地址的变更需重启 SFTP 服务后生效。", "success")
+            return redirect(url_for("settings"))
+        values = db.get_settings()
+        return render_template("settings.html", s=values, status=sftp_app.status(),
+                               ftp=ftp_app.status(), active="settings")
+
+    @app.route("/settings/test-alert", methods=["POST"])
+    @login_required
+    def settings_test_alert():
+        ok, msg = alerts.test_alert()
+        db.audit("settings_update", username=session["admin"],
+                 detail=f"测试告警：{msg}", success=ok)
+        flash(msg, "success" if ok else "error")
+        return redirect(url_for("settings"))
+
+    @app.route("/settings/lan-access", methods=["POST"])
+    @login_required
+    def settings_lan_access():
+        action = (request.form.get("action") or "").strip()
+        port = db.get_int_setting("web_port", 8080)
+        if action == "enable":
+            allowed = db.get_setting("web_allowed_ips", "")
+            remote = ",".join(token.strip() for token in re.split(r"[,;\s]+", allowed)
+                              if token.strip())
+            ok, msg = firewall.enable_management_rule(port, remote)
+            if not ok:
+                db.audit("settings_update", username=session["admin"],
+                         detail=f"开放管理台失败：防火墙规则添加失败（TCP {port}）", ok=False)
+                flash(f"防火墙规则添加失败：{msg or '未知错误'}。"
+                      f"请确认服务以 LocalSystem 运行，或手动放行 TCP {port}。", "error")
+                return redirect(url_for("settings"))
+            db.set_settings({"web_host": "0.0.0.0"})
+            db.audit("settings_update", username=session["admin"],
+                     detail=f"开放管理台局域网访问 0.0.0.0:{port}，已添加防火墙规则")
+            flash(f"已开放局域网访问 0.0.0.0:{port}，防火墙已放行；管理台正在重启，约 2 秒后生效。", "success")
+        elif action == "disable":
+            firewall.remove_management_rule()
+            db.set_settings({"web_host": "127.0.0.1"})
+            db.audit("settings_update", username=session["admin"],
+                     detail="恢复管理台仅本机访问，已删除管理台防火墙规则")
+            flash("已恢复仅本机访问 127.0.0.1；管理台正在重启，约 2 秒后生效。", "success")
+        else:
+            flash("无效的管理台访问操作。", "error")
+            return redirect(url_for("settings"))
+        if runtime is not None:
+            runtime.restart_web_async()
+        return redirect(url_for("settings"))
+
+    @app.route("/settings/regenerate-hostkey", methods=["POST"])
+    @login_required
+    def regenerate_hostkey():
+        from .config import HOST_KEY_PATH
+        try:
+            sftp_app.stop()
+            if HOST_KEY_PATH.exists():
+                backup = HOST_KEY_PATH.with_suffix(".bak")
+                shutil.copy2(HOST_KEY_PATH, backup)
+                HOST_KEY_PATH.unlink()
+            sftp_app.load_host_key()
+            ok, msg = sftp_app.start()
+            db.audit("hostkey_regenerate", username=session["admin"], detail="重新生成主机密钥")
+            flash("主机密钥已重新生成，客户端首次连接需重新确认指纹。" if ok else msg,
+                  "success" if ok else "error")
+        except Exception as exc:
+            flash(f"重新生成失败：{exc}", "error")
+        return redirect(url_for("settings"))
+
+    @app.route("/account/password", methods=["GET", "POST"])
+    @login_required
+    def change_password():
+        if request.method == "POST":
+            current = request.form.get("current") or ""
+            new = request.form.get("new") or ""
+            confirm = request.form.get("confirm") or ""
+            admin = db.get_admin(session["admin"])
+            if not admin or not verify_password(current, admin["password_hash"]):
+                flash("当前密码不正确。", "error")
+            elif new != confirm:
+                flash("两次输入的新密码不一致。", "error")
+            else:
+                policy = admin_password_error(new, session["admin"])
+                if policy:
+                    flash(policy, "error")
+                elif verify_password(new, admin["password_hash"]):
+                    flash("新密码不能与当前密码相同。", "error")
+                else:
+                    db.update_admin_password(session["admin"], hash_password(new))
+                    db.audit("admin_password", username=session["admin"], detail="修改管理员密码")
+                    session.clear()
+                    flash("管理员密码已修改，请使用新密码重新登录。", "success")
+                    return redirect(url_for("login"))
+        return render_template("password.html", active="settings")
+
+    @app.route("/account/profile", methods=["GET", "POST"])
+    @login_required
+    def account_profile():
+        admin = db.get_admin(session["admin"])
+        if not admin:
+            session.clear()
+            return redirect(url_for("login"))
+        if request.method == "POST":
+            current = request.form.get("current_password") or ""
+            new_name = (request.form.get("username") or "").strip()[:32]
+            display = (request.form.get("display_name") or "").strip()[:32]
+            if not verify_password(current, admin["password_hash"]):
+                flash("当前密码不正确。", "error")
+            elif not valid_username(new_name):
+                flash("登录名只能使用字母开头，允许字母、数字、下划线、点和短横线。", "error")
+            elif not display:
+                flash("显示名不能为空。", "error")
+            elif db.get_admin(new_name) and new_name != admin["username"]:
+                flash("该登录名已被占用。", "error")
+            else:
+                old_name = admin["username"]
+                db.update_admin_identity(old_name, new_name, display)
+                session["admin"] = new_name
+                db.audit("admin_identity", username=new_name, ip=_client_ip(),
+                         detail=f"管理员登录名 {old_name} → {new_name}，显示名 {display}")
+                flash("管理员身份已更新，下次登录请使用新登录名。", "success")
+                return redirect(url_for("account_profile"))
+        return render_template("admin_profile.html", admin=admin, active="settings")
+
+    @app.route("/account/totp", methods=["GET", "POST"])
+    @login_required
+    def account_totp():
+        admin = db.get_admin(session["admin"])
+        if not admin:
+            session.clear()
+            return redirect(url_for("login"))
+        if request.method == "POST":
+            action = (request.form.get("action") or "").strip()
+            code = (request.form.get("code") or "").strip()
+            password = request.form.get("password") or ""
+            if not verify_password(password, admin["password_hash"]):
+                flash("当前密码不正确。", "error")
+            elif action == "enable":
+                secret = session.get("totp_setup_secret") or ""
+                step = verify_totp(secret, code)
+                if not secret or step is None:
+                    flash("动态口令不正确，请确认手机时间准确后重试。", "error")
+                else:
+                    recovery = [secrets.token_hex(4) for _ in range(8)]
+                    db.update_admin_totp(admin["username"], encrypt_secret(secret), 1,
+                                         encrypt_secret(" ".join(recovery)), step)
+                    session.pop("totp_setup_secret", None)
+                    db.audit("totp_enable", username=admin["username"], ip=_client_ip(),
+                             detail="启用 TOTP 双因素")
+                    flash("双因素认证已启用，请保存恢复码。", "success")
+                    return render_template("admin_totp.html", admin=db.get_admin(admin["username"]),
+                                           recovery=recovery, active="settings")
+            elif action == "disable":
+                step = verify_totp(decrypt_secret(str(admin.get("totp_secret") or "")), code)
+                if step is None:
+                    flash("动态口令不正确，未关闭双因素。", "error")
+                else:
+                    db.update_admin_totp(admin["username"], "", 0, "", 0)
+                    db.audit("totp_disable", username=admin["username"], ip=_client_ip(),
+                             detail="关闭 TOTP 双因素", success=True)
+                    flash("双因素认证已关闭。", "success")
+                    return redirect(url_for("account_totp"))
+        secret = session.get("totp_setup_secret")
+        if not secret and not int(admin.get("totp_enabled") or 0):
+            secret = generate_totp_secret()
+            session["totp_setup_secret"] = secret
+        return render_template("admin_totp.html", admin=admin, secret=secret,
+                               otpauth=totp_uri(secret, admin["username"]),
+                               active="settings")
+
+    @app.route("/recycle")
+    @login_required
+    def recycle():
+        items = db.list_recycle(300)
+        for item in items:
+            item["size_text"] = _human_size(int(item.get("size") or 0))
+        return render_template("recycle.html", items=items, active="recycle")
+
+    @app.route("/recycle/restore", methods=["POST"])
+    @login_required
+    def recycle_restore():
+        item_id = _form_int("item_id", 0)
+        item = db.get_recycle_item(item_id)
+        if not item:
+            flash("回收站记录不存在。", "error")
+            return redirect(url_for("recycle"))
+        user = db.get_user_by_name(str(item.get("username") or ""))
+        root = ""
+        if user and user.get("group_id"):
+            group = db.get_group(int(user["group_id"]))
+            root = str((group or {}).get("root_dir") or "")
+        if not root:
+            flash("原账号或账号组已不存在，无法确定恢复目录。", "error")
+            return redirect(url_for("recycle"))
+        ok, msg = protection.restore_recycle(item_id, root)
+        flash(msg, "success" if ok else "error")
+        return redirect(url_for("recycle"))
+
+    @app.route("/recycle/delete", methods=["POST"])
+    @login_required
+    def recycle_delete():
+        item_id = _form_int("item_id", 0)
+        item = db.get_recycle_item(item_id)
+        if item:
+            try:
+                Path(str(item.get("stored_path") or "")).unlink(missing_ok=True)
+            except Exception:
+                pass
+            db.delete_recycle_item(item_id)
+            db.audit("recycle", username=session["admin"],
+                     detail=f"永久清除回收站记录 #{item_id}")
+            flash("已从回收站永久清除。", "success")
+        return redirect(url_for("recycle"))
+
+    # ------------------------------------------------------------ 文件夹浏览
+    @app.route("/browse")
+    @login_required
+    def browse():
+        raw = (request.args.get("path") or "").strip()
+        pick = request.args.get("pick") == "1"
+        entries = []
+        parent = None
+        error = ""
+        current = ""
+        volume = None
+        if raw:
+            current = os.path.normpath(raw)
+            if not os.path.isabs(current):
+                error = "请输入绝对路径。"
+            elif not os.path.isdir(current):
+                error = "目录不存在或不可访问。"
+            else:
+                parent = _parent_dir(current)
+                entries = _list_dirs(current)
+                volume = _volume_info(current)
+        drives = _list_drives() if not raw else []
+        return render_template("browse.html", current=current, parent=parent, entries=entries,
+                               drives=drives, pick=pick, error=error, volume=volume,
+                               active="groups")
+
+    @app.route("/api/browse")
+    @login_required
+    def browse_api():
+        raw = (request.args.get("path") or "").strip()
+        payload: dict[str, Any] = {"current": "", "parent": None, "entries": [],
+                                   "drives": [], "volume": None, "error": ""}
+        if raw:
+            current = os.path.normpath(raw)
+            if not os.path.isabs(current):
+                payload["error"] = "请输入绝对路径。"
+                return jsonify(payload), 400
+            if not os.path.isdir(current):
+                payload["error"] = "目录不存在或不可访问。"
+                return jsonify(payload), 404
+            payload["current"] = current
+            payload["parent"] = _parent_dir(current)
+            payload["entries"] = _list_dirs(current)
+            payload["volume"] = _volume_info(current)
+        else:
+            payload["drives"] = _list_drives()
+        return jsonify(payload)
+
+    @app.route("/api/browse/mkdir", methods=["POST"])
+    @login_required
+    def browse_mkdir_api():
+        raw_parent = (request.form.get("path") or "").strip()
+        parent = os.path.normpath(raw_parent) if raw_parent else ""
+        name = (request.form.get("name") or "").strip()
+        target, error, exists = _create_folder(parent, name)
+        if error:
+            payload = {"error": error, "path": target, "exists": bool(exists)}
+            return jsonify(payload), (409 if exists else 400)
+        db.audit("mkdir", username=session["admin"], path=target,
+                 detail="管理台文件夹选择器新建文件夹")
+        return jsonify({"ok": True, "path": target, "name": name})
+
+    @app.route("/browse/mkdir", methods=["POST"])
+    @login_required
+    def browse_mkdir():
+        pick = request.form.get("pick") == "1"
+        parent = os.path.normpath((request.form.get("path") or "").strip())
+        name = (request.form.get("name") or "").strip()
+
+        def back(message: str = "", category: str = "error", target_path: str | None = None):
+            if message:
+                flash(message, category)
+            chosen = target_path or parent
+            kwargs = {"path": chosen, "pick": "1"} if pick else {"path": chosen}
+            return redirect(url_for("browse", **kwargs))
+
+        if not parent or not os.path.isabs(parent) or not os.path.isdir(parent):
+            return back("请先进入一个有效的目录，再新建文件夹。")
+        target, error, exists = _create_folder(parent, name)
+        if exists:
+            return back("同名文件夹已存在，已进入该目录。", "info", target)
+        if error:
+            return back(error)
+        db.audit("mkdir", username=session["admin"], path=target, detail="管理台新建文件夹")
+        return back("文件夹已创建，可以直接选择。", "success", target)
+
+    # ------------------------------------------------------------ 健康检查
+    @app.route("/healthz")
+    def healthz():
+        return jsonify({"ok": True, "sftp": sftp_app.is_running(), "version": APP_VERSION})
+
+    # ------------------------------------------------------------ 错误页
+    @app.errorhandler(404)
+    def not_found(_e):
+        return render_template("error.html", code=404, message="页面不存在。"), 404
+
+    @app.errorhandler(413)
+    def too_large(_e):
+        return render_template("error.html", code=413, message="上传文件过大。"), 413
+
+    @app.errorhandler(500)
+    def server_error(_e):
+        return render_template("error.html", code=500, message="服务器内部错误，请查看日志。"), 500
+
+    return app
+
+
+# ---------------------------------------------------------------- 辅助函数
+
+def _client_ip() -> str:
+    return request.remote_addr or ""
+
+
+def _form_int(name: str, default: int = 0, source=None) -> int:
+    src = source if source is not None else request.form
+    try:
+        return int(str(src.get(name, default)).strip())
+    except (TypeError, ValueError):
+        return default
+
+
+def _form_perms() -> int:
+    if request.form.get("full"):
+        return 7
+    bits = 0
+    if request.form.get("read"):
+        bits |= 1
+    if request.form.get("write"):
+        bits |= 2
+    if request.form.get("delete"):
+        bits |= 4
+    return bits
+
+
+GIB = 1024 ** 3
+LOW_SPACE_BYTES = 10 * GIB
+
+
+def _format_gib(value: int) -> str:
+    gib = value / GIB
+    if gib >= 100:
+        return f"{gib:.0f} GB"
+    if gib >= 10:
+        return f"{gib:.1f} GB"
+    return f"{gib:.2f} GB"
+
+
+def _is_low_space(free_bytes: int) -> bool:
+    """剩余空间小于 10 GiB 视为不足；等于 10 GiB 仍为绿色。"""
+    return int(free_bytes) < LOW_SPACE_BYTES
+
+
+def _volume_info(path: str) -> dict[str, Any] | None:
+    """返回路径所在磁盘的容量信息；网络盘或权限不足时安静降级。"""
+    try:
+        absolute = os.path.abspath(path)
+        drive = os.path.splitdrive(absolute)[0]
+        if not drive:
+            return None
+        root = drive if drive.endswith(("\\", "/")) else drive + "\\"
+        usage = shutil.disk_usage(root)
+    except (OSError, ValueError):
+        return None
+    total = int(usage.total)
+    free = int(usage.free)
+    used = max(0, total - free)
+    return {
+        "drive": root,
+        "total": total,
+        "used": used,
+        "free": free,
+        "free_gib": round(free / GIB, 1),
+        "total_gib": round(total / GIB, 1),
+        "free_text": _format_gib(free),
+        "total_text": _format_gib(total),
+        "used_percent": round((used / total) * 100, 1) if total else 0,
+        "free_percent": round((free / total) * 100, 1) if total else 0,
+        "low": _is_low_space(free),
+    }
+
+
+def _list_drives() -> list[dict[str, Any]]:
+    drives = []
+    for letter in string.ascii_uppercase:
+        path = f"{letter}:\\"
+        if os.path.isdir(path):
+            drives.append({"name": path, "path": path, "volume": _volume_info(path)})
+    return drives
+
+
+def _parent_dir(path: str) -> str | None:
+    parent = os.path.dirname(os.path.normpath(path))
+    if not parent or os.path.normcase(parent) == os.path.normcase(os.path.normpath(path)):
+        return None
+    return parent
+
+
+def _list_dirs(path: str) -> list[dict[str, str]]:
+    out = []
+    try:
+        with os.scandir(path) as it:
+            for entry in it:
+                try:
+                    if entry.is_dir() and not entry.name.startswith("$"):
+                        out.append({"name": entry.name, "path": os.path.join(path, entry.name)})
+                except OSError:
+                    continue
+    except OSError:
+        return []
+    out.sort(key=lambda x: x["name"].lower())
+    return out
+
+
+def _create_folder(parent: str, name: str) -> tuple[str | None, str, bool]:
+    """在 parent 下新建文件夹。返回 (目标路径, 错误, 是否已存在同名目录)。"""
+    if not parent or not os.path.isabs(parent) or not os.path.isdir(parent):
+        return None, "请先进入一个有效的目录，再新建文件夹。", False
+    if not name or name in {".", ".."} or len(name) > 80:
+        return None, "文件夹名称不能为空，且长度不能超过 80 个字符。", False
+    if any(ch in name for ch in '\\/:*?"<>|') or any(ord(ch) < 32 for ch in name):
+        return None, "文件夹名称不能包含 \\ / : * ? \" < > | 等字符。", False
+    if name.endswith((".", " ")):
+        return None, "文件夹名称不能以点或空格结尾。", False
+    target = os.path.join(parent, name)
+    if os.path.isdir(target):
+        return target, "同名文件夹已存在。", True
+    if os.path.exists(target):
+        return None, "同名文件已存在，请换一个名称。", False
+    try:
+        os.mkdir(target)
+    except OSError as exc:
+        return None, f"创建文件夹失败：{exc}", False
+    return target, "", False
+
+
+def _root_warnings() -> list[str]:
+    warnings = []
+    for group in db.list_groups():
+        root = group["root_dir"]
+        if not os.path.isdir(root):
+            warnings.append(f"账号组「{group['name']}」的目录不存在：{root}")
+    return warnings
+
+
+COLUMN_ALIASES = {
+    "username": {"用户名", "账号", "帐号", "username", "user"},
+    "password": {"密码", "口令", "password", "pass"},
+    "group": {"账号组", "组", "组名", "用户组", "group", "groupname"},
+    "permissions": {"权限", "permissions", "perm", "permission"},
+    "enabled": {"启用", "状态", "enabled", "enable"},
+    "ip_allowlist": {"ip白名单", "白名单", "允许ip", "ip_allowlist", "ipwhitelist"},
+    "max_sessions": {"最大并发", "并发", "max_sessions", "maxsessions"},
+    "deny_delete": {"禁止删除", "禁删", "deny_delete"},
+    "deny_rename": {"禁止重命名", "禁改名", "deny_rename"},
+    "deny_overwrite": {"禁止覆盖", "禁覆盖", "deny_overwrite"},
+    "protocols": {"协议", "接入协议", "protocols", "protocol"},
+    "note": {"备注", "说明", "note", "remark"},
+}
+
+
+def _read_table(file) -> list[dict[str, str]]:
+    filename = (file.filename or "").lower()
+    if filename.endswith(".csv") or filename.endswith(".txt"):
+        raw = file.read()
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("gbk", errors="replace")
+        reader = csv.DictReader(io.StringIO(text))
+        return [dict(row) for row in reader]
+    if filename.endswith(".xlsx") or filename.endswith(".xlsm"):
+        import openpyxl
+        wb = openpyxl.load_workbook(file, read_only=True, data_only=True)
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+        if not rows:
+            return []
+        header = [str(cell or "").strip() for cell in rows[0]]
+        result = []
+        for row in rows[1:]:
+            if not any(row):
+                continue
+            result.append({header[i]: ("" if row[i] is None else str(row[i]).strip())
+                           for i in range(min(len(header), len(row)))})
+        wb.close()
+        return result
+    raise ValueError("仅支持 .csv / .xlsx 文件")
+
+
+def _normalize_row(row: dict[str, str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for key, aliases in COLUMN_ALIASES.items():
+        for header, value in row.items():
+            if header is None:
+                continue
+            if str(header).strip().lower() in aliases:
+                out[key] = str(value or "").strip()
+                break
+    return out
+
+
+def _import_flag(value: str) -> int:
+    raw = str(value or "").strip().lower()
+    if not raw:
+        return 0
+    return 0 if raw in {"0", "false", "否", "不", "no", "off"} else 1
+
+
+def _import_users(rows: list[dict[str, str]]) -> dict[str, Any]:
+    result = {"created": 0, "updated": 0, "skipped": 0, "errors": []}
+    groups = {g["name"]: g for g in db.list_groups()}
+    seen: set[str] = set()
+    for index, raw in enumerate(rows, start=2):
+        row = _normalize_row(raw)
+        username = row.get("username", "")
+        if not username and not any(row.values()):
+            continue
+        if not valid_username(username):
+            result["errors"].append(f"第 {index} 行：账号名不合法（{username or '空'}）")
+            continue
+        if username.lower() in seen:
+            result["errors"].append(f"第 {index} 行：文件内账号重复（{username}）")
+            continue
+        seen.add(username.lower())
+        group_name = row.get("group", "")
+        group = groups.get(group_name)
+        if not group:
+            result["errors"].append(f"第 {index} 行：账号组不存在（{group_name or '空'}）")
+            continue
+        perm_raw = row.get("permissions", "").strip()
+        perm_mode = "inherit"
+        perms = 0
+        if perm_raw and perm_raw not in {"继承", "继承账号组", "inherit"}:
+            try:
+                perms = parse_permissions(perm_raw)
+            except ValueError:
+                result["errors"].append(f"第 {index} 行：权限无法识别（{perm_raw}）")
+                continue
+            perm_mode = "custom"
+        enabled_raw = row.get("enabled", "").strip().lower()
+        enabled = 0 if enabled_raw in {"0", "false", "停用", "禁用", "no"} else 1
+        ip_allowlist = row.get("ip_allowlist", "")
+        if ip_allowlist:
+            for token in re.split(r"[,，;；\s]+", ip_allowlist):
+                if not token:
+                    continue
+                try:
+                    ipaddress.ip_network(token, strict=False)
+                except ValueError:
+                    result["errors"].append(f"第 {index} 行：IP 白名单不合法（{token}）")
+                    ip_allowlist = None
+                    break
+            if ip_allowlist is None:
+                continue
+        try:
+            max_sessions = int(row.get("max_sessions") or 0)
+        except ValueError:
+            max_sessions = 0
+        note = row.get("note", "")
+        deny_delete = _import_flag(row.get("deny_delete", ""))
+        deny_rename = _import_flag(row.get("deny_rename", ""))
+        deny_overwrite = _import_flag(row.get("deny_overwrite", ""))
+        proto_raw = (row.get("protocols") or "").strip()
+        protocols = _parse_protocols(proto_raw)
+        if proto_raw and protocols is None:
+            result["errors"].append(f"第 {index} 行：协议无法识别（{proto_raw}），"
+                                    f"可填 SFTP、FTP 或 SFTP+FTP")
+            continue
+        password = row.get("password", "")
+        existing = db.get_user_by_name(username)
+        if existing:
+            fields: dict[str, Any] = dict(group_id=group["id"], perm_mode=perm_mode,
+                                          permissions=perms, enabled=enabled,
+                                          ip_allowlist=ip_allowlist,
+                                          max_sessions=max_sessions,
+                                          deny_delete=deny_delete,
+                                          deny_rename=deny_rename,
+                                          deny_overwrite=deny_overwrite, note=note)
+            if protocols is not None:
+                fields["allow_sftp"], fields["allow_ftp"] = protocols
+            if password:
+                policy = check_password_policy(password, db.get_int_setting("min_password_len", 8))
+                if policy:
+                    result["errors"].append(f"第 {index} 行：{policy}")
+                    continue
+                fields["password_hash"] = hash_password(password)
+            db.update_user(int(existing["id"]), **fields)
+            result["updated"] += 1
+        else:
+            if not password:
+                result["errors"].append(f"第 {index} 行：新账号缺少密码（{username}）")
+                continue
+            policy = check_password_policy(password, db.get_int_setting("min_password_len", 8))
+            if policy:
+                result["errors"].append(f"第 {index} 行：{policy}")
+                continue
+            allow_sftp, allow_ftp = protocols if protocols is not None else (1, 0)
+            db.create_user(username, hash_password(password), group["id"], perm_mode, perms,
+                           enabled, ip_allowlist, max_sessions, note,
+                           deny_delete, deny_rename, deny_overwrite,
+                           allow_sftp, allow_ftp)
+            result["created"] += 1
+    return result

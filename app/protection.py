@@ -1,0 +1,207 @@
+"""防护增强：删除回收站、覆盖前版本快照、上传 Defender 扫描。"""
+from __future__ import annotations
+
+import logging
+import os
+import queue
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+from . import database as db
+from .config import DATA_DIR
+
+log = logging.getLogger("protection")
+_recycle_root = DATA_DIR / "recycle"
+_version_root = DATA_DIR / "versions"
+_quarantine_root = DATA_DIR / "quarantine"
+_scan_queue: "queue.Queue[tuple[str, str, dict] | None]" = queue.Queue()
+_scan_thread: threading.Thread | None = None
+_scan_lock = threading.Lock()
+
+
+def _safe_name(name: str) -> str:
+    return "".join(ch for ch in name if ch.isalnum() or ch in "._-")[:120] or "file"
+
+
+def _ctx_user(ctx: dict | None) -> str:
+    return str((ctx or {}).get("username") or "")
+
+
+def recycle_file(real_path: str, vpath: str, ctx: dict | None, reason: str = "delete") -> bool:
+    """删除前把文件移入回收站；目录、超大文件或关闭功能时跳过。"""
+    try:
+        if db.get_setting("recycle_enabled", "1") != "1":
+            return False
+        if not os.path.isfile(real_path):
+            return False
+        max_mb = db.get_int_setting("recycle_single_max_mb", 2048)
+        size = os.path.getsize(real_path)
+        if max_mb > 0 and size > max_mb * 1024 * 1024:
+            return False
+        _recycle_root.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        token = os.urandom(4).hex()
+        name = _safe_name(os.path.basename(real_path))
+        stored = _recycle_root / f"{stamp}-{token}-{name}"
+        shutil.move(real_path, str(stored))
+        db.add_recycle_item(vpath, os.path.basename(real_path), "file", size, reason,
+                            _ctx_user(ctx), str(stored))
+        db.audit("recycle", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
+                 path=vpath, detail=f"删除前移入回收站：{reason}")
+        return True
+    except Exception as exc:
+        log.warning("移入回收站失败 path=%s：%s", real_path, exc)
+        return False
+
+
+def restore_recycle(item_id: int, root: str) -> tuple[bool, str]:
+    item = db.get_recycle_item(item_id)
+    if not item or item.get("restored_at"):
+        return False, "回收站记录不存在或已恢复"
+    stored = Path(str(item.get("stored_path") or ""))
+    if not stored.exists():
+        return False, "回收站文件已丢失"
+    target = Path(root) / str(item["original_path"]).lstrip("/")
+    if target.exists():
+        return False, "原位置已存在同名文件，未覆盖"
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(stored), str(target))
+        db.mark_recycle_restored(item_id)
+        db.audit("recycle_restore", username="admin", path=str(item["original_path"]),
+                 detail="从回收站恢复")
+        return True, "已恢复到原位置"
+    except Exception as exc:
+        return False, f"恢复失败：{exc}"
+
+
+def purge_recycle() -> int:
+    days = db.get_int_setting("recycle_retention_days", 30)
+    cutoff = time.time() - max(1, days) * 86400
+    removed = 0
+    for item in db.list_recycle(1000):
+        try:
+            stored = Path(str(item.get("stored_path") or ""))
+            created = time.mktime(time.strptime(str(item.get("created_at")), "%Y-%m-%d %H:%M:%S"))
+            if created < cutoff:
+                if stored.exists():
+                    stored.unlink()
+                db.delete_recycle_item(int(item["id"]))
+                removed += 1
+        except Exception:
+            continue
+    return removed
+
+
+def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
+    """覆盖已有文件前保留旧版本，最多保留 version_keep 份。"""
+    try:
+        if not os.path.isfile(real_path):
+            return False
+        if db.get_setting("version_backup", "1") != "1":
+            return False
+        keep = max(1, db.get_int_setting("version_keep", 10))
+        rel = str(vpath).strip("/")
+        if ".." in rel.split("/"):
+            return False
+        target_dir = _version_root / Path(rel).parent
+        target_dir.mkdir(parents=True, exist_ok=True)
+        stem = _safe_name(os.path.basename(real_path))
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        target = target_dir / f".{stem}.{stamp}.{os.urandom(3).hex()}.bak"
+        shutil.copy2(real_path, target)
+        items = sorted(target_dir.glob(f".{stem}.*.bak"), key=lambda p: p.stat().st_mtime,
+                       reverse=True)
+        for old in items[keep:]:
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        return True
+    except Exception as exc:
+        log.warning("版本快照失败 path=%s：%s", real_path, exc)
+        return False
+
+
+# ---------------------------------------------------------------- Defender 扫描
+
+def _defender_exe() -> str | None:
+    candidates = [
+        Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Windows Defender" / "MpCmdRun.exe",
+        Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft" / "Windows Defender" / "Platform",
+    ]
+    for item in candidates[:1]:
+        if item.exists():
+            return str(item)
+    platform = candidates[1]
+    if platform.exists():
+        found = sorted(platform.glob("*/MpCmdRun.exe"), reverse=True)
+        if found:
+            return str(found[0])
+    return None
+
+
+def _scan_one(real_path: str, vpath: str, ctx: dict) -> None:
+    exe = _defender_exe()
+    if not exe:
+        db.audit("virus_scan_error", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
+                 path=vpath, detail="未找到 Windows Defender 扫描程序", success=False)
+        return
+    try:
+        proc = subprocess.run([exe, "-Scan", "-ScanType", "3", "-File", real_path],
+                              capture_output=True, text=True, encoding="mbcs", errors="replace",
+                              timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        out = ((proc.stdout or "") + (proc.stderr or "")).strip()[:400]
+        # MpCmdRun 返回码：0 未发现威胁，2 发现威胁，其他为扫描异常
+        if proc.returncode == 2:
+            _quarantine_root.mkdir(parents=True, exist_ok=True)
+            target = _quarantine_root / f"{time.strftime('%Y%m%d-%H%M%S')}-{_safe_name(os.path.basename(real_path))}"
+            shutil.move(real_path, str(target))
+            db.audit("virus", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
+                     path=vpath, detail=f"Defender 检出威胁，已隔离：{out}", success=False)
+            log.warning("上传文件检出威胁并隔离 path=%s", vpath)
+        elif proc.returncode == 0:
+            db.audit("virus_scan", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
+                     path=vpath, detail="Defender 扫描通过")
+        else:
+            db.audit("virus_scan_error", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
+                     path=vpath, detail=f"扫描异常 code={proc.returncode} {out}", success=False)
+    except Exception as exc:
+        db.audit("virus_scan_error", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
+                 path=vpath, detail=f"扫描失败：{exc}", success=False)
+
+
+def _scan_worker() -> None:
+    while True:
+        item = _scan_queue.get()
+        try:
+            if item is None:
+                return
+            _scan_one(*item)
+        except Exception:
+            log.exception("上传扫描异常")
+        finally:
+            _scan_queue.task_done()
+
+
+def scan_upload_async(real_path: str, vpath: str, ctx: dict | None) -> None:
+    try:
+        if db.get_setting("upload_scan", "0") != "1":
+            return
+        if not real_path or not os.path.isfile(real_path):
+            return
+        global _scan_thread
+        with _scan_lock:
+            if _scan_thread is None or not _scan_thread.is_alive():
+                _scan_thread = threading.Thread(target=_scan_worker, name="upload-scan", daemon=True)
+                _scan_thread.start()
+        _scan_queue.put((real_path, vpath, dict(ctx or {})))
+    except Exception as exc:
+        log.warning("提交上传扫描失败：%s", exc)
+
+
+def maintain() -> None:
+    purge_recycle()

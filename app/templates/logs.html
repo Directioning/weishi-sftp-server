@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}审计日志{% endblock %}
+{% block crumb %}审计日志{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>审计日志</h1>
+    <div class="sub">登录、文件传输、删除、拒绝访问与封禁事件全部留痕，按时间倒序显示。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('logs_export', event=event, username=username, failed='1' if only_failed else '') }}">导出当前结果</a>
+    <form method="post" action="{{ url_for('logs_verify') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-sm" type="submit">校验哈希链</button>
+    </form>
+    <form method="post" action="{{ url_for('logs_archive') }}" class="inline-form"
+          data-confirm="把当前全部审计日志归档为 gzip CSV？归档不会删除在线记录。">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-sm" type="submit">归档日志</button>
+    </form>
+    <form method="post" action="{{ url_for('logs_prune') }}" class="inline-form"
+          data-confirm="按保留策略清理过期日志？当前策略见系统设置。">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-sm" type="submit">清理过期日志</button>
+    </form>
+    <form method="post" action="{{ url_for('logs_clear') }}" class="inline-form"
+          data-confirm="确定清空全部审计日志？此操作不可恢复，建议先“导出当前结果”或“归档日志”。清空后会新增一条“手动清空”记录。">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-sm btn-danger" type="submit">清空全部日志</button>
+    </form>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <form method="get" action="{{ url_for('logs') }}" class="toolbar">
+      <select name="event" style="width:170px">
+        <option value="">全部事件</option>
+        {% for value, label in [('login','登录成功'),('login_denied','登录失败'),('upload','上传'),('download','下载'),('delete','删除文件'),('rmdir','删除目录'),('mkdir','新建目录'),('rename','重命名'),('deny','权限拒绝'),('ip_ban','IP 封禁'),('account_lock','账号锁定'),('security_release','解除封禁'),('timeout','空闲断开'),('server_start','服务启动'),('server_stop','服务停止'),('admin_login','管理台登录'),('admin_logout','管理台退出'),('admin_password','管理员改密'),('settings_update','修改设置'),('user_create','新建账号'),('user_update','更新账号'),('user_delete','删除账号'),('group_create','新建账号组'),('import','批量导入'),('export','导出账号')] %}
+          <option value="{{ value }}" {{ 'selected' if event == value }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+      <input type="text" name="username" value="{{ username }}" placeholder="账号过滤" style="width:170px">
+      <label class="check" style="font-size:12.5px">
+        <input type="checkbox" name="failed" value="1" {{ 'checked' if only_failed }}> 仅看失败
+      </label>
+      <button class="btn btn-sm" type="submit">筛选</button>
+      {% if event or username or only_failed %}<a class="btn btn-ghost btn-sm" href="{{ url_for('logs') }}">重置</a>{% endif %}
+    </form>
+    <span class="hint">共 {{ total }} 条</span>
+  </div>
+  <div class="card-body tight">
+    {% if logs %}
+    <table class="table">
+      <thead><tr><th style="width:150px">时间</th><th style="width:110px">事件</th><th>账号</th><th>来源 IP</th><th>路径</th><th>详情</th><th style="width:70px">结果</th></tr></thead>
+      <tbody>
+      {% for item in logs %}
+        <tr>
+          <td class="mono nowrap">{{ item.ts }}</td>
+          <td>{{ item.event }}</td>
+          <td>{{ item.username or '—' }}</td>
+          <td class="mono">{{ item.ip or '—' }}</td>
+          <td class="mono">{{ item.path or '—' }}</td>
+          <td class="muted">{{ item.detail or '—' }}</td>
+          <td><span class="badge {{ 'badge-on' if item.success else 'badge-delete' }}">{{ '成功' if item.success else '失败' }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>没有日志记录</strong>调整筛选条件，或等待有客户端连接后再查看。</div>
+    {% endif %}
+  </div>
+  <div class="card-foot">
+    <span class="hint">第 {{ page }} / {{ pages }} 页</span>
+    <div class="pagination">
+      {% if page > 1 %}
+        <a class="page-num" href="{{ url_for('logs', page=page-1, event=event, username=username, failed='1' if only_failed else '') }}">上一页</a>
+      {% endif %}
+      {% for p in range(1, pages + 1) %}
+        {% if p == 1 or p == pages or (p >= page - 2 and p <= page + 2) %}
+          <a class="page-num {{ 'active' if p == page }}" href="{{ url_for('logs', page=p, event=event, username=username, failed='1' if only_failed else '') }}">{{ p }}</a>
+        {% elif p == page - 3 or p == page + 3 %}
+          <span class="page-num">…</span>
+        {% endif %}
+      {% endfor %}
+      {% if page < pages %}
+        <a class="page-num" href="{{ url_for('logs', page=page+1, event=event, username=username, failed='1' if only_failed else '') }}">下一页</a>
+      {% endif %}
+    </div>
+  </div>
+</section>
+{% endblock %}

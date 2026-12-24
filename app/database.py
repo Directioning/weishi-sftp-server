@@ -1,0 +1,904 @@
+"""SQLite 数据层：账号组、账号、审计日志、系统设置、管理员。"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+import queue
+import sqlite3
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any, Iterator
+
+from .config import DB_PATH, DEFAULT_SETTINGS, ensure_dirs
+
+log = logging.getLogger("database")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS groups (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL UNIQUE,
+    root_dir      TEXT NOT NULL,
+    permissions   INTEGER NOT NULL DEFAULT 7,
+    quota_mb      INTEGER NOT NULL DEFAULT 0,
+    description   TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT NOT NULL UNIQUE,
+    group_id      INTEGER REFERENCES groups(id) ON DELETE SET NULL,
+    password_hash TEXT NOT NULL,
+    perm_mode     TEXT NOT NULL DEFAULT 'inherit',   -- inherit / custom
+    permissions   INTEGER NOT NULL DEFAULT 0,
+    enabled       INTEGER NOT NULL DEFAULT 1,
+    ip_allowlist  TEXT NOT NULL DEFAULT '',
+    max_sessions  INTEGER NOT NULL DEFAULT 0,
+    pubkey_only   INTEGER NOT NULL DEFAULT 0,
+    deny_delete   INTEGER NOT NULL DEFAULT 0,
+    deny_rename   INTEGER NOT NULL DEFAULT 0,
+    deny_overwrite INTEGER NOT NULL DEFAULT 0,
+    allow_sftp    INTEGER NOT NULL DEFAULT 1,
+    allow_ftp     INTEGER NOT NULL DEFAULT 0,
+    note          TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL,
+    last_login    TEXT
+);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts       TEXT NOT NULL,
+    event    TEXT NOT NULL,
+    username TEXT NOT NULL DEFAULT '',
+    ip       TEXT NOT NULL DEFAULT '',
+    path     TEXT NOT NULL DEFAULT '',
+    detail   TEXT NOT NULL DEFAULT '',
+    success  INTEGER NOT NULL DEFAULT 1,
+    prev_hash TEXT NOT NULL DEFAULT '',
+    row_hash  TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS security_bans (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope      TEXT NOT NULL DEFAULT 'sftp',
+    ip         TEXT NOT NULL,
+    strikes    INTEGER NOT NULL DEFAULT 1,
+    failures   INTEGER NOT NULL DEFAULT 0,
+    banned_at  REAL NOT NULL,
+    until      REAL NOT NULL DEFAULT 0,
+    permanent  INTEGER NOT NULL DEFAULT 0,
+    username   TEXT NOT NULL DEFAULT '',
+    reason     TEXT NOT NULL DEFAULT '',
+    UNIQUE(scope, ip)
+);
+
+CREATE TABLE IF NOT EXISTS admins (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    username      TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    password_changed_at TEXT,
+    last_login    TEXT,
+    created_at    TEXT NOT NULL,
+    display_name  TEXT NOT NULL DEFAULT 'admin',
+    totp_secret   TEXT NOT NULL DEFAULT '',
+    totp_enabled  INTEGER NOT NULL DEFAULT 0,
+    totp_recovery TEXT NOT NULL DEFAULT '',
+    totp_last_step INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS storage_samples (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    drive      TEXT NOT NULL,
+    sampled_at INTEGER NOT NULL,
+    total      INTEGER NOT NULL,
+    used       INTEGER NOT NULL,
+    free       INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_public_keys (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key_type   TEXT NOT NULL,
+    key_data   TEXT NOT NULL,
+    comment    TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    last_used  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_user_public_keys_user ON user_public_keys(user_id);
+
+CREATE TABLE IF NOT EXISTS permanent_bans (
+    ip         TEXT PRIMARY KEY,
+    reason     TEXT NOT NULL DEFAULT '',
+    created_by TEXT NOT NULL DEFAULT 'admin',
+    created_at TEXT NOT NULL,
+    active     INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS recycle_items (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    original_path TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'file',
+    size          INTEGER NOT NULL DEFAULT 0,
+    reason        TEXT NOT NULL DEFAULT 'delete',
+    username      TEXT NOT NULL DEFAULT '',
+    stored_path   TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    restored_at   TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(username);
+CREATE INDEX IF NOT EXISTS idx_storage_drive_time ON storage_samples(drive, sampled_at);
+CREATE INDEX IF NOT EXISTS idx_security_bans_scope ON security_bans(scope, until);
+"""
+
+
+def now_str() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+@contextmanager
+def connect() -> Iterator[sqlite3.Connection]:
+    ensure_dirs()
+    con = sqlite3.connect(DB_PATH, timeout=15)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("PRAGMA synchronous = NORMAL")
+    try:
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+
+def init_db() -> dict[str, Any]:
+    """建库建表；首次运行生成管理员账号。返回初始化信息。"""
+    info: dict[str, Any] = {"created_admin": None}
+    from .security import hash_password  # 延迟导入避免循环依赖
+
+    with connect() as con:
+        con.executescript(SCHEMA)
+        # 兼容 1.2.x 及更早数据库：增加管理员密码变更时间，用于使旧会话失效
+        admin_cols = [row["name"] for row in
+                      con.execute("PRAGMA table_info(admins)").fetchall()]
+        if "password_changed_at" not in admin_cols:
+            con.execute("ALTER TABLE admins ADD COLUMN password_changed_at TEXT")
+        for col, ddl in (
+            ("display_name", "TEXT NOT NULL DEFAULT 'admin'"),
+            ("totp_secret", "TEXT NOT NULL DEFAULT ''"),
+            ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+            ("totp_recovery", "TEXT NOT NULL DEFAULT ''"),
+            ("totp_last_step", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in admin_cols:
+                con.execute(f"ALTER TABLE admins ADD COLUMN {col} {ddl}")
+        con.execute("UPDATE admins SET display_name='admin' WHERE display_name=''")
+        # 1.6.8 账号级备份防篡改开关；旧库原地补列，已有账号默认保持原行为
+        user_cols = [row["name"] for row in
+                     con.execute("PRAGMA table_info(users)").fetchall()]
+        for col, ddl in (
+            ("deny_delete", "INTEGER NOT NULL DEFAULT 0"),
+            ("deny_rename", "INTEGER NOT NULL DEFAULT 0"),
+            ("deny_overwrite", "INTEGER NOT NULL DEFAULT 0"),
+            ("pubkey_only", "INTEGER NOT NULL DEFAULT 0"),
+            # 1.7.0 协议开关：老账号保持“仅 SFTP”，FTP 需在账号页手动开启
+            ("allow_sftp", "INTEGER NOT NULL DEFAULT 1"),
+            ("allow_ftp", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in user_cols:
+                con.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
+        # 1.6.9 审计哈希链
+        audit_cols = [row["name"] for row in
+                      con.execute("PRAGMA table_info(audit_logs)").fetchall()]
+        for col, ddl in (("prev_hash", "TEXT NOT NULL DEFAULT ''"),
+                         ("row_hash", "TEXT NOT NULL DEFAULT ''")):
+            if col not in audit_cols:
+                con.execute(f"ALTER TABLE audit_logs ADD COLUMN {col} {ddl}")
+        _backfill_audit_chain(con)
+        con.execute(
+            "UPDATE admins SET password_changed_at=COALESCE(password_changed_at, created_at, ?) "
+            "WHERE password_changed_at IS NULL", (now_str(),)
+        )
+        for key, value in DEFAULT_SETTINGS.items():
+            con.execute(
+                "INSERT INTO settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO NOTHING", (key, value)
+            )
+        # 1.7.0 早期构建把 FTP 默认设为关闭，升级后用户常以为“FTP 不会自动启动”。
+        # 这里做一次迁移：把已有安装的 ftp_enabled 置为 1，之后用户在管理台
+        # 手动“停止 FTP”仍会把值写回 0，不会被这条迁移覆盖。
+        if con.execute("SELECT COUNT(*) AS c FROM settings WHERE key='ftp_default_on_migrated'"
+                       ).fetchone()["c"] == 0:
+            con.execute("INSERT INTO settings(key, value) VALUES('ftp_default_on_migrated', '1')")
+            con.execute("UPDATE settings SET value='1' WHERE key='ftp_enabled'")
+    # 首次运行生成 admin 账号
+    with connect() as con:
+        row = con.execute("SELECT COUNT(*) AS c FROM admins").fetchone()
+        if row["c"] == 0:
+            import secrets
+            import string
+            pwd = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(14))
+            con.execute(
+                "INSERT INTO admins(username, password_hash, password_changed_at, created_at) "
+                "VALUES(?,?,?,?)",
+                ("admin", hash_password(pwd), now_str(), now_str()),
+            )
+            info["created_admin"] = {"username": "admin", "password": pwd}
+    return info
+
+
+# ---------------------------------------------------------------- 设置
+
+def get_setting(key: str, default: str | None = None) -> str:
+    with connect() as con:
+        row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    if row:
+        return row["value"]
+    return default if default is not None else DEFAULT_SETTINGS.get(key, "")
+
+
+def get_settings() -> dict[str, str]:
+    values = dict(DEFAULT_SETTINGS)
+    with connect() as con:
+        for row in con.execute("SELECT key, value FROM settings"):
+            values[row["key"]] = row["value"]
+    return values
+
+
+def set_settings(values: dict[str, str]) -> None:
+    with connect() as con:
+        for key, value in values.items():
+            con.execute(
+                "INSERT INTO settings(key, value) VALUES(?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, str(value))
+            )
+
+
+def get_int_setting(key: str, fallback: int = 0) -> int:
+    try:
+        return int(get_setting(key))
+    except (TypeError, ValueError):
+        return fallback
+
+
+# ---------------------------------------------------------------- 持久化封禁
+
+def load_security_bans(scope: str = "sftp") -> list[dict[str, Any]]:
+    """读取指定范围的封禁历史；包含已到期记录，用于保留递增封禁次数。"""
+    with connect() as con:
+        rows = con.execute(
+            "SELECT ip, strikes, failures, banned_at, until, permanent, username, reason "
+            "FROM security_bans WHERE scope=? ORDER BY banned_at DESC", (scope,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def upsert_security_ban(scope: str, ip: str, strikes: int, failures: int,
+                        banned_at: float, until: float, permanent: bool,
+                        username: str = "", reason: str = "") -> None:
+    with connect() as con:
+        con.execute(
+            "INSERT INTO security_bans(scope, ip, strikes, failures, banned_at, until, "
+            "permanent, username, reason) VALUES(?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(scope, ip) DO UPDATE SET strikes=excluded.strikes, "
+            "failures=excluded.failures, banned_at=excluded.banned_at, "
+            "until=excluded.until, permanent=excluded.permanent, "
+            "username=excluded.username, reason=excluded.reason",
+            (scope, ip, int(strikes), int(failures), float(banned_at), float(until),
+             1 if permanent else 0, username or "", reason or ""),
+        )
+
+
+def delete_security_ban(scope: str, ip: str) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM security_bans WHERE scope=? AND ip=?", (scope, ip))
+
+
+def clear_security_bans(scope: str = "sftp") -> int:
+    with connect() as con:
+        cur = con.execute("DELETE FROM security_bans WHERE scope=?", (scope,))
+        return int(cur.rowcount)
+
+
+# ---------------------------------------------------------------- 账号组
+
+def list_groups() -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT g.*, (SELECT COUNT(*) FROM users u WHERE u.group_id=g.id) AS user_count "
+            "FROM groups g ORDER BY g.id"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_group(group_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM groups WHERE id=?", (group_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_group_by_name(name: str) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM groups WHERE name=?", (name,)).fetchone()
+    return dict(row) if row else None
+
+
+def create_group(name: str, root_dir: str, permissions: int, quota_mb: int, description: str) -> int:
+    with connect() as con:
+        cur = con.execute(
+            "INSERT INTO groups(name, root_dir, permissions, quota_mb, description, created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (name, root_dir, permissions, quota_mb, description, now_str()),
+        )
+        return int(cur.lastrowid)
+
+
+def update_group(group_id: int, **fields: Any) -> None:
+    allowed = {"name", "root_dir", "permissions", "quota_mb", "description"}
+    data = {k: v for k, v in fields.items() if k in allowed}
+    if not data:
+        return
+    cols = ", ".join(f"{k}=?" for k in data)
+    with connect() as con:
+        con.execute(f"UPDATE groups SET {cols} WHERE id=?", (*data.values(), group_id))
+
+
+def delete_group(group_id: int) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM groups WHERE id=?", (group_id,))
+
+
+def group_user_count(group_id: int) -> int:
+    with connect() as con:
+        row = con.execute("SELECT COUNT(*) AS c FROM users WHERE group_id=?", (group_id,)).fetchone()
+    return int(row["c"])
+
+
+# ---------------------------------------------------------------- 账号
+
+def list_users(search: str = "") -> list[dict[str, Any]]:
+    sql = (
+        "SELECT u.*, g.name AS group_name, g.permissions AS group_permissions, g.root_dir "
+        "FROM users u LEFT JOIN groups g ON u.group_id=g.id "
+    )
+    params: tuple[Any, ...] = ()
+    if search:
+        sql += "WHERE u.username LIKE ? OR u.note LIKE ? "
+        params = (f"%{search}%", f"%{search}%")
+    sql += "ORDER BY u.id"
+    with connect() as con:
+        return [dict(r) for r in con.execute(sql, params).fetchall()]
+
+
+def get_user(user_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute(
+            "SELECT u.*, g.name AS group_name, g.permissions AS group_permissions, g.root_dir "
+            "FROM users u LEFT JOIN groups g ON u.group_id=g.id WHERE u.id=?", (user_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_by_name(username: str) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute(
+            "SELECT u.*, g.name AS group_name, g.permissions AS group_permissions, "
+            "g.root_dir, g.quota_mb FROM users u LEFT JOIN groups g ON u.group_id=g.id "
+            "WHERE u.username=?", (username,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def create_user(username: str, password_hash: str, group_id: int | None, perm_mode: str,
+                permissions: int, enabled: int, ip_allowlist: str, max_sessions: int,
+                note: str, deny_delete: int = 0, deny_rename: int = 0,
+                deny_overwrite: int = 0, allow_sftp: int = 1,
+                allow_ftp: int = 0) -> int:
+    ts = now_str()
+    with connect() as con:
+        cur = con.execute(
+            "INSERT INTO users(username, group_id, password_hash, perm_mode, permissions, enabled, "
+            "ip_allowlist, max_sessions, deny_delete, deny_rename, deny_overwrite, "
+            "allow_sftp, allow_ftp, note, created_at, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (username, group_id, password_hash, perm_mode, permissions, enabled,
+             ip_allowlist, max_sessions, int(bool(deny_delete)), int(bool(deny_rename)),
+             int(bool(deny_overwrite)), int(bool(allow_sftp)), int(bool(allow_ftp)),
+             note, ts, ts),
+        )
+        return int(cur.lastrowid)
+
+
+def update_user(user_id: int, **fields: Any) -> None:
+    allowed = {"group_id", "password_hash", "perm_mode", "permissions", "enabled",
+               "ip_allowlist", "max_sessions", "deny_delete", "deny_rename",
+               "deny_overwrite", "pubkey_only", "allow_sftp", "allow_ftp", "note"}
+    data = {k: v for k, v in fields.items() if k in allowed}
+    data["updated_at"] = now_str()
+    cols = ", ".join(f"{k}=?" for k in data)
+    with connect() as con:
+        con.execute(f"UPDATE users SET {cols} WHERE id=?", (*data.values(), user_id))
+
+
+def delete_user(user_id: int) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM users WHERE id=?", (user_id,))
+
+
+def touch_login(username: str) -> None:
+    with connect() as con:
+        con.execute("UPDATE users SET last_login=? WHERE username=?", (now_str(), username))
+
+
+# ---------------------------------------------------------------- 日志
+
+_AUDIT_WRITE_LOCK = threading.RLock()
+_AUDIT_SUPPRESS: dict[tuple[str, str, str], dict[str, Any]] = {}
+_AUDIT_SUPPRESS_LAST = time.time()
+_AUDIT_SUPPRESS_WINDOW = 60.0
+_AUDIT_SECRET_CACHE: bytes | None = None
+
+
+def _audit_secret() -> bytes:
+    global _AUDIT_SECRET_CACHE
+    if _AUDIT_SECRET_CACHE is None:
+        try:
+            from .config import SECRET_KEY_PATH
+            if SECRET_KEY_PATH.exists():
+                _AUDIT_SECRET_CACHE = SECRET_KEY_PATH.read_bytes()
+        except OSError:
+            pass
+        if not _AUDIT_SECRET_CACHE:
+            _AUDIT_SECRET_CACHE = b"weishi-audit-fallback"
+    return _AUDIT_SECRET_CACHE
+
+
+def _audit_hash(prev_hash: str, ts: str, event: str, username: str, ip: str,
+                path: str, detail: str, success: int) -> str:
+    payload = "\x1f".join((prev_hash, ts, event, username, ip, path, detail, str(success)))
+    return hmac.new(_audit_secret(), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _write_audit_row(con: sqlite3.Connection, event: str, username: str, ip: str,
+                     path: str, detail: str, success: int) -> None:
+    ts = now_str()
+    last = con.execute(
+        "SELECT row_hash FROM audit_logs WHERE row_hash<>'' ORDER BY id DESC LIMIT 1"
+    ).fetchone()
+    prev = last["row_hash"] if last else ""
+    row_hash = _audit_hash(prev, ts, event, username, ip, path, detail, success)
+    con.execute(
+        "INSERT INTO audit_logs(ts, event, username, ip, path, detail, success, "
+        "prev_hash, row_hash) VALUES(?,?,?,?,?,?,?,?,?)",
+        (ts, event, username, ip, path, detail, success, prev, row_hash),
+    )
+
+
+def _backfill_audit_chain(con: sqlite3.Connection) -> None:
+    """旧库升级时给历史日志补哈希；已有完整链则不再改动。"""
+    rows = con.execute(
+        "SELECT id, ts, event, username, ip, path, detail, success, prev_hash, row_hash "
+        "FROM audit_logs ORDER BY id"
+    ).fetchall()
+    if not rows:
+        return
+    if all(row["row_hash"] for row in rows):
+        return
+    prev = ""
+    for row in rows:
+        row_hash = _audit_hash(prev, row["ts"], row["event"], row["username"], row["ip"],
+                               row["path"], row["detail"], row["success"])
+        con.execute("UPDATE audit_logs SET prev_hash=?, row_hash=? WHERE id=?",
+                    (prev, row_hash, row["id"]))
+        prev = row_hash
+
+
+def _should_suppress_audit(event: str, detail: str) -> bool:
+    return event == "login_denied" and (
+        detail.startswith("IP 已封禁") or detail.startswith("账号已锁定")
+    )
+
+
+def _flush_suppressed_locked(con: sqlite3.Connection) -> None:
+    global _AUDIT_SUPPRESS_LAST
+    if not _AUDIT_SUPPRESS:
+        _AUDIT_SUPPRESS_LAST = time.time()
+        return
+    for (_event, ip, reason), item in list(_AUDIT_SUPPRESS.items()):
+        if item["count"] <= 0:
+            continue
+        _write_audit_row(
+            con, "login_denied_summary", item.get("username", ""), ip, "",
+            f"重复拒绝 {item['count']} 次（{reason}）", 0,
+        )
+        item["count"] = 0
+    _AUDIT_SUPPRESS_LAST = time.time()
+
+
+def audit(event: str, username: str = "", ip: str = "", path: str = "",
+          detail: str = "", success: bool = True) -> None:
+    global _AUDIT_SUPPRESS_LAST
+    try:
+        with _AUDIT_WRITE_LOCK:
+            if _should_suppress_audit(event, detail):
+                reason = detail.split("，", 1)[0][:40]
+                key = (event, ip, reason)
+                item = _AUDIT_SUPPRESS.get(key)
+                if item is not None:
+                    item["count"] += 1
+                    return
+                _AUDIT_SUPPRESS[key] = {"count": 0, "username": username}
+            with connect() as con:
+                if time.time() - _AUDIT_SUPPRESS_LAST >= _AUDIT_SUPPRESS_WINDOW:
+                    _flush_suppressed_locked(con)
+                _write_audit_row(con, event, username, ip, path, detail, 1 if success else 0)
+    except sqlite3.Error:
+        pass
+    # 告警采用旁路队列，不阻塞审计写入
+    try:
+        from . import alerts
+        alerts.notify_event(event, username=username, ip=ip, detail=detail, success=success)
+    except Exception:
+        pass
+
+
+def verify_audit_chain(limit: int = 0) -> dict[str, Any]:
+    """逐行校验审计链，返回 ok/checked/bad_id/expected/actual。"""
+    with connect() as con:
+        sql = ("SELECT id, ts, event, username, ip, path, detail, success, prev_hash, row_hash "
+               "FROM audit_logs ORDER BY id")
+        if limit and limit > 0:
+            sql += " LIMIT ?"
+            rows = con.execute(sql, (limit,)).fetchall()
+        else:
+            rows = con.execute(sql).fetchall()
+    if not rows:
+        return {"ok": True, "checked": 0, "bad_id": None}
+    prev = rows[0]["prev_hash"]
+    checked = 0
+    for row in rows:
+        expected = _audit_hash(prev, row["ts"], row["event"], row["username"], row["ip"],
+                               row["path"], row["detail"], row["success"])
+        if row["prev_hash"] != prev or row["row_hash"] != expected:
+            return {"ok": False, "checked": checked, "bad_id": row["id"],
+                    "expected": expected, "actual": row["row_hash"]}
+        prev = row["row_hash"]
+        checked += 1
+    return {"ok": True, "checked": checked, "bad_id": None}
+
+
+def latest_audit(event: str) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute(
+            "SELECT * FROM audit_logs WHERE event=? ORDER BY id DESC LIMIT 1", (event,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def flush_suppressed() -> None:
+    with _AUDIT_WRITE_LOCK:
+        with connect() as con:
+            _flush_suppressed_locked(con)
+
+
+_audit_queue: "queue.Queue[tuple[float, str, str, str, str, str, bool] | None]" = queue.Queue()
+_audit_thread: threading.Thread | None = None
+_audit_thread_lock = threading.Lock()
+
+
+def _audit_loop() -> None:
+    while True:
+        item = _audit_queue.get()
+        try:
+            if item is None:
+                return
+            enqueued, event, username, ip, path, detail, success = item
+            started = time.perf_counter()
+            audit(event, username, ip, path, detail, success)
+            elapsed = time.perf_counter() - started
+            waited = time.perf_counter() - enqueued
+            if waited >= 2 or elapsed >= 2:
+                log.warning("慢审计 event=%s 排队=%.2fs 写库=%.2fs", event, waited, elapsed)
+            elif _audit_queue.qsize() >= 20:
+                # 队列积压通常意味着审计库被锁或磁盘写入变慢，记录一次便于定位
+                log.warning("审计队列积压 depth=%s", _audit_queue.qsize())
+        except Exception:
+            log.exception("审计写入异常")
+        finally:
+            _audit_queue.task_done()
+
+
+def _ensure_audit_thread() -> None:
+    global _audit_thread
+    if _audit_thread is not None and _audit_thread.is_alive():
+        return
+    with _audit_thread_lock:
+        if _audit_thread is None or not _audit_thread.is_alive():
+            _audit_thread = threading.Thread(target=_audit_loop, name="audit-writer", daemon=True)
+            _audit_thread.start()
+
+
+def audit_async(event: str, username: str = "", ip: str = "", path: str = "",
+                detail: str = "", success: bool = True) -> None:
+    """把审计写入放到后台线程，避免磁盘/数据库慢时阻塞 SFTP 请求线程。"""
+    _ensure_audit_thread()
+    _audit_queue.put((time.perf_counter(), event, username, ip, path, detail, success))
+
+
+def flush_audit(timeout: float = 10.0) -> bool:
+    """等待后台审计队列清空；超时返回 False，供测试和关停前调用。"""
+    deadline = time.perf_counter() + max(0.0, timeout)
+    while _audit_queue.unfinished_tasks and time.perf_counter() < deadline:
+        time.sleep(0.05)
+    return _audit_queue.unfinished_tasks == 0
+
+
+def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str = "",
+              only_failed: bool = False) -> tuple[list[dict[str, Any]], int]:
+    where = []
+    params: list[Any] = []
+    if event:
+        where.append("event=?")
+        params.append(event)
+    if username:
+        where.append("username LIKE ?")
+        params.append(f"%{username}%")
+    if only_failed:
+        where.append("success=0")
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    with connect() as con:
+        total = con.execute(f"SELECT COUNT(*) AS c FROM audit_logs {clause}", params).fetchone()["c"]
+        rows = con.execute(
+            f"SELECT * FROM audit_logs {clause} ORDER BY id DESC LIMIT ? OFFSET ?",
+            (*params, per_page, (page - 1) * per_page),
+        ).fetchall()
+    return [dict(r) for r in rows], int(total)
+
+
+def stats() -> dict[str, Any]:
+    today = datetime.now().strftime("%Y-%m-%d")
+    since = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d %H:%M:%S")
+    with connect() as con:
+        groups = con.execute("SELECT COUNT(*) AS c FROM groups").fetchone()["c"]
+        users = con.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"]
+        enabled = con.execute("SELECT COUNT(*) AS c FROM users WHERE enabled=1").fetchone()["c"]
+        logins = con.execute(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE event='login' AND success=1 AND ts>=?",
+            (since,)).fetchone()["c"]
+        failed = con.execute(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE event IN ('login','login_denied') "
+            "AND success=0 AND ts>=?", (since,)).fetchone()["c"]
+        uploads = con.execute(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE event='upload' AND success=1 AND ts>=?",
+            (since,)).fetchone()["c"]
+    return {"groups": groups, "users": users, "enabled": enabled, "logins_24h": logins,
+            "failed_24h": failed, "uploads_24h": uploads, "today": today}
+
+
+def prune_logs(days: int) -> int:
+    if days <= 0:
+        return 0
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    with connect() as con:
+        cur = con.execute("DELETE FROM audit_logs WHERE ts < ?", (cutoff,))
+        return cur.rowcount
+
+
+def clear_audit_logs() -> int:
+    """清空全部审计日志，返回删除条数。
+
+    整表清空后哈希链从空链重新开始，verify_audit_chain() 仍然通过
+    （首条记录的 prev_hash 为空串），不会把清理操作误判成篡改。
+    """
+    with _AUDIT_WRITE_LOCK:
+        with connect() as con:
+            total = con.execute("SELECT COUNT(*) FROM audit_logs").fetchone()[0]
+            con.execute("DELETE FROM audit_logs")
+        # VACUUM 必须在事务外执行，放第二个连接里做，把文件体积也收回来
+        try:
+            with connect() as con:
+                con.execute("VACUUM")
+        except sqlite3.Error:
+            pass
+    return int(total)
+
+
+# ---------------------------------------------------------------- 磁盘采样
+
+def add_storage_samples(samples: list[dict[str, Any]]) -> None:
+    if not samples:
+        return
+    with connect() as con:
+        con.executemany(
+            "INSERT INTO storage_samples(drive, sampled_at, total, used, free) "
+            "VALUES(?,?,?,?,?)",
+            [(s["drive"], int(s["sampled_at"]), int(s["total"]), int(s["used"]),
+              int(s["free"])) for s in samples],
+        )
+
+
+def storage_samples(since: int) -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT drive, sampled_at, total, used, free FROM storage_samples "
+            "WHERE sampled_at >= ? ORDER BY sampled_at ASC", (int(since),)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def latest_storage_sample(drive: str) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute(
+            "SELECT * FROM storage_samples WHERE drive=? ORDER BY sampled_at DESC LIMIT 1",
+            (drive,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def prune_storage_samples(days: int = 400) -> int:
+    if days <= 0:
+        return 0
+    cutoff = int((datetime.now() - timedelta(days=days)).timestamp())
+    with connect() as con:
+        cur = con.execute("DELETE FROM storage_samples WHERE sampled_at < ?", (cutoff,))
+        return cur.rowcount
+
+
+# ---------------------------------------------------------------- 管理员
+
+def get_admin(username: str) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM admins WHERE username=?", (username,)).fetchone()
+    return dict(row) if row else None
+
+
+def update_admin_password(username: str, password_hash: str) -> None:
+    with connect() as con:
+        con.execute(
+            "UPDATE admins SET password_hash=?, password_changed_at=? WHERE username=?",
+            (password_hash, now_str(), username),
+        )
+
+
+def touch_admin_login(username: str) -> None:
+    with connect() as con:
+        con.execute("UPDATE admins SET last_login=? WHERE username=?", (now_str(), username))
+
+
+def get_primary_admin() -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM admins ORDER BY id LIMIT 1").fetchone()
+    return dict(row) if row else None
+
+
+def update_admin_identity(old_username: str, new_username: str, display_name: str) -> None:
+    with connect() as con:
+        con.execute(
+            "UPDATE admins SET username=?, display_name=? WHERE username=?",
+            (new_username, display_name, old_username),
+        )
+
+
+def update_admin_totp(username: str, secret: str, enabled: int, recovery: str = "",
+                      last_step: int = 0) -> None:
+    with connect() as con:
+        con.execute(
+            "UPDATE admins SET totp_secret=?, totp_enabled=?, totp_recovery=?, totp_last_step=? "
+            "WHERE username=?", (secret, int(bool(enabled)), recovery, int(last_step), username),
+        )
+
+
+def set_admin_last_step(username: str, step: int) -> None:
+    with connect() as con:
+        con.execute("UPDATE admins SET totp_last_step=? WHERE username=?", (int(step), username))
+
+
+def update_admin_recovery(username: str, recovery: str) -> None:
+    with connect() as con:
+        con.execute("UPDATE admins SET totp_recovery=? WHERE username=?", (recovery, username))
+
+
+# ---------------------------------------------------------------- 公钥 / 永久封禁 / 回收站
+
+def list_user_public_keys(user_id: int) -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT * FROM user_public_keys WHERE user_id=? ORDER BY id", (user_id,)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def replace_user_public_keys(user_id: int, keys: list[dict[str, str]]) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM user_public_keys WHERE user_id=?", (user_id,))
+        for key in keys:
+            con.execute(
+                "INSERT INTO user_public_keys(user_id, key_type, key_data, comment, created_at) "
+                "VALUES(?,?,?,?,?)",
+                (user_id, key["key_type"], key["key_data"], key.get("comment", ""), now_str()),
+            )
+
+
+def touch_public_key(key_id: int) -> None:
+    with connect() as con:
+        con.execute("UPDATE user_public_keys SET last_used=? WHERE id=?", (now_str(), key_id))
+
+
+def load_permanent_bans() -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute("SELECT * FROM permanent_bans WHERE active=1 ORDER BY created_at").fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_permanent_ban(ip: str, reason: str, created_by: str) -> None:
+    with connect() as con:
+        con.execute(
+            "INSERT INTO permanent_bans(ip, reason, created_by, created_at, active) "
+            "VALUES(?,?,?,?,1) ON CONFLICT(ip) DO UPDATE SET reason=excluded.reason, "
+            "created_by=excluded.created_by, created_at=excluded.created_at, active=1",
+            (ip, reason, created_by, now_str()),
+        )
+
+
+def remove_permanent_ban(ip: str) -> None:
+    with connect() as con:
+        con.execute("UPDATE permanent_bans SET active=0 WHERE ip=?", (ip,))
+
+
+def list_recycle(limit: int = 200) -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT * FROM recycle_items WHERE restored_at IS NULL ORDER BY id DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def add_recycle_item(original_path: str, name: str, kind: str, size: int, reason: str,
+                     username: str, stored_path: str) -> int:
+    with connect() as con:
+        cur = con.execute(
+            "INSERT INTO recycle_items(original_path, name, kind, size, reason, username, "
+            "stored_path, created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (original_path, name, kind, size, reason, username, stored_path, now_str()),
+        )
+        return int(cur.lastrowid)
+
+
+def get_recycle_item(item_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM recycle_items WHERE id=?", (item_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def mark_recycle_restored(item_id: int, restored_at: str | None = None) -> None:
+    with connect() as con:
+        con.execute("UPDATE recycle_items SET restored_at=? WHERE id=?",
+                    (restored_at or now_str(), item_id))
+
+
+def delete_recycle_item(item_id: int) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM recycle_items WHERE id=?", (item_id,))
+
+
+def purge_recycle_metadata(days: int) -> int:
+    if days <= 0:
+        return 0
+    cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    with connect() as con:
+        cur = con.execute("DELETE FROM recycle_items WHERE created_at < ?", (cutoff,))
+        return cur.rowcount
+

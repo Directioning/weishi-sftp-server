@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}双因素认证{% endblock %}
+{% block crumb %}双因素认证{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>双因素认证</h1>
+    <p>TOTP 动态口令，兼容 Google Authenticator、Microsoft Authenticator、1Password 等。</p>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-body">
+    {% if admin.totp_enabled %}
+      <div class="alert alert-success">双因素认证已启用。登录时需要额外输入 6 位动态码。</div>
+      <div class="kv-list">
+        <div><span>登录名</span><b>{{ admin.username }}</b></div>
+        <div><span>状态</span><b>已启用</b></div>
+      </div>
+      <form method="post" class="form-grid" style="margin-top:18px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="disable">
+        <div class="field">
+          <label for="password">当前密码</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="field">
+          <label for="code">当前 6 位动态码</label>
+          <input id="code" name="code" type="text" inputmode="numeric" maxlength="6" required>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-danger" type="submit">关闭双因素</button>
+        </div>
+      </form>
+    {% else %}
+      <p>1. 在认证器 App 中手动添加账户，类型选择“基于时间”，密钥填下面的字符串。</p>
+      <div class="code-block">{{ secret }}</div>
+      <p class="hint">或使用这个 otpauth 链接生成二维码：</p>
+      <div class="code-block">{{ otpauth }}</div>
+      <p>2. 输入 App 当前显示的 6 位动态码完成绑定。</p>
+      <form method="post" class="form-grid">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="enable">
+        <div class="field">
+          <label for="password">当前密码</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="field">
+          <label for="code">6 位动态码</label>
+          <input id="code" name="code" type="text" inputmode="numeric" maxlength="6" required>
+        </div>
+        <div class="form-actions">
+          <button class="btn btn-primary" type="submit">启用双因素</button>
+        </div>
+      </form>
+    {% endif %}
+    {% if recovery %}
+      <div class="alert alert-warning">恢复码仅显示一次，请离线保存：<br><b>{{ recovery|join('  ') }}</b></div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,147 @@
+{% extends "base.html" %}
+{% block title %}功能说明{% endblock %}
+{% block crumb %}功能说明{% endblock %}
+
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>功能说明</h1>
+    <div class="sub">1.7.0 新增 FTP/FTPS 双协议接入；1.6.9.x 的安全能力、操作入口和注意事项。</div>
+  </div>
+  <div class="actions">
+    <span class="badge badge-full">当前版本 {{ APP_VERSION }}</span>
+  </div>
+</div>
+
+<section class="card" id="ftp">
+  <div class="card-head">
+    <h2>FTP / FTPS 接入：账号级协议开关</h2>
+    <span class="badge badge-full">1.7.0 新增</span>
+  </div>
+  <div class="card-body">
+    <div class="panel-note">
+      服务端同时支持 SFTP（默认 2222）与 FTP/FTPS（默认 21），两套协议共用同一批账号、账号组目录、权限位、配额、回收站、版本备份、上传扫描与封禁策略。
+      默认只接受 <b>显式 FTPS（AUTH TLS）</b>，账号密码和文件内容全程加密；明文 FTP 需在「系统设置 → FTP / FTPS 服务」手动勾选后才允许。
+      FTP 服务随 Windows 服务自动启动；在总览页点“停止 FTP”后会记住关闭状态，下次启动服务不再自动拉起，需要时再点“启动 FTP”。
+    </div>
+    <table class="table">
+      <thead><tr><th>账号类型</th><th>升级后默认协议</th><th>能否手动开 FTP</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr><td>1.7.0 之前创建的老账号</td><td>仅 SFTP</td><td>可以</td><td>升级不改变现有登录方式；需要 FTP 时在账号编辑页勾选「FTP」</td></tr>
+        <tr><td>1.7.0 新建账号</td><td>默认仅勾 SFTP</td><td>可以</td><td>可同时勾选 SFTP + FTP，也可只勾 FTP</td></tr>
+        <tr><td>勾选「仅公钥登录」的账号</td><td>仅 SFTP</td><td>不可以</td><td>FTP 不支持公钥，勾选后 FTP 复选框自动取消并置灰</td></tr>
+      </tbody>
+    </table>
+    <div class="kv-list">
+      <div><span>开关入口</span><b>账号管理 → 新增/编辑账号 → 接入协议</b></div>
+      <div><span>列表查看</span><b>账号管理列表“协议”列显示 SFTP / FTP / SFTP+FTP</b></div>
+      <div><span>批量维护</span><b>CSV 导出含“协议”列；导入支持 SFTP、FTP、SFTP+FTP</b></div>
+      <div><span>服务启停</span><b>总览页“FTP / FTPS 服务”卡片可单独启动、停止、重启，与 SFTP 互不影响</b></div>
+      <div><span>端口配置</span><b>系统设置 → FTP / FTPS 服务：监听地址、端口、被动端口范围、外网映射地址、连接上限</b></div>
+      <div><span>防火墙</span><b>安装包会按需放行 TCP 21 与 30000-30009；自定义被动端口后需同步放行</b></div>
+      <div><span>外网/NAT</span><b>路由器必须把控制端口和整个被动端口段都映射到服务器内网 IP，并在设置里填写「外网映射地址」，否则会出现“能登录、列目录失败/超时”</b></div>
+      <div><span>证书</span><b>首次启动 FTP 自动生成自签证书，总览页显示证书指纹；客户端需允许自签证书</b></div>
+      <div><span>不支持</span><b>匿名登录、隐式 FTPS（990）、FTP 使用公钥认证</b></div>
+    </div>
+  </div>
+</section>
+
+<section class="card" id="permanent">
+  <div class="card-head">
+    <h2>永久封禁 IP 池：手动 + 自动升级</h2>
+    <span class="badge badge-full">1.6.9.1 新增</span>
+  </div>
+  <div class="card-body">
+    <div class="panel-note">
+      同一来源每触发一次封禁算 1 次封禁次数。开启“封禁时长递增”后，前 4 次按初始时长、1 小时、24 小时、7 天递增；第 5 次自动升级为永久封禁，并立即出现在“安全封禁 → 永久封禁 IP 池”。
+      自动加入的记录来源标记为“自动封禁”，原因写明第几次触发和累计失败次数。
+    </div>
+    <table class="table">
+      <thead><tr><th>触发封禁次数</th><th>封禁时长</th><th>是否进入永久池</th><th>解封方式</th></tr></thead>
+      <tbody>
+        <tr><td>第 1 次</td><td>初始时长（默认 15 分钟）</td><td>否</td><td>到期自动解封，或“全部解除 IP”</td></tr>
+        <tr><td>第 2 次</td><td>1 小时</td><td>否</td><td>到期自动解封，或“全部解除 IP”</td></tr>
+        <tr><td>第 3 次</td><td>24 小时</td><td>否</td><td>到期自动解封，或“全部解除 IP”</td></tr>
+        <tr><td>第 4 次</td><td>7 天</td><td>否</td><td>到期自动解封，或“全部解除 IP”</td></tr>
+        <tr><td><b>第 5 次</b></td><td><b>永久</b></td><td><b>是，自动加入</b></td><td><b>只能到永久池手动解封</b></td></tr>
+      </tbody>
+    </table>
+    <div class="kv-list">
+      <div><span>操作入口</span><b>安全封禁 → 永久封禁 IP 池</b></div>
+      <div><span>手动加入</span><b>输入 IP 和原因，点“加入永久池”</b></div>
+      <div><span>手动解封</span><b>在永久池列表点“解封”，立即清除普通封禁状态和防火墙 Block 规则</b></div>
+      <div><span>不会清除的情况</span><b>“全部解除自动封禁”、成功登录、普通封禁到期</b></div>
+      <div><span>不自动加入</span><b>127.0.0.1、::1 等回环地址；防止把本机或管理台访问锁死</b></div>
+    </div>
+    <div class="panel-note" style="margin-top:10px">
+      关闭“封禁时长递增”后，所有封禁只按初始时长执行，不会自动升级永久。该开关在“系统设置 → 防暴力破解”中。
+    </div>
+  </div>
+  <div class="card-foot">
+    <span class="hint">自动永久依赖封禁次数累计；成功登录会重置该 IP 的封禁次数。</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('security_bans') }}">打开安全封禁</a>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>1.6.9 安全加固清单</h2>
+    <span class="badge badge-full">P0 / P1 / P2</span>
+  </div>
+  <div class="card-body">
+    <h3>P0 立即加固</h3>
+    <ul>
+      <li><b>认证熔断</b>：IP 或账号已封禁后，同一条 TCP 连接继续重试会在 3 次内被强制断开，不再出现封禁后单连接刷几千条日志。</li>
+      <li><b>重复拒绝聚合</b>：同一 IP + 同一原因的封禁拒绝按 60 秒汇总为一条，保留证据但不刷屏。</li>
+      <li><b>防火墙自检</b>：写 Block 规则后校验防火墙状态和规则是否存在，结果写入“审计日志”，失败不再假装成功。</li>
+      <li><b>管理台收口</b>：支持来源 IP 白名单；非白名单直接 403；可开启自签 HTTPS。</li>
+      <li><b>CSV 公式注入清洗</b>：账号、审计、归档导出对 <code>= + - @</code> 开头字段加单引号。</li>
+    </ul>
+
+    <h3>P1 身份与审计</h3>
+    <ul>
+      <li><b>管理员改名</b>：右上角“管理员身份”可同时修改登录名和显示名；显示名支持中文，改名后会话保持并写审计。</li>
+      <li><b>TOTP 双因素</b>：右上角“双因素”绑定手机动态码；密钥和恢复码加密存储。</li>
+      <li><b>SFTP 公钥登录</b>：账号可粘贴 OpenSSH 公钥，支持 RSA / Ed25519 / ECDSA；可勾选“仅公钥登录”。</li>
+      <li><b>审计哈希链</b>：每条审计带 HMAC-SHA256 链式签名；审计页可“校验哈希链”，发现删改。</li>
+      <li><b>告警</b>：系统设置可配 Webhook / 邮件，IP 封禁、账号锁定、批量破坏、永久封禁等会推送。</li>
+      <li><b>会话管理</b>：总览在线会话显示上传/下载字节，可按会话强制下线。</li>
+    </ul>
+
+    <h3>P2 纵深防护</h3>
+    <ul>
+      <li><b>永久封禁池</b>：手动加入 + 第 5 次封禁自动升级，只能手动解封。</li>
+      <li><b>回收站</b>：SFTP 删除文件先移入回收站，可恢复或永久清除。</li>
+      <li><b>版本快照</b>：覆盖已有文件前保留旧版本，按保留份数滚动。</li>
+      <li><b>Defender 扫描</b>：上传关闭后异步扫描，检出威胁移入隔离目录并写审计。</li>
+      <li><b>日志归档</b>：审计页可一键 gzip 归档全量 CSV；按保留天数自动清理。</li>
+      <li><b>服务低权限</b>：安装目录 <code>tools\harden-service.ps1</code>，默认预演，管理员加 <code>-Apply</code> 执行。</li>
+    </ul>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>常用操作路径</h2>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th>要做什么</th><th>入口</th></tr></thead>
+      <tbody>
+        <tr><td>查看/解封 IP、账号</td><td>安全封禁</td></tr>
+        <tr><td>手动加入或解封永久 IP</td><td>安全封禁 → 永久封禁 IP 池</td></tr>
+        <tr><td>调整封禁阈值、递增开关</td><td>系统设置 → 防暴力破解</td></tr>
+        <tr><td>修改管理员登录名/显示名</td><td>右上角 → 管理员身份</td></tr>
+        <tr><td>绑定手机动态码</td><td>右上角 → 双因素</td></tr>
+        <tr><td>恢复误删文件</td><td>回收站</td></tr>
+        <tr><td>校验审计是否被改</td><td>审计日志 → 校验哈希链</td></tr>
+        <tr><td>查看在线会话并踢出</td><td>总览 → 在线会话</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="card-foot">
+    <span class="hint">完整版本说明见安装目录的 RELEASE 文档；本页只保留操作要点。</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('dashboard') }}">返回总览</a>
+  </div>
+</section>
+{% endblock %}

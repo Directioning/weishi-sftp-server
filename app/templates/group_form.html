@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}{{ '编辑账号组' if group else '新建账号组' }}{% endblock %}
+{% block crumb %}账号组 / {{ '编辑' if group else '新建' }}{% endblock %}
+{% block content %}
+{% set perms = group.permissions if group else 7 %}
+<div class="page-head">
+  <div>
+    <h1>{{ '编辑账号组' if group else '新建账号组' }}</h1>
+    <div class="sub">组内账号默认继承这里的权限，也可以在账号上单独覆盖。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('groups') }}">返回列表</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-body">
+    <form method="post" action="{{ url_for('group_save') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="group_id" value="{{ group.id if group else 0 }}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="name">账号组名称 <span class="req">*</span></label>
+          <input id="name" name="name" type="text" required maxlength="40"
+                 value="{{ group.name if group else '' }}" placeholder="例如：财务组">
+          <div class="hint">名称会显示在账号与审计日志中，建议按部门或项目命名。</div>
+        </div>
+        <div class="field">
+          <label for="quota_mb">空间配额（MB）</label>
+          <input id="quota_mb" name="quota_mb" type="number" min="0" step="100"
+                 value="{{ group.quota_mb if group else 0 }}">
+          <div class="hint">0 表示不限制；超出配额后上传与新建文件会被拒绝。</div>
+        </div>
+        <div class="field">
+          <label for="root_dir">访问文件夹 <span class="req">*</span></label>
+          <div class="input-with-action">
+            <input id="root_dir" name="root_dir" type="text" required
+                   value="{{ group.root_dir if group else '' }}"
+                   placeholder="D:\SFTP\财务组">
+            <a id="browseFolderBtn" class="btn" data-pick-folder href="{{ url_for('browse', pick='1') }}" target="_blank">浏览…</a>
+          </div>
+          <div class="hint">Windows 绝对路径。组内所有账号都被锁定在这个目录内，无法访问上级或其他盘符。</div>
+          <label class="check" style="margin-top:2px">
+            <input type="checkbox" name="create_dir" checked> 目录不存在时自动创建
+          </label>
+        </div>
+        <div class="field">
+          <label>组默认权限 <span class="req">*</span></label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" id="perm_full" name="full" value="1" {{ 'checked' if perms == 7 }}> 完全控制</label>
+            <label class="check"><input type="checkbox" name="read" value="1" data-perm-bit {{ 'checked' if perms|has_bit(1) }}> 读（列出/下载）</label>
+            <label class="check"><input type="checkbox" name="write" value="1" data-perm-bit {{ 'checked' if perms|has_bit(2) }}> 写（上传/修改/新建目录）</label>
+            <label class="check"><input type="checkbox" name="delete" value="1" data-perm-bit {{ 'checked' if perms|has_bit(4) }}> 删（删除文件/目录）</label>
+          </div>
+          <div class="hint">完全控制 = 读 + 写 + 删，并允许重命名。组内账号可单独改为自定义权限。</div>
+        </div>
+        <div class="field" style="grid-column:1/-1">
+          <label for="description">说明</label>
+          <textarea id="description" name="description" maxlength="200"
+                    placeholder="例如：财务共享目录，仅财务部同事访问">{{ group.description if group else '' }}</textarea>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">保存账号组</button>
+        <a class="btn" href="{{ url_for('groups') }}">取消</a>
+      </div>
+    </form>
+  </div>
+</section>
+
+<div class="folder-picker" id="folderPicker" hidden>
+  <div class="folder-dialog" role="dialog" aria-modal="true" aria-labelledby="folderPickerTitle">
+    <div class="folder-head">
+      <h2 id="folderPickerTitle">浏览文件夹</h2>
+      <button class="folder-close" type="button" id="folderCloseBtn" aria-label="关闭">×</button>
+    </div>
+    <div class="folder-pathbar">
+      <span class="folder-path-label">文件夹：</span>
+      <input type="text" id="folderPathInput" readonly placeholder="请选择文件夹">
+      <button class="btn btn-sm" type="button" id="folderUpBtn" disabled>上一级</button>
+      <button class="btn btn-sm" type="button" id="folderNewBtn" disabled>新建文件夹</button>
+    </div>
+    <div class="folder-newbar" id="folderNewBar" hidden>
+      <span class="folder-new-label">在已选文件夹中新建：</span>
+      <input type="text" id="folderNewName" maxlength="80" placeholder="输入文件夹名称">
+      <button class="btn btn-sm btn-primary" type="button" id="folderCreateBtn">创建</button>
+      <button class="btn btn-sm" type="button" id="folderNewCancelBtn">取消</button>
+      <span class="folder-new-error" id="folderNewError"></span>
+    </div>
+    <div class="folder-body">
+      <div class="folder-tree-head" id="folderTreeHead">此电脑</div>
+      <ul class="folder-tree" id="folderTree" role="tree" aria-label="服务器文件夹"></ul>
+      <div class="folder-empty" id="folderEmpty" hidden>该目录下没有子文件夹。</div>
+    </div>
+    <div class="folder-foot">
+      <span class="folder-status" id="folderStatus">请选择一个文件夹。</span>
+      <div class="folder-actions">
+        <button class="btn" type="button" id="folderCancelBtn">取消</button>
+        <button class="btn btn-primary" type="button" id="folderSelectBtn" disabled>选择文件夹</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

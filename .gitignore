@@ -1,0 +1,43 @@
+# 运行期数据（数据目录、数据库、主机密钥、日志）
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.log.*
+host_key
+host_key.pub
+secret.key
+ftp_cert.pem
+ftp_key.pem
+管理员初始密码.txt
+geo_allow.txt
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# 构建产物
+build/
+dist/
+*.spec.bak
+Output/
+*.exe
+*.msi
+!app/tools/**/*.exe
+
+# 编辑器与系统
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# 截图脚本生成的中间 HTML
+docs/screenshots/*.html

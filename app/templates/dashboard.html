@@ -1,0 +1,272 @@
+{% extends "base.html" %}
+{% block title %}总览{% endblock %}
+{% block crumb %}总览{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>服务总览</h1>
+    <div class="sub">账号组的目录隔离、账号权限与实时审计一屏掌握。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('users_import') }}">批量导入账号</a>
+    <a class="btn btn-primary" href="{{ url_for('user_new') }}">新建账号</a>
+  </div>
+</div>
+
+{% if root_warnings %}
+  {% for warning in root_warnings %}
+    <div class="alert alert-warn">{{ warning }} —— 请到「账号组」中修正目录，或重新创建该文件夹。</div>
+  {% endfor %}
+{% endif %}
+
+<div class="hero">
+  <section class="server-card">
+    <div class="server-top">
+      <div>
+        <div class="server-title">SFTP 服务状态</div>
+        <div class="server-port">{{ stats.port }}<small>{{ stats.host }}</small></div>
+      </div>
+      <span class="status-pill {{ 'on' if stats.running else 'off' }}" data-server-status>
+        <span class="dot"></span><span data-status-label>{{ '运行中' if stats.running else '已停止' }}</span>
+      </span>
+    </div>
+    <div class="server-meta">
+      <div>在线会话<b data-online-sessions>{{ stats.sessions }}</b></div>
+      <div>启动时间<b>{{ stats.started_at or '—' }}</b></div>
+      <div>运行时长<b id="server-uptime" data-uptime-seconds="{{ stats.uptime_seconds or 0 }}" data-running="{{ 1 if stats.running else 0 }}">{{ stats.uptime_text or '0天 00:00:00' }}</b></div>
+      <div>今日登录<b>{{ stats.logins_24h }}</b></div>
+    </div>
+    <div class="fingerprint">主机指纹 {{ stats.fingerprint }}</div>
+    <div class="server-actions">
+      {% if stats.running %}
+        <form method="post" action="{{ url_for('server_control', action='restart') }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn btn-sm" type="submit">重启服务</button>
+        </form>
+        <form method="post" action="{{ url_for('server_control', action='stop') }}" class="inline-form" data-confirm="停止后所有在线传输会中断，确定停止 SFTP 服务？">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn btn-sm" type="submit">停止服务</button>
+        </form>
+      {% else %}
+        <form method="post" action="{{ url_for('server_control', action='start') }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn btn-sm" type="submit">启动服务</button>
+        </form>
+      {% endif %}
+      <a class="btn btn-sm" href="{{ url_for('settings') }}">服务设置</a>
+    </div>
+
+    <div class="svc-sep"></div>
+
+    <div class="server-top">
+      <div>
+        <div class="server-title">FTP / FTPS 服务状态</div>
+        <div class="server-port">{{ ftp.port }}<small>{{ ftp.host }}</small></div>
+      </div>
+      <span class="status-pill {{ 'on' if ftp.running else 'off' }}">
+        <span class="dot"></span>{{ '运行中' if ftp.running else '已停止' }}
+      </span>
+    </div>
+    <div class="server-meta">
+      <div>在线连接<b>{{ ftp.sessions }}</b></div>
+      <div>运行时长<b>{{ ftp.uptime_text or '0天 00:00:00' }}</b></div>
+      <div>被动端口<b>{{ ftp.passive }}</b></div>
+      <div>加密方式<b>{{ '仅 FTPS' if not ftp.plain else 'FTPS + 明文' }}</b></div>
+    </div>
+    <div class="fingerprint">证书指纹 {{ ftp.fingerprint or '—' }} · 账号需在「账号管理」勾选 FTP 才可登录</div>
+    {% if ftp.error %}
+      <div class="svc-error">{{ ftp.error }}</div>
+    {% endif %}
+    <div class="server-actions">
+      {% if ftp.running %}
+        <form method="post" action="{{ url_for('ftp_control', action='restart') }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn btn-sm" type="submit">重启 FTP</button>
+        </form>
+        <form method="post" action="{{ url_for('ftp_control', action='stop') }}" class="inline-form" data-confirm="停止后所有 FTP 传输会中断，确定停止 FTP 服务？">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn btn-sm" type="submit">停止 FTP</button>
+        </form>
+      {% else %}
+        <form method="post" action="{{ url_for('ftp_control', action='start') }}" class="inline-form">
+          <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+          <button class="btn btn-sm btn-primary" type="submit">启动 FTP</button>
+        </form>
+      {% endif %}
+      <a class="btn btn-sm" href="{{ url_for('settings') }}#ftp">FTP 设置</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>安全防护</h2><span class="badge badge-on">已启用</span></div>
+    <div class="card-body">
+      <div class="sec-list">
+        <div class="sec-item"><span class="sec-tick">✓</span><span>目录隔离：每个账号组锁定独立根目录，禁止路径穿越与符号链接逃逸</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>防暴破：单连接 {{ stats.max_auth_tries if stats.max_auth_tries else 3 }} 次尝试，失败自动封禁 IP</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>IP 白名单：可按账号限制来源网段</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>审计留痕：登录、上传、下载、删除、拒绝访问全部记录</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>当前封禁 IP {{ stats.guard.banned_ips }} 个，锁定账号 {{ stats.guard.locked_accounts }} 个</span></div>
+      </div>
+    </div>
+    <div class="card-foot">
+      <span class="hint">密码输错导致被封，可在列表里立即解除</span>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('security_bans') }}">查看封禁列表</a>
+    </div>
+  </section>
+</div>
+
+<div class="stat-grid">
+  <div class="stat"><div class="label">账号组</div><div class="value">{{ stats.groups }}</div><div class="hint">独立目录与默认权限</div></div>
+  <div class="stat green"><div class="label">账号总数</div><div class="value">{{ stats.users }}</div><div class="hint">启用 {{ stats.enabled }} 个</div></div>
+  <div class="stat amber"><div class="label">近 24 小时上传</div><div class="value">{{ stats.uploads_24h }}</div><div class="hint">成功写入记录</div></div>
+  <div class="stat red"><div class="label">近 24 小时失败登录</div><div class="value">{{ stats.failed_24h }}</div><div class="hint">含密码错误与封禁</div></div>
+</div>
+
+<div class="live-grid">
+  <section class="card resource-card">
+    <div class="card-head">
+      <h2>服务器资源</h2>
+      <span class="live-chip"><span class="live-dot"></span>实时</span>
+    </div>
+    <div class="card-body">
+      <div class="res-item">
+        <div class="res-head"><span>CPU 使用率</span><b id="cpuPercent">{{ metrics.cpu_percent }}%</b></div>
+        <div class="res-bar"><i id="cpuBar" style="width:{{ metrics.cpu_percent }}%"></i></div>
+        <div class="res-sub"><span>{{ metrics.cpu_cores }} 个逻辑核心</span><span id="cpuHint">系统整体占用</span></div>
+      </div>
+      <div class="res-item">
+        <div class="res-head"><span>内存使用率</span><b id="memPercent">{{ metrics.memory.percent }}%</b></div>
+        <div class="res-bar mem"><i id="memBar" style="width:{{ metrics.memory.percent }}%"></i></div>
+        <div class="res-sub"><span id="memText">已用 {{ metrics.memory.used_text }} / 共 {{ metrics.memory.total_text }}</span><span id="memFree">可用 {{ metrics.memory.free_text }}</span></div>
+      </div>
+      <div class="res-foot">每 2 秒自动刷新 · 最近更新 <b id="systemUpdated">{{ metrics.sampled_text }}</b></div>
+    </div>
+  </section>
+
+  <section class="card drive-snapshot">
+    <div class="card-head">
+      <h2>磁盘容量</h2>
+      <span class="hint">剩余低于 10 GB 标红</span>
+    </div>
+    <div class="card-body">
+      {% if drives %}
+        {% for d in drives %}
+        <div class="drive-item">
+          <div class="drive-line">
+            <b>{{ d.drive }}</b>
+            <span class="disk-space {{ 'low' if d.low else 'ok' }}"><span class="disk-dot"></span>剩余 {{ d.free_text }}</span>
+          </div>
+          <div class="drive-track {{ 'low' if d.low else '' }}"><i style="width:{{ d.used_percent }}%"></i></div>
+          <div class="drive-sub">已用 {{ d.used_text }} / 共 {{ d.total_text }} · 可用 {{ d.free_percent }}%</div>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty"><strong>未检测到本地磁盘</strong>网络盘、光驱与未就绪的可移动盘不会显示。</div>
+      {% endif %}
+    </div>
+  </section>
+</div>
+
+<section class="card storage-card">
+  <div class="card-head storage-head">
+    <div class="storage-title">
+      <h2>存储增量</h2>
+      <span class="hint">按盘符统计已用空间的净增量，单位 MB</span>
+    </div>
+    <div class="range-tabs" id="storageRange">
+      <button type="button" class="range-tab active" data-range="day">每天</button>
+      <button type="button" class="range-tab" data-range="week">每周</button>
+      <button type="button" class="range-tab" data-range="month">每月</button>
+      <button type="button" class="range-tab" data-range="year">全年</button>
+    </div>
+  </div>
+  <div class="card-body storage-body">
+    <div class="storage-toolbar">
+      <div class="drive-tabs" id="storageDriveTabs">
+        {% for d in drives %}
+        <button type="button" class="drive-tab{{ ' active' if loop.first else '' }}" data-drive="{{ d.drive }}">{{ d.drive }}</button>
+        {% endfor %}
+      </div>
+      <div class="storage-total" id="storageTotal">正在读取…</div>
+    </div>
+    <div class="chart-shell" id="storageChartShell" aria-live="polite">
+      <div class="chart-empty" id="storageChartEmpty">正在读取历史数据…</div>
+      <div class="chart" id="storageChart" hidden></div>
+    </div>
+    <div class="chart-note" id="storageNote"></div>
+  </div>
+  <div class="card-foot">
+    <span class="hint">每 15 分钟采样一次，历史最多保留 400 天；升级前的时间段无法补录。</span>
+    <span class="hint" id="storageUpdated">—</span>
+  </div>
+</section>
+
+<div class="split">
+  <section class="card">
+    <div class="card-head">
+      <h2>最近审计事件</h2>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('logs') }}">查看全部</a>
+    </div>
+    <div class="card-body tight">
+      {% if logs %}
+      <table class="table">
+        <thead><tr><th>时间</th><th>事件</th><th>账号</th><th>来源 IP</th><th>结果</th></tr></thead>
+        <tbody>
+        {% for item in logs %}
+          <tr>
+            <td class="mono nowrap">{{ item.ts }}</td>
+            <td>{{ item.event|event_label }}</td>
+            <td>{{ item.username or '—' }}</td>
+            <td class="mono">{{ item.ip or '—' }}</td>
+            <td><span class="badge {{ 'badge-on' if item.success else 'badge-delete' }}">{{ '成功' if item.success else '失败' }}</span></td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+        <div class="empty"><strong>暂无审计记录</strong>账号登录与文件操作会实时出现在这里。</div>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>在线会话</h2>
+      <span class="badge badge-read"><span id="session-count" data-online-sessions>{{ stats.sessions }}</span> 个连接</span>
+    </div>
+    <div class="card-body">
+      {% if sessions %}
+        <div class="session-list">
+        {% for s in sessions %}
+          <div class="session-item">
+            <div>
+              <div class="session-user">{{ s.username }}</div>
+              <div class="session-meta">{{ s.ip }} · 连接于 {{ s.connected }} · 空闲 {{ s.idle_text or '—' }}</div>
+              <div class="session-meta">上传 {{ s.bytes_in }} B · 下载 {{ s.bytes_out }} B · 会话 {{ s.sid }}</div>
+            </div>
+            <div class="table-actions">
+              <span class="badge badge-on">在线</span>
+              <form method="post" action="{{ url_for('security_session_kick') }}" class="inline-form"
+                    data-confirm="强制断开 {{ s.username }}（{{ s.ip }}）的这个会话？">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="sid" value="{{ s.sid }}">
+                <button class="btn btn-sm" type="submit">踢出</button>
+              </form>
+            </div>
+          </div>
+        {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty"><strong>当前没有在线连接</strong>客户端连接后会显示账号、来源 IP 与空闲时长。</div>
+      {% endif %}
+    </div>
+    <div class="card-foot">
+      <span class="hint">单账号并发上限 {{ stats.max_sessions_per_user if stats.max_sessions_per_user else 3 }}</span>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('users') }}">管理账号</a>
+    </div>
+  </section>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='dashboard-live.js') }}?v={{ APP_VERSION }}"></script>
+{% endblock %}
