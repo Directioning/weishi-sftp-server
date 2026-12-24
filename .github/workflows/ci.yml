@@ -12,6 +12,10 @@ jobs:
     name: Windows / Python 3.8
     runs-on: windows-2022
     timeout-minutes: 20
+    env:
+      # 测试脚本输出中文；runner 默认控制台代码页不是 UTF-8，必须显式指定
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
 
     steps:
       - uses: actions/checkout@v4
