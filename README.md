@@ -12,6 +12,11 @@
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
 </p>
 
+<p align="left">
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.8.0-2ea44f?style=for-the-badge"></a>
+  <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
+</p>
+
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
 ---
@@ -120,7 +125,7 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 下载 `WeishiFTP-Setup-x.y.z.exe`，右键以管理员身份运行
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.8.0.exe`，右键以管理员身份运行
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**
