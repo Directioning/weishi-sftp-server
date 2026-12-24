@@ -10,7 +10,7 @@ on:
 jobs:
   test:
     name: Windows / Python 3.8
-    runs-on: windows-2019
+    runs-on: windows-2022
     timeout-minutes: 20
 
     steps:
@@ -56,7 +56,7 @@ jobs:
 
   package:
     name: Build exe
-    runs-on: windows-2019
+    runs-on: windows-2022
     needs: test
     if: github.event_name == 'workflow_dispatch'
     steps:
