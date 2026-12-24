@@ -41,3 +41,8 @@ desktop.ini
 
 # 截图脚本生成的中间 HTML
 docs/screenshots/*.html
+
+# 客户素材（禁止入库）
+docs/客户*
+docs/customer*
+docs/screenshots/github-repo.png
