@@ -34,7 +34,15 @@ from .security import (LoginGuard, check_password_policy, decrypt_secret, encryp
                        verify_password, verify_totp)
 
 PAGE_SIZE = 40
+# 1.9.0 数据恢复上传上限（备份含数据库，需比普通导入宽）
+RESTORE_MAX_BYTES = 128 * 1024 * 1024
 PUBLIC_ENDPOINTS = {"login", "healthz", "static"}
+# 只读审计员仍允许的写操作：仅限本人账号的自助操作
+AUDITOR_SELF_ENDPOINTS = {"login", "logout", "change_password",
+                          "account_profile", "account_totp"}
+# 只读审计员允许访问的查看类页面
+AUDITOR_READ_PAGES = {"dashboard", "logs", "logs_export", "security_bans", "help_page",
+                      "static"}
 SESSION_IDLE_SECONDS = 4 * 60 * 60
 ADMIN_PASSWORD_MIN_LEN = 12
 # 账号不存在时也执行一次等成本校验，降低通过响应时间枚举账号的风险
@@ -239,7 +247,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_NAME="weishi_sftp_session",
         PERMANENT_SESSION_LIFETIME=60 * 60 * 8,
-        MAX_CONTENT_LENGTH=20 * 1024 * 1024,
+        MAX_CONTENT_LENGTH=RESTORE_MAX_BYTES,
         JSON_AS_ASCII=False,
     )
 
@@ -287,7 +295,9 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
     @app.context_processor
     def _inject_status():
         admin = db.get_admin(session.get("admin", "")) if session.get("admin") else None
-        return {"server_status": sftp_app.status(), "current_admin": admin, "brand": _brand()}
+        role = (admin or {}).get("role") or "owner"
+        return {"server_status": sftp_app.status(), "current_admin": admin, "brand": _brand(),
+                "admin_role": role, "is_auditor": role == "auditor"}
 
     def login_required(view):
         @wraps(view)
@@ -350,6 +360,21 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         if request.method == "POST" and not _csrf_valid():
             return render_template("error.html", code=400,
                                    message="表单校验失败（CSRF），请返回页面重试。"), 400
+
+        # 1.9.0 只读审计员：只放行查看类页面与本人自助操作，其余一律拒绝
+        if (admin_row or {}).get("role") == "auditor":
+            endpoint = request.endpoint or ""
+            readonly_ok = (request.method in ("GET", "HEAD")
+                           and (endpoint in AUDITOR_READ_PAGES or endpoint.startswith("api_")))
+            if endpoint not in AUDITOR_SELF_ENDPOINTS and not readonly_ok:
+                db.audit("deny", username=request.form.get("username", "") or session.get("admin", ""),
+                         ip=_client_ip(), detail=f"只读审计员尝试执行写操作：{request.path}",
+                         success=False)
+                if request.path.startswith("/api/"):
+                    return jsonify({"error": "readonly"}), 403
+                return render_template(
+                    "error.html", code=403,
+                    message="当前账号为「只读审计员」，只能查看与导出，不能修改任何配置。"), 403
         return None
 
     @app.after_request
@@ -960,27 +985,235 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                                 f"失败 {len(result['errors'])}")
         return render_template("import_users.html", result=result, active="users")
 
+    # ------------------------------------------------ 数据备份与恢复（1.9.0）
+    def _owner_only():
+        row = db.get_admin(session["admin"]) or {}
+        if (row.get("role") or "owner") != "owner":
+            return render_template(
+                "error.html", code=403,
+                message="当前账号为「只读审计员」，无权进行此操作。"), 403
+        return None
+
+    @app.route("/backup")
+    @login_required
+    def backup_page():
+        denied = _owner_only()
+        if denied:
+            return denied
+        from . import backup as backup_mod
+        db_file = DATA_DIR / "sftp.db"
+        return render_template(
+            "backup.html",
+            last_backup=backup_mod.last_backup_info(),
+            last_restore=backup_mod.last_restore_info(),
+            pending=backup_mod.pending_info(),
+            db_size=db_file.stat().st_size if db_file.exists() else 0,
+            data_dir=str(DATA_DIR),
+            active="backup")
+
+    @app.route("/backup/create", methods=["POST"])
+    @login_required
+    def backup_create():
+        denied = _owner_only()
+        if denied:
+            return denied
+        from . import backup as backup_mod
+        try:
+            blob, manifest = backup_mod.create_backup()
+        except backup_mod.BackupError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("backup_page"))
+        db.audit("backup_create", username=session["admin"], ip=_client_ip(),
+                 detail=(f"生成备份 {len(blob)} 字节，程序 {manifest['app_version']}，"
+                         f"账号 {manifest['counts']['users']}、组 {manifest['counts']['groups']}、"
+                         f"审计 {manifest['counts']['audit']} 条"))
+        return Response(
+            blob, mimetype="application/zip",
+            headers=attachment_header(backup_mod.backup_filename(),
+                                      "WeishiFTP-backup.wftpbackup"))
+
+    @app.route("/backup/restore", methods=["POST"])
+    @login_required
+    def backup_restore():
+        denied = _owner_only()
+        if denied:
+            return denied
+        from . import backup as backup_mod
+        upload = request.files.get("file")
+        if not upload or not upload.filename:
+            flash("请选择备份文件。", "error")
+            return redirect(url_for("backup_page"))
+        blob = upload.read()
+        if len(blob) > RESTORE_MAX_BYTES:
+            flash(f"备份文件超过 {RESTORE_MAX_BYTES // (1024 * 1024)} MB，无法上传。", "error")
+            return redirect(url_for("backup_page"))
+        if (request.form.get("confirm") or "").strip().upper() != "RESTORE":
+            flash("请输入 RESTORE 以确认恢复操作。", "error")
+            return redirect(url_for("backup_page"))
+        try:
+            manifest = backup_mod.stage_restore(blob)
+        except backup_mod.BackupError as exc:
+            db.audit("backup_restore_stage", username=session["admin"], ip=_client_ip(),
+                     detail=f"备份校验失败：{exc}", success=False)
+            flash(f"备份文件校验失败：{exc}", "error")
+            return redirect(url_for("backup_page"))
+        db.audit("backup_restore_stage", username=session["admin"], ip=_client_ip(),
+                 detail=(f"已暂存恢复包（备份时间 {manifest.get('created_at', '')}，"
+                         f"程序 {manifest.get('app_version', '')}），待服务重启后生效"))
+        flash("备份已通过校验并暂存。重启服务后生效（会自动备份当前数据到回滚目录）。", "success")
+        return redirect(url_for("backup_page"))
+
+    @app.route("/backup/cancel", methods=["POST"])
+    @login_required
+    def backup_cancel():
+        denied = _owner_only()
+        if denied:
+            return denied
+        from . import backup as backup_mod
+        backup_mod.cancel_pending_restore()
+        db.audit("backup_cancel", username=session["admin"], ip=_client_ip(),
+                 detail="已取消待生效的数据恢复")
+        flash("已取消待生效的恢复。", "success")
+        return redirect(url_for("backup_page"))
+
+    # ------------------------------------------------ 管理员与角色（1.9.0）
+    @app.route("/admins")
+    @login_required
+    def admins_page():
+        denied = _owner_only()
+        if denied:
+            return denied
+        return render_template("admins.html", admins=db.list_admins(),
+                               roles=db.ADMIN_ROLES, active="admins")
+
+    @app.route("/admins/create", methods=["POST"])
+    @login_required
+    def admins_create():
+        denied = _owner_only()
+        if denied:
+            return denied
+        username = (request.form.get("username") or "").strip()[:64]
+        display_name = (request.form.get("display_name") or "").strip()[:64]
+        password = request.form.get("password") or ""
+        role = (request.form.get("role") or "auditor").strip()
+        if not valid_username(username):
+            flash("账号名不合法：3-32 位小写字母开头，可含数字、下划线、点、横线。", "error")
+            return redirect(url_for("admins_page"))
+        if db.get_admin(username):
+            flash("该账号已存在。", "error")
+            return redirect(url_for("admins_page"))
+        error = check_password_policy(password, max(12, db.get_int_setting("min_password_len", 8)))
+        if error:
+            flash(error, "error")
+            return redirect(url_for("admins_page"))
+        admin_id = db.create_admin(username, hash_password(password), display_name, role)
+        db.audit("admin_create", username=session["admin"], ip=_client_ip(),
+                 detail=f"新建管理员 {username}（{role}），id={admin_id}")
+        flash(f"已创建管理员 {username}。", "success")
+        return redirect(url_for("admins_page"))
+
+    @app.route("/admins/<int:admin_id>/role", methods=["POST"])
+    @login_required
+    def admins_role(admin_id: int):
+        denied = _owner_only()
+        if denied:
+            return denied
+        target = db.get_admin_by_id(admin_id)
+        if not target:
+            flash("管理员不存在。", "error")
+            return redirect(url_for("admins_page"))
+        role = (request.form.get("role") or "").strip()
+        if role not in db.ADMIN_ROLES:
+            flash("角色不合法。", "error")
+            return redirect(url_for("admins_page"))
+        if target.get("role") == "owner" and role != "owner" and db.count_owners(exclude_id=admin_id) == 0:
+            flash("必须至少保留一个拥有者，不能降级最后一个拥有者。", "error")
+            return redirect(url_for("admins_page"))
+        db.update_admin_role(admin_id, role)
+        db.audit("admin_role", username=session["admin"], ip=_client_ip(),
+                 detail=f"管理员 {target['username']} 角色 {target.get('role')} → {role}")
+        flash("角色已更新，立即生效。", "success")
+        return redirect(url_for("admins_page"))
+
+    @app.route("/admins/<int:admin_id>/password", methods=["POST"])
+    @login_required
+    def admins_reset_password(admin_id: int):
+        denied = _owner_only()
+        if denied:
+            return denied
+        target = db.get_admin_by_id(admin_id)
+        if not target:
+            flash("管理员不存在。", "error")
+            return redirect(url_for("admins_page"))
+        password = request.form.get("password") or ""
+        error = check_password_policy(password, max(12, db.get_int_setting("min_password_len", 8)))
+        if error:
+            flash(error, "error")
+            return redirect(url_for("admins_page"))
+        db.update_admin_password(target["username"], hash_password(password))
+        db.audit("admin_password_reset", username=session["admin"], ip=_client_ip(),
+                 detail=f"重置管理员 {target['username']} 的密码")
+        flash(f"已重置 {target['username']} 的密码，其旧会话立即失效。", "success")
+        return redirect(url_for("admins_page"))
+
+    @app.route("/admins/<int:admin_id>/delete", methods=["POST"])
+    @login_required
+    def admins_delete(admin_id: int):
+        denied = _owner_only()
+        if denied:
+            return denied
+        target = db.get_admin_by_id(admin_id)
+        if not target:
+            flash("管理员不存在。", "error")
+            return redirect(url_for("admins_page"))
+        if target["username"] == session["admin"]:
+            flash("不能删除当前登录的账号。", "error")
+            return redirect(url_for("admins_page"))
+        if target.get("role") == "owner" and db.count_owners(exclude_id=admin_id) == 0:
+            flash("必须至少保留一个拥有者，不能删除最后一个拥有者。", "error")
+            return redirect(url_for("admins_page"))
+        db.delete_admin(admin_id)
+        db.audit("admin_delete", username=session["admin"], ip=_client_ip(),
+                 detail=f"删除管理员 {target['username']}（{target.get('role')}）")
+        flash(f"已删除管理员 {target['username']}。", "success")
+        return redirect(url_for("admins_page"))
+
     # ------------------------------------------------------------ 日志
+    def _clean_date(value: str | None) -> str:
+        text = (value or "").strip()
+        if not text:
+            return ""
+        try:
+            datetime.strptime(text, "%Y-%m-%d")
+        except ValueError:
+            return ""
+        return text
+
+    def _log_filters() -> dict[str, Any]:
+        return {
+            "event": (request.args.get("event") or "").strip(),
+            "username": (request.args.get("username") or "").strip(),
+            "only_failed": request.args.get("failed") == "1",
+            "ip": (request.args.get("ip") or "").strip()[:64],
+            "path": (request.args.get("path") or "").strip()[:128],
+            "date_from": _clean_date(request.args.get("date_from")),
+            "date_to": _clean_date(request.args.get("date_to")),
+        }
+
     @app.route("/logs")
     @login_required
     def logs():
         page = max(1, _form_int("page", 1, request.args))
-        event = (request.args.get("event") or "").strip()
-        username = (request.args.get("username") or "").strip()
-        only_failed = request.args.get("failed") == "1"
-        items, total = db.list_logs(page, PAGE_SIZE, event, username, only_failed)
+        filters = _log_filters()
+        items, total = db.list_logs(page, PAGE_SIZE, **filters)
         pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
         return render_template("logs.html", logs=items, page=page, pages=pages, total=total,
-                               event=event, username=username, only_failed=only_failed,
-                               active="logs")
+                               **filters, active="logs")
 
     @app.route("/logs/export.csv")
     @login_required
     def logs_export():
-        items, _ = db.list_logs(page=1, per_page=5000,
-                               event=(request.args.get("event") or "").strip(),
-                               username=(request.args.get("username") or "").strip(),
-                               only_failed=request.args.get("failed") == "1")
+        items, _ = db.list_logs(page=1, per_page=5000, **_log_filters())
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(["时间", "事件", "账号", "来源IP", "路径", "详情", "结果"])
@@ -1170,7 +1403,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                     try:
                         ipaddress.ip_address(value)
                     except ValueError:
-                        errors.append(f"{label}需填写合法的 IP 地址，例如 0.0.0.0 或 192.168.1.100。")
+                        errors.append(f"{label}需填写合法的 IP 地址，例如 0.0.0.0 或 192.168.0.111。")
             if ban_threshold < 1:
                 errors.append("封禁阈值至少为 1。")
             if acct_threshold < 1:

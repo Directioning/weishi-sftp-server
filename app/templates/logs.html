@@ -8,7 +8,8 @@
     <div class="sub">登录、文件传输、删除、拒绝访问与封禁事件全部留痕，按时间倒序显示。</div>
   </div>
   <div class="actions">
-    <a class="btn" href="{{ url_for('logs_export', event=event, username=username, failed='1' if only_failed else '') }}">导出当前结果</a>
+    <a class="btn" href="{{ url_for('logs_export', event=event, username=username, ip=ip, path=path, date_from=date_from, date_to=date_to, failed='1' if only_failed else '') }}">导出当前结果</a>
+    {% if not is_auditor %}
     <form method="post" action="{{ url_for('logs_verify') }}" class="inline-form">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <button class="btn btn-sm" type="submit">校验哈希链</button>
@@ -28,6 +29,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <button class="btn btn-sm btn-danger" type="submit">清空全部日志</button>
     </form>
+    {% endif %}
   </div>
 </div>
 
@@ -40,12 +42,16 @@
           <option value="{{ value }}" {{ 'selected' if event == value }}>{{ label }}</option>
         {% endfor %}
       </select>
-      <input type="text" name="username" value="{{ username }}" placeholder="账号过滤" style="width:170px">
+      <input type="text" name="username" value="{{ username }}" placeholder="账号过滤" style="width:150px">
+      <input type="text" name="ip" value="{{ ip or '' }}" placeholder="来源 IP（支持前缀）" style="width:160px">
+      <input type="text" name="path" value="{{ path or '' }}" placeholder="路径或详情关键字" style="width:190px">
+      <input type="date" name="date_from" value="{{ date_from or '' }}" title="起始日期" style="width:150px">
+      <input type="date" name="date_to" value="{{ date_to or '' }}" title="结束日期" style="width:150px">
       <label class="check" style="font-size:12.5px">
         <input type="checkbox" name="failed" value="1" {{ 'checked' if only_failed }}> 仅看失败
       </label>
       <button class="btn btn-sm" type="submit">筛选</button>
-      {% if event or username or only_failed %}<a class="btn btn-ghost btn-sm" href="{{ url_for('logs') }}">重置</a>{% endif %}
+      {% if event or username or only_failed or ip or path or date_from or date_to %}<a class="btn btn-ghost btn-sm" href="{{ url_for('logs') }}">重置</a>{% endif %}
     </form>
     <span class="hint">共 {{ total }} 条</span>
   </div>

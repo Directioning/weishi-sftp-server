@@ -181,10 +181,19 @@ def init_db() -> dict[str, Any]:
             ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
             ("totp_recovery", "TEXT NOT NULL DEFAULT ''"),
             ("totp_last_step", "INTEGER NOT NULL DEFAULT 0"),
+            # 1.9.0 管理员角色：owner 全部权限，auditor 只读审计
+            ("role", "TEXT NOT NULL DEFAULT 'owner'"),
         ):
             if col not in admin_cols:
                 con.execute(f"ALTER TABLE admins ADD COLUMN {col} {ddl}")
         con.execute("UPDATE admins SET display_name='admin' WHERE display_name=''")
+        con.execute("UPDATE admins SET role='owner' WHERE role IS NULL OR role=''")
+        # 至少保留一个 owner：历史库里角色字段解绑时兜底
+        if not con.execute("SELECT COUNT(*) AS c FROM admins WHERE role='owner'"
+                           ).fetchone()["c"]:
+            first = con.execute("SELECT id FROM admins ORDER BY id LIMIT 1").fetchone()
+            if first:
+                con.execute("UPDATE admins SET role='owner' WHERE id=?", (first["id"],))
         # 1.6.8 账号级备份防篡改开关；旧库原地补列，已有账号默认保持原行为
         user_cols = [row["name"] for row in
                      con.execute("PRAGMA table_info(users)").fetchall()]
@@ -646,7 +655,8 @@ def flush_audit(timeout: float = 10.0) -> bool:
 
 
 def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str = "",
-              only_failed: bool = False) -> tuple[list[dict[str, Any]], int]:
+              only_failed: bool = False, ip: str = "", path: str = "",
+              date_from: str = "", date_to: str = "") -> tuple[list[dict[str, Any]], int]:
     where = []
     params: list[Any] = []
     if event:
@@ -655,6 +665,18 @@ def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str 
     if username:
         where.append("username LIKE ?")
         params.append(f"%{username}%")
+    if ip:
+        where.append("ip LIKE ?")
+        params.append(f"%{ip}%")
+    if path:
+        where.append("(path LIKE ? OR detail LIKE ?)")
+        params.extend([f"%{path}%", f"%{path}%"])
+    if date_from:
+        where.append("ts >= ?")
+        params.append(f"{date_from} 00:00:00")
+    if date_to:
+        where.append("ts <= ?")
+        params.append(f"{date_to} 23:59:59")
     if only_failed:
         where.append("success=0")
     clause = ("WHERE " + " AND ".join(where)) if where else ""
@@ -781,6 +803,57 @@ def get_primary_admin() -> dict[str, Any] | None:
     with connect() as con:
         row = con.execute("SELECT * FROM admins ORDER BY id LIMIT 1").fetchone()
     return dict(row) if row else None
+
+
+# 1.9.0 多管理员与角色（owner 全权 / auditor 只读审计）
+
+ADMIN_ROLES = ("owner", "auditor")
+
+
+def get_admin_by_id(admin_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM admins WHERE id=?", (admin_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def list_admins() -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, username, display_name, role, last_login, created_at, "
+            "totp_enabled FROM admins ORDER BY id").fetchall()
+    return [dict(r) for r in rows]
+
+
+def count_owners(exclude_id: int = 0) -> int:
+    with connect() as con:
+        row = con.execute(
+            "SELECT COUNT(*) AS c FROM admins WHERE role='owner' AND id<>?",
+            (exclude_id,)).fetchone()
+    return int(row["c"])
+
+
+def create_admin(username: str, password_hash: str, display_name: str = "",
+                 role: str = "owner") -> int:
+    role = role if role in ADMIN_ROLES else "auditor"
+    ts = now_str()
+    with connect() as con:
+        cur = con.execute(
+            "INSERT INTO admins(username, password_hash, password_changed_at, created_at, "
+            "display_name, role) VALUES(?,?,?,?,?,?)",
+            (username, password_hash, ts, ts, display_name or username, role))
+        return int(cur.lastrowid)
+
+
+def update_admin_role(admin_id: int, role: str) -> None:
+    if role not in ADMIN_ROLES:
+        raise ValueError("未知角色")
+    with connect() as con:
+        con.execute("UPDATE admins SET role=? WHERE id=?", (role, admin_id))
+
+
+def delete_admin(admin_id: int) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM admins WHERE id=?", (admin_id,))
 
 
 def update_admin_identity(old_username: str, new_username: str, display_name: str) -> None:

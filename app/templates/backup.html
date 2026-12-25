@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}数据备份{% endblock %}
+{% block crumb %}数据备份{% endblock %}
+
+{% block content %}
+{% if pending %}
+<section class="card">
+  <div class="card-head"><h2>待生效的恢复</h2><span class="badge badge-warn">需要重启服务</span></div>
+  <div class="card-body">
+    <p class="hint">
+      已暂存一个恢复包（暂存时间 <span class="mono">{{ pending.staged_at or '—' }}</span>，
+      备份生成时间 <span class="mono">{{ pending.manifest.created_at or '—' }}</span>，
+      来源程序 <span class="mono">{{ pending.manifest.app_version or '—' }}</span>）。
+      重启服务后才会真正替换数据，替换前会把当前数据整体移入回滚目录。
+    </p>
+    <form method="post" action="{{ url_for('backup_cancel') }}" class="inline-form" data-confirm="取消这次待生效的恢复？">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-sm" type="submit">取消恢复</button>
+    </form>
+  </div>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>生成备份</h2></div>
+  <div class="card-body">
+    <div class="form-grid">
+      <div class="field">
+        <label>数据库</label>
+        <div class="mono">{{ (db_size / 1024) | round(1) }} KB</div>
+        <div class="hint">数据目录：<span class="mono">{{ data_dir }}</span></div>
+      </div>
+      <div class="field">
+        <label>上次备份</label>
+        <div class="mono">{{ last_backup.created_at if last_backup else '尚未备份' }}</div>
+        {% if last_backup %}
+        <div class="hint">大小 {{ (last_backup.size / 1024) | round(1) }} KB ·
+          账号 {{ last_backup.counts.users }} · 组 {{ last_backup.counts.groups }} ·
+          审计 {{ last_backup.counts.audit }} 条</div>
+        {% else %}
+        <div class="hint">建议每周至少一次，并在恢复演练前先备份。</div>
+        {% endif %}
+      </div>
+    </div>
+    <div class="hint">
+      备份包含数据库、SSH 主机密钥、审计哈希链密钥（secret.key）、来源白名单与证书。
+      主机密钥和 secret.key 属于凭证级文件：拿到备份即可冒充本服务器，请按密级保管。
+    </div>
+    <form method="post" action="{{ url_for('backup_create') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-primary" type="submit">生成并下载备份</button>
+    </form>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>从备份恢复</h2><span class="badge badge-off">高危操作</span></div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('backup_restore') }}" enctype="multipart/form-data"
+          data-confirm="确认用该备份替换现有数据？服务重启后生效。">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid one">
+        <div class="field">
+          <label for="file">备份文件（.wftpbackup）</label>
+          <input id="file" name="file" type="file" accept=".wftpbackup,.zip" required>
+          <div class="hint">上传后会逐文件校验 SHA256，校验不通过不会落地。最大 128 MB。</div>
+        </div>
+        <div class="field">
+          <label for="confirm">输入 RESTORE 确认</label>
+          <input id="confirm" name="confirm" type="text" placeholder="RESTORE" autocomplete="off">
+        </div>
+      </div>
+      <button class="btn btn-danger" type="submit">上传并暂存恢复</button>
+    </form>
+    <div class="hint">
+      恢复采用「重启生效」：当前进程不替换正在使用的数据库文件，避免恢复过程被写入打断。
+      恢复后如需回退，到数据目录的 <span class="mono">restore_rollback_时间戳\</span> 取回原文件。
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>最近一次恢复</h2></div>
+  <div class="card-body">
+    {% if last_restore %}
+      {% if last_restore.ok %}
+      <p>结果：<span class="badge badge-on">成功</span>
+         时间 <span class="mono">{{ last_restore.applied_at }}</span>，
+         备份生成于 <span class="mono">{{ last_restore.backup_created_at or '—' }}</span>。</p>
+      <div class="hint">回滚目录：<span class="mono">{{ last_restore.rollback_dir }}</span><br>
+        恢复文件：<span class="mono">{{ last_restore.files | join('、') }}</span></div>
+      {% else %}
+      <p>结果：<span class="badge badge-off">失败</span>
+         时间 <span class="mono">{{ last_restore.failed_at }}</span></p>
+      <div class="hint">原因：<span class="mono">{{ last_restore.detail }}</span></div>
+      {% endif %}
+    {% else %}
+      <div class="empty"><strong>尚未执行过恢复</strong>该服务器从未用备份覆盖过数据。</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

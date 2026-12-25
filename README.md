@@ -5,7 +5,7 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.8.0-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.0-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Tests" src="https://img.shields.io/badge/tests-213%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
@@ -18,7 +18,7 @@
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（31 页 PDF）](docs/唯识科技SFTP-使用说明书-1.8.0.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（32 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.0.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -78,6 +78,7 @@
 - **HMAC 哈希链**：每条记录带行哈希，可一键校验整链，失败时定位到具体行
 - **连接类事件降噪**（1.8.0）：同一来源每小时只留 1 条原始事件 + 1 条汇总，境外扫描器不再刷屏
 - 审计表后台队列写入、WAL 模式，上传下载不阻塞
+- **审计检索**（1.9.0）：按事件、账号、来源 IP 前缀、路径/详情关键字、起止日期组合筛选，导出复用同一条件
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
 ### 安全防护
@@ -97,12 +98,14 @@
 - **回收站**：删除进回收站，可恢复，按天数与单文件大小限制
 - **版本快照**：覆盖前保留旧版本，按文件保留 N 个版本
 - **上传扫描**：可选接入 Windows Defender，检出后按「隔离 / 删除 / 仅记录」处理
+- **一键备份与恢复**（1.9.0）：生成含 sftp.db 在线快照、host_key、secret.key 与 manifest 的 .wftpbackup 包；恢复时逐文件校验 SHA256，重启服务后原子替换并保留回滚目录
 - 配额与单文件上限，超限回明确的协议错误码
 - 服务默认以 LocalSystem 运行，可用 `tools\harden-service.ps1` 降权为专用低权限账号
 
 ### 运维体验
 
 - 中文 Web 管理台：总览（CPU / 内存 / 存储增量图表）、账号组、账号、审计日志、安全封禁、回收站、设置、功能说明
+- **多管理员与角色**（1.9.0）：拥有者（owner）与只读审计员（auditor），审计员只能看与导出，写操作服务端拒绝并记审计；强制保留至少一个拥有者
 - 总览实时显示在线会话，可按会话踢出、查看单会话详情
 - 服务随 Windows 开机自启，异常退出 5 秒自动重启；桌面快捷方式可在服务被结束后一键拉起
 - 数据目录可选（默认 `C:\ProgramData\WeishiFTP`），覆盖安装自动迁移
@@ -195,6 +198,7 @@ python run.py
 | `app/firewall.py` | Windows 防火墙规则增删与状态校验 |
 | `app/geo.py` | 离线 CIDR 地域过滤（1.8.0） |
 | `app/netlog.py` | 连接类事件按来源小时聚合（1.8.0） |
+| `app/backup.py` | 数据备份打包、校验与重启期恢复（1.9.0） |
 | `app/policy.py` | 5 秒 TTL 的设置快照，改设置免重启 |
 | `app/database.py` | SQLite 封装、迁移、审计队列 |
 | `app/web.py` | 管理台全部路由与表单校验 |

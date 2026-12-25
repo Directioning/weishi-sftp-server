@@ -109,7 +109,17 @@ def ensure_web_certificate() -> tuple[str, str]:
 class Runtime:
     def __init__(self):
         setup_logging()
+        # 1.9.0：恢复包必须在初始化数据库之前落盘，否则会被已存在的库覆盖
+        from .backup import apply_pending_restore
+        restored = apply_pending_restore()
         info = db.init_db()
+        if restored is not None:
+            db.audit("restore_applied", username="system",
+                     detail=("已从备份恢复：" + str(restored.get("backup_created_at", ""))
+                             if restored.get("ok") else
+                             "恢复失败：" + str(restored.get("detail", ""))),
+                     success=bool(restored.get("ok")))
+        self.restore_result = restored
         if info.get("created_admin"):
             created = info["created_admin"]
             write_admin_password(created["password"], note="首次初始化自动生成")

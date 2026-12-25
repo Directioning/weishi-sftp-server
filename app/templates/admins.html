@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}管理员{% endblock %}
+{% block crumb %}管理员{% endblock %}
+
+{% block content %}
+<section class="card">
+  <div class="card-head"><h2>管理员账号</h2>
+    <span class="badge badge-on">{{ admins | length }} 个</span>
+  </div>
+  <div class="card-body">
+    <div class="hint">
+      <b>拥有者（owner）</b>可管理全部配置与数据备份；<b>只读审计员（auditor）</b>只能查看总览、审计日志、
+      安全封禁与导出 CSV，任何写操作都会被服务端拒绝。多人运维请各自建号，不要共用 admin 密码，
+      否则审计日志无法追责。
+    </div>
+    <table class="table">
+      <thead>
+        <tr><th>账号</th><th>显示名</th><th>角色</th><th>双因素</th><th>最近登录</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for a in admins %}
+        <tr>
+          <td><b>{{ a.username }}</b>{% if a.username == session.admin %} <span class="badge">当前</span>{% endif %}</td>
+          <td>{{ a.display_name or '—' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('admins_role', admin_id=a.id) }}" class="inline-form">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <select name="role" onchange="this.form.submit()">
+                <option value="owner" {{ 'selected' if a.role == 'owner' }}>拥有者</option>
+                <option value="auditor" {{ 'selected' if a.role == 'auditor' }}>只读审计员</option>
+              </select>
+            </form>
+          </td>
+          <td>{{ '已启用' if a.totp_enabled else '未启用' }}</td>
+          <td class="mono nowrap">{{ a.last_login or '从未登录' }}</td>
+          <td class="nowrap">
+            <form method="post" action="{{ url_for('admins_reset_password', admin_id=a.id) }}"
+                  class="inline-form" data-confirm="重置 {{ a.username }} 的密码？其旧会话会立即失效。">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input name="password" type="password" placeholder="新密码（≥12 位）" autocomplete="new-password" required>
+              <button class="btn btn-sm" type="submit">重置密码</button>
+            </form>
+            {% if a.username != session.admin %}
+            <form method="post" action="{{ url_for('admins_delete', admin_id=a.id) }}"
+                  class="inline-form" data-confirm="删除管理员 {{ a.username }}？该操作不可恢复。">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-danger" type="submit">删除</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>新建管理员</h2></div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('admins_create') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="username">账号</label>
+          <input id="username" name="username" type="text" placeholder="如 audit01" required>
+          <div class="hint">3-32 位，小写字母开头，可含数字、下划线、点、横线。</div>
+        </div>
+        <div class="field">
+          <label for="display_name">显示名</label>
+          <input id="display_name" name="display_name" type="text" placeholder="如 运维审计-张三">
+        </div>
+        <div class="field">
+          <label for="password">初始密码</label>
+          <input id="password" name="password" type="password" autocomplete="new-password" required>
+          <div class="hint">至少 12 位，建议首次登录后由本人修改。</div>
+        </div>
+        <div class="field">
+          <label for="role">角色</label>
+          <select id="role" name="role">
+            <option value="auditor">只读审计员</option>
+            <option value="owner">拥有者</option>
+          </select>
+          <div class="hint">默认建只读审计员，符合最小权限原则。</div>
+        </div>
+      </div>
+      <button class="btn btn-primary" type="submit">创建管理员</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

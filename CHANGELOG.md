@@ -3,6 +3,32 @@
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 每条版本都会同步更新《使用说明书》第 12 章「版本变更记录」。
 
+## [1.9.0] - 2026-12-25
+
+### 新增
+
+- **数据备份与恢复**：新增 `backup.py` 与管理台「数据备份」页
+  - 一键生成 `.wftpbackup`（zip）：`sftp.db` 走 SQLite 在线备份接口取一致快照，附带 `host_key`、`secret.key`、`geo_allow.txt`、证书与 `manifest.json`（含每文件 size 与 SHA256）
+  - 恢复先校验再暂存：zip 结构、格式标识、版本上限、必需文件、逐文件大小与 SHA256 全部通过才落地，任何不符直接说明原因
+  - 恢复在 `Runtime` 初始化数据库**之前**执行，旧文件整体移入 `restore_rollback_<时间戳>\`，同时清理旧 `-wal` / `-shm`，失败保留现场
+  - 新增审计事件 `backup_create` / `backup_restore_stage` / `backup_cancel` / `restore_applied`
+- **多管理员与角色**：`admins.role`（`owner` / `auditor`）
+  - 侧栏「管理员」页（仅拥有者）：新建、改角色、重置密码、删除；禁止删除当前登录账号，强制至少保留一个拥有者
+  - 只读审计员仅可访问总览、审计日志（含 CSV 导出）、安全封禁列表、功能说明与本人账号设置，其余页面与写操作返回 403 并记 `deny` 审计
+  - 新增审计事件 `admin_create` / `admin_role` / `admin_password_reset` / `admin_delete`
+- **审计检索增强**：`list_logs()` 支持 `ip`（前缀）、`path`（路径或详情）、`date_from` / `date_to`，页面与导出共用同一套条件
+
+### 变更
+
+- 版本号升至 1.9.0；上传体积上限 20 MB → 128 MB（备份恢复需要），普通导入仍按原行数限制
+- 旧库自动迁移：`admins` 补 `role` 列并回填 `owner`，登录方式与既有权限不变
+- 侧栏新增「管理员」「数据备份」入口；页头身份区显示「· 只读审计」标识
+- 说明书升至 V1.4（32 页），新增 5.13 / 5.14 两节与第 12 章 1.9.0 条目
+
+### 测试
+
+- 新增 `tests/test_admin_backup.py`（76 项）：角色迁移与 CRUD、审计多条件检索、备份打包与篡改检测、恢复往返与失败保留、Web 端权限矩阵
+
 ## [1.8.0] - 2026-12
 
 ### 新增
