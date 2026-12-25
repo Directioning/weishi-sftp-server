@@ -108,7 +108,8 @@ with c.session_transaction() as sess:
 c.post("/login", data={"username": "admin", "password": "AdminPass12345", "_csrf": token})
 
 for path, name in [("/", "dashboard"), ("/settings", "settings"),
-                   ("/logs", "logs"), ("/users", "users")]:
+                   ("/logs", "logs"), ("/users", "users"),
+                   ("/backup", "backup"), ("/admins", "admins")]:
     grab(path, name)
 
 # 单独出一张「接入控制（来源地域与连接记录）」卡片，供 README 做局部截图

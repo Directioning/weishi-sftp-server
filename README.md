@@ -127,6 +127,10 @@
 | --- | --- |
 | ![审计日志](docs/screenshots/logs.png) | ![账号管理](docs/screenshots/users.png) |
 
+| 数据备份与恢复（1.9.0） | 管理员与角色（1.9.0） |
+| --- | --- |
+| ![数据备份](docs/screenshots/backup.png) | ![管理员](docs/screenshots/admins.png) |
+
 ## 快速开始
 
 ### 方式一：安装包（推荐给生产环境）
