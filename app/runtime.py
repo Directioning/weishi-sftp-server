@@ -218,9 +218,21 @@ class Runtime:
             restored = db.recover_spilled_audit()
             return f"回读 {restored} 条应急审计" if restored else "无需回读"
 
+        def db_integrity() -> str:
+            # 1.9.10：完整性检查 + WAL 过大时截断检查点，结果在总览页可见
+            result = db.db_integrity_check()
+            if not result.get("ok"):
+                raise RuntimeError(result.get("detail") or "数据库完整性检查未通过")
+            note = "数据库完整性检查通过"
+            cp = result.get("checkpoint")
+            if cp:
+                note += "，WAL 已检查点" if cp.get("ok") else "，WAL 检查点未完成（有长事务）"
+            return note
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
-                ("check_disk", check_disk), ("recover_audit", recover_audit)]
+                ("check_disk", check_disk), ("recover_audit", recover_audit),
+                ("db_integrity", db_integrity)]
 
     def maintenance_status(self) -> dict[str, Any]:
         try:

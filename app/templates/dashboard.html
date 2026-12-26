@@ -182,6 +182,61 @@
   </section>
 </div>
 
+<section class="card db-health-card" data-db-health>
+  <div class="card-head">
+    <h2>数据库与告警</h2>
+    <span class="hint">WAL 超过 64 MB 或空闲页超过 25% 会在这里提示</span>
+  </div>
+  <div class="card-body">
+    <div class="kv-grid">
+      <div class="kv">
+        <span class="kv-label">数据库文件</span>
+        <b>{{ stats.db_health.size_text if stats.db_health else '-' }}</b>
+        <span class="kv-sub">page_size {{ stats.db_health.page_size if stats.db_health else 0 }} B · {{ stats.db_health.page_count if stats.db_health else 0 }} 页</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">WAL 日志</span>
+        <b class="{{ 'text-bad' if stats.db_health and stats.db_health.wal_warn else '' }}">{{ stats.db_health.wal_text if stats.db_health else '-' }}</b>
+        <span class="kv-sub">检查点后会自动截断</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">空闲页占比</span>
+        <b class="{{ 'text-warn' if stats.db_health and stats.db_health.free_warn else '' }}">{{ stats.db_health.free_text if stats.db_health else '-' }}</b>
+        <span class="kv-sub">{{ stats.db_health.free_pages if stats.db_health else 0 }} 个空闲页</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">完整性检查</span>
+        {% if stats.db_health and stats.db_health.integrity_ok is sameas true %}
+          <b class="text-ok">通过</b>
+        {% elif stats.db_health and stats.db_health.integrity_ok is sameas false %}
+          <b class="text-bad">未通过</b>
+        {% else %}
+          <b>尚未检查</b>
+        {% endif %}
+        <span class="kv-sub">后台维护任务「数据库检查」每天执行</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">告警队列</span>
+        <b>{{ stats.alert_health.queue_depth if stats.alert_health else 0 }} / {{ stats.alert_health.queue_max if stats.alert_health else 0 }}</b>
+        <span class="kv-sub">已发 {{ stats.alert_health.sent if stats.alert_health else 0 }} · 合并 {{ stats.alert_health.merged if stats.alert_health else 0 }} · 丢弃 {{ stats.alert_health.dropped if stats.alert_health else 0 }}</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">告警失败</span>
+        <b class="{{ 'text-bad' if stats.alert_health and stats.alert_health.failed else '' }}">{{ stats.alert_health.failed if stats.alert_health else 0 }}</b>
+        <span class="kv-sub">每条自动重试 {{ 2 }} 次</span>
+      </div>
+    </div>
+    {% if stats.db_health and stats.db_health.suggestions %}
+      {% for tip in stats.db_health.suggestions %}
+      <div class="alert alert-warn" style="margin-top:10px">{{ tip }}</div>
+      {% endfor %}
+    {% endif %}
+    {% if stats.db_health and stats.db_health.integrity_detail and stats.db_health.integrity_ok is sameas false %}
+      <div class="alert alert-danger" style="margin-top:10px">完整性检查详情：{{ stats.db_health.integrity_detail }}</div>
+    {% endif %}
+  </div>
+</section>
+
 <section class="card storage-card">
   <div class="card-head storage-head">
     <div class="storage-title">

@@ -510,6 +510,13 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         data["guard"] = guard_stats
         # 1.9.4：审计写库是否可靠，直接在总览暴露，不再静默丢事件
         data["audit_health"] = db.audit_health()
+        # 1.9.10：数据库文件/WAL/空闲页与告警出口状态（审查意见 #16 / #17）
+        data["db_health"] = db.db_health()
+        try:
+            from . import alerts
+            data["alert_health"] = alerts.health()
+        except Exception:  # noqa: BLE001 - 告警状态取不到不影响总览
+            data["alert_health"] = None
         # 1.9.6：维护线程在干什么、磁盘还剩多少、自动备份有没有落下，总览页一眼可见
         data["maintenance"] = (runtime.maintenance_status() if runtime is not None else
                                {"running": False, "healthy": True, "tasks": {}})

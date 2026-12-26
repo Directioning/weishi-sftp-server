@@ -23,11 +23,42 @@ ALERT_EVENTS = {
     "login_denied_summary": "高频重复认证拒绝",
 }
 
-_queue: "queue.Queue[dict | None]" = queue.Queue()
+# 1.9.10（审查意见 #17）：队列必须有上限，出口故障时宁可丢最旧的告警也不无限吃内存
+ALERT_QUEUE_MAX = 200
+ALERT_RETRY = 2
+_queue: "queue.Queue[dict | None]" = queue.Queue(maxsize=ALERT_QUEUE_MAX)
 _thread: threading.Thread | None = None
 _thread_lock = threading.Lock()
 _rate_lock = threading.Lock()
+_stat_lock = threading.Lock()
 _last_sent: dict[str, float] = {}
+_stats = {"sent": 0, "failed": 0, "dropped": 0, "merged": 0, "retried": 0,
+          "last_error": "", "last_error_at": 0.0}
+
+
+def _bump(name: str, delta: int = 1) -> None:
+    with _stat_lock:
+        _stats[name] = _stats.get(name, 0) + delta
+
+
+def health() -> dict:
+    """告警出口状态：队列深度、已发/失败/丢弃/合并次数与最近错误。"""
+    with _stat_lock:
+        snapshot = dict(_stats)
+    snapshot["queue_depth"] = _queue.qsize()
+    snapshot["queue_max"] = ALERT_QUEUE_MAX
+    snapshot["healthy"] = snapshot["dropped"] == 0
+    return snapshot
+
+
+def reset_for_tests() -> None:
+    with _stat_lock:
+        for key in ("sent", "failed", "dropped", "merged", "retried"):
+            _stats[key] = 0
+        _stats["last_error"] = ""
+        _stats["last_error_at"] = 0.0
+    with _rate_lock:
+        _last_sent.clear()
 
 
 def _ensure_thread() -> None:
@@ -53,13 +84,23 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
         now = time.time()
         with _rate_lock:
             if now - _last_sent.get(key, 0) < interval:
+                # 同源重复告警合并计数，不再堆进队列
+                _bump("merged")
                 return
             _last_sent[key] = now
     except Exception:
         pass
     _ensure_thread()
-    _queue.put({"event": event, "username": username, "ip": ip, "detail": detail,
-                "success": success, "ts": time.time()})
+    try:
+        _queue.put_nowait({"event": event, "username": username, "ip": ip, "detail": detail,
+                           "success": success, "ts": time.time()})
+    except queue.Full:
+        _bump("dropped")
+        with _stat_lock:
+            dropped = _stats["dropped"]
+        if dropped <= 5 or dropped % 50 == 0:
+            log.error("告警队列已满(%s)，本次告警被丢弃，累计 %s 条",
+                      ALERT_QUEUE_MAX, dropped)
 
 
 def _worker() -> None:
@@ -68,9 +109,24 @@ def _worker() -> None:
         try:
             if item is None:
                 return
-            _send_all(item)
-        except Exception:
-            log.exception("发送安全告警失败")
+            last_exc: Exception | None = None
+            for attempt in range(ALERT_RETRY + 1):
+                try:
+                    _send_all(item)
+                    _bump("sent")
+                    last_exc = None
+                    break
+                except Exception as exc:  # noqa: BLE001 - 发送失败要重试并留痕
+                    last_exc = exc
+                    if attempt < ALERT_RETRY:
+                        _bump("retried")
+                        time.sleep(min(15, 5 * (attempt + 1)))
+            if last_exc is not None:
+                _bump("failed")
+                with _stat_lock:
+                    _stats["last_error"] = str(last_exc)[:200]
+                    _stats["last_error_at"] = time.time()
+                log.exception("发送安全告警失败（已重试 %s 次）", ALERT_RETRY)
         finally:
             _queue.task_done()
 

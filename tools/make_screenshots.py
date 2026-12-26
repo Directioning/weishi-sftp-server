@@ -124,6 +124,9 @@ class FakeMaintenanceRuntime:
                                "last_result": "磁盘空间正常", "last_error": "", "failures": 0},
                 "recover_audit": {"last_run": "2026-12-26 23:00:04", "duration_ms": 4,
                                   "last_result": "无需回读", "last_error": "", "failures": 0},
+                "db_integrity": {"last_run": "2026-12-27 03:00:11", "duration_ms": 62,
+                                 "last_result": "数据库完整性检查通过，WAL 已检查点",
+                                 "last_error": "", "failures": 0},
             },
             "healthy": True,
         }

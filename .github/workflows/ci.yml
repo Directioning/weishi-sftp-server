@@ -107,6 +107,36 @@ jobs:
       # 1.9.8 新增：审计应急回读与提交后确认、配额三态、版本快照保留顺序
       - name: Audit recovery / quota tri-state / version retention (37)
         run: python tests/test_reliability_198.py
+      # 1.9.10 新增：数据库 / WAL 健康、告警出口上限与重试、深色模式
+      - name: DB health / alert queue / dark mode (37)
+        run: python tests/test_1910_health.py
+
+  # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
+  compat313:
+    name: Windows / Python 3.13 compat
+    runs-on: windows-2022
+    timeout-minutes: 25
+    continue-on-error: true
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install dependencies (unpinned, 3.13 wheels)
+        run: |
+          python -m pip install --upgrade pip
+          pip install flask paramiko pyftpdlib werkzeug waitress openpyxl pywin32 bcrypt cryptography pyopenssl
+      - name: Run full suite
+        run: |
+          python -c "import app.web, app.sftp_server, app.ftp_server, app.alerts; print('imports ok')"
+          Get-ChildItem tests/test_*.py | Sort-Object Name | ForEach-Object {
+            Write-Host "== "
+            python .FullName
+            if (0 -ne 0) { throw "FAILED: " }
+          }
 
   package:
     name: Build exe

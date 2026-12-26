@@ -1081,6 +1081,111 @@ def _log_where(event: str = "", username: str = "", only_failed: bool = False,
     return clause, params
 
 
+# ---------------------------------------------------------------- 数据库健康（1.9.10）
+# 审查意见 #16：SQLite 文件大小、WAL 与维护状态要能被监控，而不是等出问题再看日志。
+# 这里只做“便宜”的统计（page_count / freelist），完整性检查留给后台维护任务。
+_DB_HEALTH_LOCK = threading.Lock()
+_DB_INTEGRITY_LAST: dict[str, Any] = {"ok": None, "detail": "", "at": 0.0}
+WAL_WARN_BYTES = 64 * 1024 * 1024
+FREE_PAGE_WARN_RATIO = 0.25
+
+
+def _mb(size: int) -> str:
+    return "%.1f MB" % (size / 1024 / 1024)
+
+
+def db_health() -> dict[str, Any]:
+    """数据库文件、WAL 与空闲页状态，供总览页与诊断包使用。"""
+    health: dict[str, Any] = {
+        "path": str(DB_PATH),
+        "size": 0, "size_text": "0 MB",
+        "wal_size": 0, "wal_text": "0 MB",
+        "shm_size": 0,
+        "page_size": 0, "page_count": 0, "free_pages": 0,
+        "free_ratio": 0.0, "free_text": "0%",
+        "wal_warn": False, "free_warn": False,
+        "integrity_ok": None, "integrity_detail": "", "integrity_at": 0.0,
+        "suggestions": [],
+    }
+    for key, name in (("size", DB_PATH), ("wal_size", DB_PATH.with_name(DB_PATH.name + "-wal")),
+                      ("shm_size", DB_PATH.with_name(DB_PATH.name + "-shm"))):
+        try:
+            health[key] = int(Path(name).stat().st_size)
+        except OSError:
+            health[key] = 0
+    try:
+        with connect() as con:
+            health["page_size"] = int(con.execute("PRAGMA page_size").fetchone()[0])
+            health["page_count"] = int(con.execute("PRAGMA page_count").fetchone()[0])
+            health["free_pages"] = int(con.execute("PRAGMA freelist_count").fetchone()[0])
+    except sqlite3.Error as exc:
+        health["suggestions"].append("读取数据库统计失败：%s" % exc)
+    pages = max(1, health["page_count"])
+    health["free_ratio"] = round(health["free_pages"] / pages, 4)
+    health["size_text"] = _mb(health["size"])
+    health["wal_text"] = _mb(health["wal_size"])
+    health["free_text"] = "%.1f%%" % (health["free_ratio"] * 100)
+    health["wal_warn"] = health["wal_size"] > WAL_WARN_BYTES
+    health["free_warn"] = health["free_ratio"] > FREE_PAGE_WARN_RATIO
+    if health["wal_warn"]:
+        health["suggestions"].append(
+            "WAL 已超过 %s，建议在空闲时段执行「数据库检查与检查点」维护任务" % _mb(WAL_WARN_BYTES))
+    if health["free_warn"]:
+        health["suggestions"].append(
+            "空闲页占 %.0f%%，长期只增不减时可考虑 VACUUM 压缩（需停服务，先备份）"
+            % (health["free_ratio"] * 100))
+    with _DB_HEALTH_LOCK:
+        last = dict(_DB_INTEGRITY_LAST)
+    health["integrity_ok"] = last["ok"]
+    health["integrity_detail"] = last["detail"]
+    health["integrity_at"] = last["at"]
+    return health
+
+
+def checkpoint_wal(truncate: bool = True) -> dict[str, Any]:
+    """执行 WAL 检查点；truncate=True 时把 WAL 文件截断回 0（需无长事务）。"""
+    try:
+        with connect() as con:
+            mode = "TRUNCATE" if truncate else "PASSIVE"
+            row = con.execute("PRAGMA wal_checkpoint(%s)" % mode).fetchone()
+        busy, log_pages, checkpointed = (int(row[0]), int(row[1]), int(row[2]))
+        return {"ok": busy == 0, "busy": busy, "log": log_pages, "checkpointed": checkpointed}
+    except sqlite3.Error as exc:
+        return {"ok": False, "busy": None, "log": 0, "checkpointed": 0, "error": str(exc)}
+
+
+def db_integrity_check() -> dict[str, Any]:
+    """PRAGMA quick_check +（必要时）WAL 检查点，结果缓存给总览页。"""
+    global _DB_INTEGRITY_LAST
+    result: dict[str, Any] = {"ok": False, "detail": "", "at": time.time()}
+    try:
+        with connect() as con:
+            rows = con.execute("PRAGMA quick_check(3)").fetchall()
+        detail = "; ".join(str(r[0]) for r in rows)[:500]
+        result["ok"] = detail.strip().lower() == "ok"
+        result["detail"] = detail
+    except sqlite3.Error as exc:
+        result["ok"] = False
+        result["detail"] = "完整性检查失败：%s" % exc
+    wal = db_health()["wal_size"]
+    if wal > WAL_WARN_BYTES:
+        cp = checkpoint_wal(truncate=True)
+        result["checkpoint"] = cp
+        if not cp.get("ok"):
+            result["detail"] = (result["detail"] + "；WAL 检查点未完成（有长事务占用）").strip("；")
+    with _DB_HEALTH_LOCK:
+        _DB_INTEGRITY_LAST = dict(result)
+    return result
+
+
+def reset_db_health_for_tests() -> None:
+    global _DB_INTEGRITY_LAST
+    with _DB_HEALTH_LOCK:
+        _DB_INTEGRITY_LAST = {"ok": None, "detail": "", "at": 0.0}
+
+
+# ---------------------------------------------------------------- 日志查询
+
 def count_logs(**filters: Any) -> int:
     """只做 COUNT(*)，导出前取总数用，不把数据读进内存。"""
     clause, params = _log_where(**filters)

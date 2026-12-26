@@ -3,8 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
+  <meta name="color-scheme" content="light dark">
   <title>{% block title %}{% endblock %} · {{ brand.product }}</title>
+  <script>
+    /* 1.9.10 深色模式：首屏前定主题，避免闪白。默认跟随系统，可在右上角手动切换。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem("weishi-theme") || "auto";
+        var dark = saved === "dark" || (saved === "auto" &&
+          window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+        document.documentElement.setAttribute("data-theme-mode", saved);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ APP_VERSION }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='folder-picker.css') }}?v={{ APP_VERSION }}">
 </head>
@@ -94,6 +106,9 @@
           <span class="user-meta"><b>{{ current_admin.display_name if current_admin else session.admin }}</b><small>{{ session.admin }}{% if is_auditor %} · 只读审计{% endif %}</small></span>
         </div>
         <div class="topbar-actions">
+          <button type="button" class="theme-toggle" id="themeToggle" title="在浅色 / 深色之间切换（跟随系统设置可选）" aria-label="切换主题">
+            <span id="themeIcon">◐</span><span id="themeLabel">主题</span>
+          </button>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('account_profile') }}">管理员身份</a>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('account_totp') }}">双因素</a>
           <a class="btn btn-ghost btn-sm" href="{{ url_for('change_password') }}">修改密码</a>
@@ -121,6 +136,7 @@
 {% endblock %}
 {% block scripts %}{% endblock %}
 <script src="{{ url_for('static', filename='app.js') }}?v={{ APP_VERSION }}"></script>
+<script src="{{ url_for('static', filename='theme.js') }}?v={{ APP_VERSION }}"></script>
 <script src="{{ url_for('static', filename='folder-picker.js') }}?v={{ APP_VERSION }}"></script>
 </body>
 </html>
