@@ -132,11 +132,28 @@ jobs:
       - name: Run full suite
         run: |
           python -c "import app.web, app.sftp_server, app.ftp_server, app.alerts; print('imports ok')"
-          Get-ChildItem tests/test_*.py | Sort-Object Name | ForEach-Object {
-            Write-Host "== "
-            python .FullName
-            if (0 -ne 0) { throw "FAILED: " }
-          }
+          python tests/test_169_features.py
+          python tests/test_1910_health.py
+          python tests/test_197_users.py
+          python tests/test_admin_backup.py
+          python tests/test_audit_reliability.py
+          python tests/test_backup_protection.py
+          python tests/test_branding.py
+          python tests/test_firewall_args.py
+          python tests/test_ftp.py
+          python tests/test_geo_allow_ui.py
+          python tests/test_geo.py
+          python tests/test_log_clear.py
+          python tests/test_logs_streaming.py
+          python tests/test_migration_168.py
+          python tests/test_protocol_switch.py
+          python tests/test_publickey_login.py
+          python tests/test_reliability_198.py
+          python tests/test_security_bans.py
+          python tests/test_security_hardening.py
+          python tests/test_stability_196.py
+          python tests/test_storage_quota.py
+          python tests/test_version_isolation.py
 
   package:
     name: Build exe
