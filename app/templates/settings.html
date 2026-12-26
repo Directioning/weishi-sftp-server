@@ -354,6 +354,17 @@
           <div class="field">
             <label for="version_keep">每个文件保留版本数</label>
             <input id="version_keep" name="version_keep" type="number" min="1" max="100" value="{{ s.version_keep }}">
+            <div class="hint">版本目录按账号组隔离存放在 versions/g{组ID}/，两个组同名文件互不影响。</div>
+          </div>
+          <div class="field">
+            <label class="check" style="font-weight:600">
+              <input type="checkbox" name="version_strict" value="1" {{ 'checked' if s.version_strict == '1' }}> 严格模式：旧版本备份失败时拒绝覆盖
+            </label>
+            <div class="hint">
+              关闭时（默认）备份失败只记一条「旧版本备份失败」审计，仍允许覆盖；
+              开启后备份失败会直接拒绝覆盖，保证任何一次覆盖都能回退。
+              磁盘满、versions 目录被占用或权限异常时两者表现不同。
+            </div>
           </div>
           <div class="field">
             <label class="check" style="font-weight:600">

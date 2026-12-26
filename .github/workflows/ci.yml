@@ -34,6 +34,9 @@ jobs:
       - name: Compile check
         run: python -m compileall -q app tests
 
+      - name: Release consistency (version single source)
+        run: python tools/check_release_consistency.py
+
       - name: Selftest (57)
         run: python tests/selftest.py
 
@@ -79,6 +82,16 @@ jobs:
 
       - name: Security bans / installer upgrade
         run: python tests/test_security_bans.py
+
+      # 1.9.4 新增：容量服务统一、审计可靠写入、版本快照隔离
+      - name: Shared quota service (25)
+        run: python tests/test_storage_quota.py
+
+      - name: Audit reliability (21)
+        run: python tests/test_audit_reliability.py
+
+      - name: Version snapshot isolation (20)
+        run: python tests/test_version_isolation.py
 
   package:
     name: Build exe

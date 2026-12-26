@@ -16,7 +16,7 @@ from typing import Any
 import paramiko
 
 from . import database as db
-from . import geo, netlog, policy
+from . import geo, netlog, policy, storage
 from .config import HOST_KEY_PATH
 from .security import (
     PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE, AdmissionGuard, contains_traversal,
@@ -149,6 +149,13 @@ class SFTPHandle(paramiko.SFTPHandle):
         if self.writefile is not None or self.bytes_written:
             _audit("upload", self.interface.ctx, self.vpath,
                    f"写入 {self.bytes_written} 字节", ok=not self.upload_denied)
+            # 1.9.4：写完立刻让用量缓存失效，下一个 open 的配额检查能看到真实占用
+            try:
+                root = str(self.interface.ctx.get("root") or "")
+                if root:
+                    storage.invalidate(root)
+            except Exception:
+                log.debug("刷新用量缓存失败", exc_info=True)
             if not self.upload_denied:
                 try:
                     from . import protection
@@ -211,10 +218,7 @@ class SFTPInterface(paramiko.SFTPServerInterface):
         quota_mb = int(self.ctx.get("quota_mb") or 0)
         if quota_mb <= 0:
             return False
-        used = self.server_obj.app.group_usage(self._root())
-        if used >= quota_mb * 1024 * 1024:
-            return True
-        return False
+        return storage.over_quota(self._root(), quota_mb)[0]
 
     def _note_destructive(self, action: str, vpath: str) -> None:
         """同一账号短时间内大量删除/改名/覆盖时，写一条批量告警，便于对接监控。"""
@@ -347,11 +351,12 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             self._note_destructive("覆盖", vpath)
             return self._deny(vpath, "账号策略禁止覆盖已有文件", "写")
         if write_intent and exists:
+            from . import protection
             try:
-                from . import protection
                 protection.version_snapshot(real, vpath, self.ctx)
-            except Exception:
-                pass
+            except protection.VersionBackupError as exc:
+                # 1.9.4 严格模式：备份失败就拒绝覆盖
+                return self._deny(vpath, str(exc), "写")
         if attr and getattr(attr, "st_mode", None) and (attr.st_mode & 0o170000) == 0o120000:
             return paramiko.SFTP_FAILURE
 
@@ -407,6 +412,8 @@ class SFTPInterface(paramiko.SFTPServerInterface):
                 os.remove(real)
             _audit("delete", self.ctx, vpath, "删除文件（已移入回收站）" if moved else "删除文件")
             self._note_destructive("删除", vpath)
+            # 1.9.4：删除会释放空间，立即让用量缓存失效
+            storage.invalidate(self._root())
             return paramiko.SFTP_OK
         except FileNotFoundError:
             return paramiko.SFTP_NO_SUCH_FILE
@@ -441,11 +448,11 @@ class SFTPInterface(paramiko.SFTPServerInterface):
         try:
             if overwrite:
                 if os.path.isfile(rnew):
+                    from . import protection
                     try:
-                        from . import protection
                         protection.version_snapshot(rnew, vnew, self.ctx)
-                    except Exception:
-                        pass
+                    except protection.VersionBackupError as exc:
+                        return self._deny(vnew, str(exc), "写")
                 os.replace(rold, rnew)
             else:
                 if os.path.exists(rnew):
@@ -487,6 +494,7 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             os.rmdir(real)
             _audit("rmdir", self.ctx, vpath, "删除目录")
             self._note_destructive("删除目录", vpath)
+            storage.invalidate(self._root())
             return paramiko.SFTP_OK
         except OSError:
             return paramiko.SFTP_FAILURE
@@ -630,6 +638,8 @@ class SSHServer(paramiko.ServerInterface):
             "quota_mb": int(group.get("quota_mb") or 0),
             "upload_limit_bytes": self.app.upload_limit_bytes,
             "group": group.get("name", ""),
+            # 1.9.4：版本快照目录按账号组隔离，需要稳定组 ID
+            "group_id": int(group.get("id") or 0),
             "session_id": sid,
             "deny_delete": int(user.get("deny_delete") or 0),
             "deny_rename": int(user.get("deny_rename") or 0),
@@ -857,7 +867,6 @@ class SFTPServerApp:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
         self.sessions: dict[str, _Session] = {}
-        self._quota_cache: dict[str, tuple[float, int]] = {}
         self.error = ""
         self.started_at: float = 0
         self._watchdog: threading.Thread | None = None
@@ -1073,20 +1082,12 @@ class SFTPServerApp:
                  detail=f"管理员按会话强制下线 sid={sid}")
         return True
 
-    # 磁盘用量
+    # 磁盘用量（1.9.4 统一走 app/storage，与 FTP 共用一份缓存）
     def group_usage(self, root: str) -> int:
-        cached = self._quota_cache.get(root)
-        if cached and time.time() - cached[0] < 120:
-            return cached[1]
-        total = 0
-        cutoff = time.time() + 5
-        for dirpath, _dirnames, filenames in os.walk(root):
-            for name in filenames:
-                try:
-                    total += os.path.getsize(os.path.join(dirpath, name))
-                except OSError:
-                    pass
-            if time.time() > cutoff:
-                break
-        self._quota_cache[root] = (time.time(), total)
-        return total
+        return storage.used_bytes(root)
+
+    def group_usage_detail(self, root: str) -> dict:
+        return storage.describe(root)
+
+    def invalidate_usage(self, root: str = "") -> None:
+        storage.invalidate(root)

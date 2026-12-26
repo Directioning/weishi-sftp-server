@@ -25,7 +25,7 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import geo, netlog, policy, protection
+from . import geo, netlog, policy, protection, storage
 from .config import DATA_DIR
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
@@ -146,12 +146,11 @@ class _VirtualFS(AbstractedFS):
             return "/"
 
     def _quota_full(self) -> bool:
+        # 1.9.4：与 SFTP 共用 app/storage 的用量缓存，不再各算一套
         quota_mb = int(self.ctx.get("quota_mb") or 0)
         if quota_mb <= 0:
             return False
-        usage = getattr(self.cmd_channel.server, "app", None)
-        used = usage.group_usage(self.root) if usage else 0
-        return used >= quota_mb * 1024 * 1024
+        return storage.over_quota(self.root, quota_mb)[0]
 
     # -------------------------------------------------- 目录
     def listdir(self, path):
@@ -179,6 +178,7 @@ class _VirtualFS(AbstractedFS):
             raise FilesystemError("该账号禁止删除")
         os.rmdir(path)
         _audit("rmdir", self.ctx, vpath, "FTP 删除目录")
+        storage.invalidate(self.root)
 
     # -------------------------------------------------- 文件
     def open(self, filename, mode):
@@ -190,7 +190,11 @@ class _VirtualFS(AbstractedFS):
                 if int(self.ctx.get("deny_overwrite") or 0):
                     _audit("deny", self.ctx, vpath, "账号禁止覆盖已有文件", ok=False)
                     raise FilesystemError("该账号禁止覆盖已有文件")
-                protection.version_snapshot(filename, vpath, self.ctx)
+                try:
+                    protection.version_snapshot(filename, vpath, self.ctx)
+                except protection.VersionBackupError as exc:
+                    # 1.9.4 严格模式：旧版本没能备份下来，就不允许覆盖
+                    raise FilesystemError(str(exc))
             if self._quota_full():
                 raise FilesystemError("账号组存储配额已满")
         else:
@@ -207,6 +211,7 @@ class _VirtualFS(AbstractedFS):
         if not moved:
             os.remove(path)
         _audit("delete", self.ctx, vpath, "FTP 删除文件" + ("（已移入回收站）" if moved else ""))
+        storage.invalidate(self.root)
 
     def rename(self, src, dst):
         vpath = self._vpath(src)
@@ -355,6 +360,13 @@ class _HandlerMixin:
 
     def on_file_received(self, file):
         vpath = self.fs.fs2ftp(file)
+        # 1.9.4：上传落地后让用量缓存失效，下一次配额检查立即反映新占用
+        try:
+            root = self.fs.root if getattr(self, "fs", None) is not None else ""
+            if root:
+                storage.invalidate(root)
+        except Exception:
+            log.debug("刷新用量缓存失败", exc_info=True)
         if getattr(self, "_limit_exceeded", False):
             try:
                 os.remove(file)
@@ -472,6 +484,8 @@ class _Authorizer:
             "perms": perms,
             "quota_mb": int(group.get("quota_mb") or 0),
             "group": group.get("name", ""),
+            # 1.9.4：版本快照目录按账号组隔离，需要稳定组 ID
+            "group_id": int(group.get("id") or 0),
             "deny_delete": int(user.get("deny_delete") or 0),
             "deny_rename": int(user.get("deny_rename") or 0),
             "deny_overwrite": int(user.get("deny_overwrite") or 0),
@@ -521,7 +535,6 @@ class FTPServerApp:
         self._lock = threading.Lock()
         self.sessions: dict[str, _Session] = {}
         self._session_lock = threading.Lock()
-        self._usage_cache: dict[str, tuple[float, int]] = {}
         self.error = ""
         self.started_at = 0.0
         self.host = "0.0.0.0"
@@ -694,28 +707,10 @@ class FTPServerApp:
                 count += 1
         return count
 
-    # -------------------------------------------------- 容量
+    # -------------------------------------------------- 容量（1.9.4 统一走 app/storage）
     def group_usage(self, root: str) -> int:
-        now = time.time()
-        cached = self._usage_cache.get(root)
-        if cached and now - cached[0] < 15:
-            return cached[1]
-        total = 0
-        try:
-            for current, _dirs, files in os.walk(root):
-                for name in files:
-                    try:
-                        total += os.path.getsize(os.path.join(current, name))
-                    except OSError:
-                        continue
-        except OSError:
-            total = 0
-        self._usage_cache[root] = (now, total)
-        return total
+        return storage.used_bytes(root)
 
     def invalidate_usage(self, root: str = "") -> None:
-        if root:
-            self._usage_cache.pop(root, None)
-        else:
-            self._usage_cache.clear()
+        storage.invalidate(root)
 

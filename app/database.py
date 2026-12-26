@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import logging
 import queue
 import sqlite3
@@ -481,8 +482,8 @@ def _audit_hash(prev_hash: str, ts: str, event: str, username: str, ip: str,
 
 
 def _write_audit_row(con: sqlite3.Connection, event: str, username: str, ip: str,
-                     path: str, detail: str, success: int) -> None:
-    ts = now_str()
+                     path: str, detail: str, success: int, ts: str | None = None) -> None:
+    ts = ts or now_str()
     last = con.execute(
         "SELECT row_hash FROM audit_logs WHERE row_hash<>'' ORDER BY id DESC LIMIT 1"
     ).fetchone()
@@ -536,6 +537,114 @@ def _flush_suppressed_locked(con: sqlite3.Connection) -> None:
     _AUDIT_SUPPRESS_LAST = time.time()
 
 
+# ------------------------------------------------------------ 审计写失败兜底（1.9.4）
+# 设计目标：审计是"必须有"的记录，写库失败既不能静默，也不能让业务线程卡死。
+# 策略：内存里保留最近失败的事件用于自动补写（有上限），同时把每条失败事件
+# 追加写进 data/audit_fail.log（JSON 行），磁盘恢复后可由人手工或补写流程回收。
+_AUDIT_FAIL_LOCK = threading.Lock()
+_AUDIT_FAIL_BUFFER_MAX = 2000
+_AUDIT_FAIL_BUFFER: list[dict[str, Any]] = []
+_AUDIT_FAIL_TOTAL = 0          # 本次运行累计写库失败次数
+_AUDIT_FAIL_RECOVERED = 0      # 本次运行累计补写成功条数
+_AUDIT_FAIL_LAST = ""          # 最近一次失败原因（给管理台展示）
+_AUDIT_FAIL_LAST_TS = 0.0
+_AUDIT_SPILL_PATH = DB_PATH.parent / "audit_fail.log"
+_AUDIT_SPILL_MAX_BYTES = 8 * 1024 * 1024
+
+
+def _spill_audit(record: dict[str, Any]) -> None:
+    """把审计事件追加到应急落盘文件；任何异常都不向上抛。"""
+    try:
+        _AUDIT_SPILL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            if _AUDIT_SPILL_PATH.stat().st_size > _AUDIT_SPILL_MAX_BYTES:
+                backup = _AUDIT_SPILL_PATH.with_suffix(".log.1")
+                if backup.exists():
+                    backup.unlink()
+                _AUDIT_SPILL_PATH.rename(backup)
+        except OSError:
+            pass
+        with open(_AUDIT_SPILL_PATH, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001 - 兜底写入不能影响主流程
+        log.debug("审计应急落盘失败", exc_info=True)
+
+
+def _record_audit_failure(event: str, username: str, ip: str, path: str,
+                          detail: str, success: bool, exc: Exception) -> None:
+    global _AUDIT_FAIL_TOTAL, _AUDIT_FAIL_LAST, _AUDIT_FAIL_LAST_TS
+    record = {"ts": now_str(), "event": event, "username": username, "ip": ip,
+              "path": path, "detail": detail, "success": bool(success)}
+    with _AUDIT_FAIL_LOCK:
+        _AUDIT_FAIL_TOTAL += 1
+        _AUDIT_FAIL_LAST = str(exc)[:200]
+        _AUDIT_FAIL_LAST_TS = time.time()
+        if len(_AUDIT_FAIL_BUFFER) < _AUDIT_FAIL_BUFFER_MAX:
+            _AUDIT_FAIL_BUFFER.append(record)
+        else:
+            log.error("审计补写缓冲已满(%s)，本条仅落盘不自动补写", _AUDIT_FAIL_BUFFER_MAX)
+        total = _AUDIT_FAIL_TOTAL
+    _spill_audit(record)
+    # 失败日志做节流，避免数据库长期异常时把日志刷爆
+    if total <= 5 or total % 100 == 0:
+        log.error("审计写库失败 累计=%s 原因=%s（已写入 %s）",
+                  total, exc, _AUDIT_SPILL_PATH)
+
+
+def _retry_audit_failures_locked(con: sqlite3.Connection, limit: int = 50) -> int:
+    """把内存里待补写的事件按原顺序写回库；成功一条出队一条。"""
+    global _AUDIT_FAIL_RECOVERED
+    written = 0
+    while written < limit:
+        with _AUDIT_FAIL_LOCK:
+            if not _AUDIT_FAIL_BUFFER:
+                return written
+            record = _AUDIT_FAIL_BUFFER[0]
+        try:
+            _write_audit_row(con, record["event"], record.get("username", ""),
+                             record.get("ip", ""), record.get("path", ""),
+                             record.get("detail", ""), 1 if record.get("success") else 0,
+                             ts=record.get("ts"))
+        except sqlite3.Error:
+            break  # 还没恢复，下次再试
+        with _AUDIT_FAIL_LOCK:
+            if _AUDIT_FAIL_BUFFER and _AUDIT_FAIL_BUFFER[0] is record:
+                _AUDIT_FAIL_BUFFER.pop(0)
+            _AUDIT_FAIL_RECOVERED += 1
+        written += 1
+    if written:
+        log.info("审计补写完成 %s 条", written)
+    return written
+
+
+def audit_health() -> dict[str, Any]:
+    """给总览页/诊断包用的审计健康状况。"""
+    with _AUDIT_FAIL_LOCK:
+        pending = len(_AUDIT_FAIL_BUFFER)
+        total = _AUDIT_FAIL_TOTAL
+        recovered = _AUDIT_FAIL_RECOVERED
+        last = _AUDIT_FAIL_LAST
+        last_ts = _AUDIT_FAIL_LAST_TS
+    spill_size = 0
+    try:
+        spill_size = _AUDIT_SPILL_PATH.stat().st_size
+    except OSError:
+        spill_size = 0
+    return {
+        "fail_total": total,
+        "pending": pending,
+        "recovered": recovered,
+        "queue_depth": _audit_queue.qsize(),
+        "queue_max": AUDIT_QUEUE_MAX,
+        "dropped": _audit_dropped,
+        "spill_path": str(_AUDIT_SPILL_PATH),
+        "spill_size": spill_size,
+        "last_error": last,
+        "last_error_at": last_ts,
+        "healthy": pending == 0 and _audit_dropped == 0,
+    }
+
+
 def audit(event: str, username: str = "", ip: str = "", path: str = "",
           detail: str = "", success: bool = True) -> None:
     global _AUDIT_SUPPRESS_LAST
@@ -553,8 +662,11 @@ def audit(event: str, username: str = "", ip: str = "", path: str = "",
                 if time.time() - _AUDIT_SUPPRESS_LAST >= _AUDIT_SUPPRESS_WINDOW:
                     _flush_suppressed_locked(con)
                 _write_audit_row(con, event, username, ip, path, detail, 1 if success else 0)
-    except sqlite3.Error:
-        pass
+                _retry_audit_failures_locked(con)
+    except sqlite3.Error as exc:
+        # 1.9.4：审计写库失败不能再静默吞掉 —— 计入失败次数、写应急落盘文件、
+        # 并在下一次成功写入时按顺序补写进库。
+        _record_audit_failure(event, username, ip, path, detail, success, exc)
     # 告警采用旁路队列，不阻塞审计写入
     try:
         from . import alerts
@@ -602,7 +714,11 @@ def flush_suppressed() -> None:
             _flush_suppressed_locked(con)
 
 
-_audit_queue: "queue.Queue[tuple[float, str, str, str, str, str, bool] | None]" = queue.Queue()
+# 1.9.4：队列必须有上限，否则审计库长时间不可写时内存会被无限占满
+AUDIT_QUEUE_MAX = 5000
+_audit_queue: "queue.Queue[tuple[float, str, str, str, str, str, bool] | None]" = queue.Queue(
+    maxsize=AUDIT_QUEUE_MAX)
+_audit_dropped = 0
 _audit_thread: threading.Thread | None = None
 _audit_thread_lock = threading.Lock()
 
@@ -642,8 +758,22 @@ def _ensure_audit_thread() -> None:
 def audit_async(event: str, username: str = "", ip: str = "", path: str = "",
                 detail: str = "", success: bool = True) -> None:
     """把审计写入放到后台线程，避免磁盘/数据库慢时阻塞 SFTP 请求线程。"""
+    global _audit_dropped
     _ensure_audit_thread()
-    _audit_queue.put((time.perf_counter(), event, username, ip, path, detail, success))
+    item = (time.perf_counter(), event, username, ip, path, detail, success)
+    try:
+        _audit_queue.put_nowait(item)
+    except queue.Full:
+        # 1.9.4：队列满说明审计库持续写不进去，宁可落盘 + 计数，也不无限吃内存
+        with _AUDIT_FAIL_LOCK:
+            _audit_dropped += 1
+            dropped = _audit_dropped
+        _spill_audit({"ts": now_str(), "event": event, "username": username, "ip": ip,
+                      "path": path, "detail": detail, "success": bool(success),
+                      "reason": "queue_full"})
+        if dropped <= 5 or dropped % 100 == 0:
+            log.error("审计队列已满(%s)，事件转为落盘，累计丢弃入队 %s 条",
+                      AUDIT_QUEUE_MAX, dropped)
 
 
 def flush_audit(timeout: float = 10.0) -> bool:
@@ -652,6 +782,47 @@ def flush_audit(timeout: float = 10.0) -> bool:
     while _audit_queue.unfinished_tasks and time.perf_counter() < deadline:
         time.sleep(0.05)
     return _audit_queue.unfinished_tasks == 0
+
+
+def drain_audit_to_disk() -> int:
+    """关停收尾：把队列里没来得及写库的事件落盘，返回落盘条数。"""
+    count = 0
+    while True:
+        try:
+            item = _audit_queue.get_nowait()
+        except queue.Empty:
+            break
+        try:
+            if item is None:
+                continue
+            _enqueued, event, username, ip, path, detail, success = item
+            _spill_audit({"ts": now_str(), "event": event, "username": username, "ip": ip,
+                          "path": path, "detail": detail, "success": bool(success),
+                          "reason": "shutdown"})
+            count += 1
+        except Exception:  # noqa: BLE001
+            log.debug("关停落盘单条失败", exc_info=True)
+        finally:
+            try:
+                _audit_queue.task_done()
+            except ValueError:
+                pass
+    if count:
+        log.warning("关停时审计队列未清空，已落盘 %s 条到 %s", count, _AUDIT_SPILL_PATH)
+    return count
+
+
+def reset_audit_stats_for_tests() -> None:
+    """测试辅助：清空失败计数与缓冲。"""
+    global _AUDIT_FAIL_TOTAL, _AUDIT_FAIL_RECOVERED, _AUDIT_FAIL_LAST, _AUDIT_FAIL_LAST_TS
+    global _audit_dropped
+    with _AUDIT_FAIL_LOCK:
+        _AUDIT_FAIL_BUFFER.clear()
+        _AUDIT_FAIL_TOTAL = 0
+        _AUDIT_FAIL_RECOVERED = 0
+        _AUDIT_FAIL_LAST = ""
+        _AUDIT_FAIL_LAST_TS = 0.0
+        _audit_dropped = 0
 
 
 def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str = "",

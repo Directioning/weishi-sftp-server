@@ -259,6 +259,8 @@ class Runtime:
                 log.error("管理台监听切换失败：%s", msg)
 
     def shutdown(self) -> None:
+        # 1.9.4：关停顺序固定为「先停止接收连接 → 再等审计落地 → 最后收尾」，
+        # 且必须检查 flush_audit 的返回值，没写完的事件落盘，不能静默丢。
         self.stop_sftp()
         try:
             self.ftp.stop()
@@ -266,10 +268,19 @@ class Runtime:
             log.exception("停止 FTP 服务失败")
         self.stop_web()
         try:
-            db.flush_audit(timeout=3)
+            flushed = db.flush_audit(timeout=8)
+            if not flushed:
+                spilled = db.drain_audit_to_disk()
+                log.warning("审计队列在关停时未清空，已落盘 %s 条", spilled)
             db.flush_suppressed()
+            health = db.audit_health()
+            if not health.get("healthy"):
+                log.warning("关停时审计状态不健康：失败 %s 次，待补写 %s 条，丢弃入队 %s 条，"
+                            "应急落盘文件 %s",
+                            health.get("fail_total"), health.get("pending"),
+                            health.get("dropped"), health.get("spill_path"))
         except Exception:
-            pass
+            log.exception("关停时收尾审计失败")
 
     def web_url(self) -> str:
         host = "127.0.0.1" if self.web_host in {"0.0.0.0", "::"} else self.web_host

@@ -104,6 +104,7 @@ EVENT_LABELS = {
     "firewall_check": "防火墙校验", "session_kick": "强制下线",
     "virus": "病毒隔离", "virus_scan": "上传扫描", "virus_scan_error": "扫描异常",
     "recycle": "移入回收站", "recycle_restore": "回收站恢复",
+    "version_backup_fail": "旧版本备份失败",
     "security_release": "解除封禁", "timeout": "空闲断开", "server_start": "服务启动",
     "server_stop": "服务停止", "admin_login": "管理台登录", "admin_logout": "管理台退出",
     "admin_password": "管理员改密", "admin_identity": "管理员改名",
@@ -481,6 +482,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         guard_stats = guard.snapshot()
         data.update(status)
         data["guard"] = guard_stats
+        # 1.9.4：审计写库是否可靠，直接在总览暴露，不再静默丢事件
+        data["audit_health"] = db.audit_health()
         root_warning = _root_warnings()
         drives = [item["volume"] for item in local_drives()]
         return render_template("dashboard.html", stats=data, sessions=sessions, logs=logs,
@@ -1415,6 +1418,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             recycle_max = _form_int("recycle_single_max_mb", 2048)
             version_backup = "1" if request.form.get("version_backup") else "0"
             version_keep = _form_int("version_keep", 10)
+            version_strict = "1" if request.form.get("version_strict") else "0"
             upload_scan = "1" if request.form.get("upload_scan") else "0"
             upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
             brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
@@ -1535,6 +1539,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 "recycle_retention_days": str(recycle_days),
                 "recycle_single_max_mb": str(recycle_max),
                 "version_backup": version_backup, "version_keep": str(version_keep),
+                "version_strict": version_strict,
                 "upload_scan": upload_scan, "upload_scan_action": upload_action,
                 "log_connect": log_connect, "geo_mode": geo_mode,
                 "geo_log_policy": geo_log_policy,

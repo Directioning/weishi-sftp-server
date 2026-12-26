@@ -96,18 +96,39 @@ def purge_recycle() -> int:
     return removed
 
 
+class VersionBackupError(RuntimeError):
+    """严格模式下旧版本备份失败：调用方必须拒绝覆盖，而不是照旧写下去。"""
+
+
+def _version_dir(group_id: object, vpath: str) -> Path:
+    """版本目录按账号组隔离：versions/g{group_id}/<虚拟路径的父目录>。
+
+    1.9.4 之前只按虚拟路径落盘，两个组有同名文件（比如都是 /a/report.xlsx）时
+    会混在同一个目录里，保留数量互相顶掉，清理时还会把别组的版本删掉。
+    旧目录（versions/<vpath>）保持原样只读，不做自动迁移，避免升级时误动历史数据。
+    """
+    rel = str(vpath).strip("/")
+    if ".." in rel.split("/"):
+        raise VersionBackupError("虚拟路径非法")
+    gid = str(group_id or "").strip() or "nogroup"
+    gid = _safe_name(gid)
+    return _version_root / f"g{gid}" / Path(rel).parent
+
+
 def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
-    """覆盖已有文件前保留旧版本，最多保留 version_keep 份。"""
+    """覆盖已有文件前保留旧版本，最多保留 version_keep 份。
+
+    返回值：True=已备份；False=无需备份（功能关闭 / 不是普通文件）。
+    备份失败时：普通模式写一条 version_backup_fail 审计并返回 False（照旧覆盖）；
+    严格模式（设置 version_strict=1）抛 VersionBackupError，由调用方拒绝覆盖。
+    """
+    if not os.path.isfile(real_path):
+        return False
+    if db.get_setting("version_backup", "1") != "1":
+        return False
     try:
-        if not os.path.isfile(real_path):
-            return False
-        if db.get_setting("version_backup", "1") != "1":
-            return False
         keep = max(1, db.get_int_setting("version_keep", 10))
-        rel = str(vpath).strip("/")
-        if ".." in rel.split("/"):
-            return False
-        target_dir = _version_root / Path(rel).parent
+        target_dir = _version_dir((ctx or {}).get("group_id"), vpath)
         target_dir.mkdir(parents=True, exist_ok=True)
         stem = _safe_name(os.path.basename(real_path))
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -122,7 +143,17 @@ def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
                 pass
         return True
     except Exception as exc:
-        log.warning("版本快照失败 path=%s：%s", real_path, exc)
+        strict = db.get_setting("version_strict", "0") == "1"
+        log.error("版本快照失败 path=%s strict=%s：%s", real_path, strict, exc)
+        try:
+            db.audit("version_backup_fail", username=_ctx_user(ctx),
+                     ip=(ctx or {}).get("ip", ""), path=str(vpath), success=False,
+                     detail=("覆盖被拒绝（严格模式）：" if strict else "已按普通模式继续覆盖：")
+                            + str(exc)[:180])
+        except Exception:
+            log.debug("记录 version_backup_fail 审计失败", exc_info=True)
+        if strict:
+            raise VersionBackupError(f"旧版本备份失败，已拒绝覆盖：{exc}")
         return False
 
 

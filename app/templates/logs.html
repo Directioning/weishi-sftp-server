@@ -38,7 +38,7 @@
     <form method="get" action="{{ url_for('logs') }}" class="toolbar">
       <select name="event" style="width:170px">
         <option value="">全部事件</option>
-        {% for value, label in [('login','登录成功'),('login_denied','登录失败'),('upload','上传'),('download','下载'),('delete','删除文件'),('rmdir','删除目录'),('mkdir','新建目录'),('rename','重命名'),('deny','权限拒绝'),('ip_ban','IP 封禁'),('geo_block','地域拒绝'),('geo_block_summary','地域拒绝汇总'),('account_lock','账号锁定'),('security_release','解除封禁'),('timeout','空闲断开'),('server_start','服务启动'),('server_stop','服务停止'),('admin_login','管理台登录'),('admin_logout','管理台退出'),('admin_password','管理员改密'),('settings_update','修改设置'),('user_create','新建账号'),('user_update','更新账号'),('user_delete','删除账号'),('group_create','新建账号组'),('import','批量导入'),('export','导出账号')] %}
+        {% for value, label in [('login','登录成功'),('login_denied','登录失败'),('upload','上传'),('download','下载'),('delete','删除文件'),('rmdir','删除目录'),('mkdir','新建目录'),('rename','重命名'),('deny','权限拒绝'),('ip_ban','IP 封禁'),('geo_block','地域拒绝'),('geo_block_summary','地域拒绝汇总'),('account_lock','账号锁定'),('version_backup_fail','旧版本备份失败'),('security_release','解除封禁'),('timeout','空闲断开'),('server_start','服务启动'),('server_stop','服务停止'),('admin_login','管理台登录'),('admin_logout','管理台退出'),('admin_password','管理员改密'),('settings_update','修改设置'),('user_create','新建账号'),('user_update','更新账号'),('user_delete','删除账号'),('group_create','新建账号组'),('import','批量导入'),('export','导出账号')] %}
           <option value="{{ value }}" {{ 'selected' if event == value }}>{{ label }}</option>
         {% endfor %}
       </select>

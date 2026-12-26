@@ -186,6 +186,8 @@ footer{padding:16px 28px 26px;color:#9aa3b2;font-size:12px;text-align:center}
 .alert{padding:11px 15px;border-radius:9px;margin-bottom:14px;font-size:13px;display:flex;gap:9px;align-items:flex-start}
 .alert-success{background:var(--green-soft);color:#0b7356;border:1px solid #cdeee2}
 .alert-error{background:var(--red-soft);color:#a52020;border:1px solid #f6d3d3}
+.alert-danger{background:var(--red-soft);color:#a52020;border:1px solid #f6d3d3;border-left:4px solid #d93a3a}
+.alert-danger code{background:rgba(0,0,0,.06);padding:1px 5px;border-radius:5px;font-size:12px}
 .alert-warn{background:var(--amber-soft);color:#8a4a08;border:1px solid #f7ddb8}
 .alert-info{background:var(--blue-soft);color:#1c3fae;border:1px solid #d3defb}
 
