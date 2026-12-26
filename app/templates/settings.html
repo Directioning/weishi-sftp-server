@@ -406,7 +406,8 @@
       <div class="form-grid">
           <div class="field">
             <label for="geo_mode">来源地域限制</label>
-            <select id="geo_mode" name="geo_mode">
+            <select id="geo_mode" name="geo_mode"
+                    onchange="if(this.value==='ip' && !confirm('「仅允许白名单 IP」模式不参考内置中国大陆段：除内网/回环外，所有未列入服务级白名单的来源都会在连接阶段被断开（SFTP 2222 / FTP 5621）。管理台 8080 不受影响，仍可登录修改。确认切换？')){this.value='{{ s.geo_mode if s.geo_mode in ("cn","ip") else "off" }}';}">
               <option value="off" {{ 'selected' if s.geo_mode not in ('cn','ip') }}>不限制（默认）</option>
               <option value="cn" {{ 'selected' if s.geo_mode == 'cn' }}>仅允许中国大陆来源</option>
               <option value="ip" {{ 'selected' if s.geo_mode == 'ip' }}>仅允许白名单 IP（最严格）</option>
@@ -460,6 +461,49 @@
       一行一条：<code>203.0.113.10</code>、<code>203.0.113.0/24</code>、<code>203.0.113.1-203.0.113.50</code>；<code>#</code> 开头为注释。
       保存后立即生效，无需重启。
     </div>
+    <form method="get" action="{{ url_for('settings') }}#geo-allow">
+      <div class="field" style="max-width:560px">
+        <label for="check_ip">白名单试算（输入一个来源 IP）</label>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="check_ip" name="check_ip" type="text" maxlength="64"
+                 value="{{ geo_check.input if geo_check else '' }}"
+                 placeholder="例如 183.157.124.73">
+          <button class="btn" type="submit">试算</button>
+        </div>
+        <div class="hint">只做判定演算，不修改任何配置。用于确认「这个 IP 到底会不会被拦」。</div>
+      </div>
+    </form>
+    {% if geo_check %}
+    <div class="geo-check" style="background:#f7f8fc;border:1px solid #e2e6f0;border-radius:10px;margin:8px 0 16px">
+      <div class="card-body">
+        <div class="hint" style="margin-top:0">
+          对 <b class="mono">{{ geo_check.input }}</b> 的判定结果（当前生效模式：
+          <b>{{ {'off':'不限制','cn':'仅允许中国大陆来源','ip':'仅允许白名单 IP'}.get(geo_check.now.mode, geo_check.now.mode) }}</b>）
+        </div>
+        <table class="table">
+          <thead><tr><th style="width:26%">模式</th><th style="width:12%">结果</th><th>原因</th><th style="width:22%">命中条目</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>仅允许中国大陆来源（cn）</td>
+              <td>{{ '✅ 放行' if geo_check.cn.allowed else '⛔ 拒绝' }}</td>
+              <td>{{ geo_check.cn.reason }}</td>
+              <td class="mono">{{ geo_check.cn.matched_line or '—' }}</td>
+            </tr>
+            <tr>
+              <td>仅允许白名单 IP（ip）</td>
+              <td>{{ '✅ 放行' if geo_check.ip.allowed else '⛔ 拒绝' }}</td>
+              <td>{{ geo_check.ip.reason }}</td>
+              <td class="mono">{{ geo_check.ip.matched_line or '—' }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="hint">
+          说明：内网 / 回环 / 链路本地来源永远放行；IPv6 来源目前不参与地域过滤。
+          若希望该 IP 在「仅允许白名单 IP」模式下放行，请把它写进下方白名单后保存。
+        </div>
+      </div>
+    </div>
+    {% endif %}
     <form method="post" action="{{ url_for('settings_geo_allow') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <div class="field">

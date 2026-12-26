@@ -113,10 +113,19 @@
         </div>
 
         <div class="field" style="grid-column:1/-1">
-          <label for="ip_allowlist">IP 白名单（可选）</label>
+          <label for="ip_allowlist">IP 白名单（账号级，可选）</label>
           <textarea id="ip_allowlist" name="ip_allowlist" rows="2"
                     placeholder="例如：192.168.1.0/24, 10.0.0.5">{{ user.ip_allowlist if user else '' }}</textarea>
-          <div class="hint">留空表示不限制来源 IP；支持多个 IP 或 CIDR 网段，用逗号、空格或换行分隔。不匹配的登录会被拒绝并记入审计。</div>
+          <div class="hint">
+            留空表示不限制来源 IP；支持多个 IP 或 CIDR 网段，用逗号、空格或换行分隔。不匹配的登录会被拒绝并记入审计（<code>login_fail · 来源 IP 不在白名单</code>）。
+          </div>
+          <div class="hint" style="background:#fff7e6;border-left:3px solid #f0a020;padding:6px 10px;margin-top:6px">
+            <strong>这是「账号级」收紧，只管这一个账号</strong>。如果你的来源在握手阶段就被断开（审计里是
+            <code>geo_block</code>、提示 <code>geo_allow.txt</code>），加在这里<strong>无效</strong>——要去
+            <a href="{{ url_for('settings') }}#geo">系统设置 → 来源地域限制</a> 或
+            <a href="{{ url_for('settings') }}#geo-allow">来源白名单 geo_allow.txt</a>。
+            两者的区别见 <a href="{{ url_for('help_page') }}#两个白名单">功能说明</a>。
+          </div>
         </div>
 
         <div class="field" style="grid-column:1/-1">

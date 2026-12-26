@@ -5,7 +5,7 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.1-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.2-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Tests" src="https://img.shields.io/badge/tests-213%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
@@ -18,7 +18,7 @@
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（34 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.1.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（36 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.2.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -81,6 +81,7 @@
 - 审计表后台队列写入、WAL 模式，上传下载不阻塞
 - **审计检索**（1.9.0）：按事件、账号、来源 IP 前缀、路径/详情关键字、起止日期组合筛选，导出复用同一条件
 - **来源白名单在线维护**（1.9.1）：设置页直接查看/编辑服务级 `geo_allow.txt`，显示条数与生效网段，逐行校验后原子替换、即时生效
+- **白名单试算**（1.9.2）：输入任意来源 IP，同时给出「仅允许中国大陆来源」与「仅允许白名单 IP」两种模式下的放行/拒绝结论、原因与命中条目，只演算不改配置
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
 ### 安全防护

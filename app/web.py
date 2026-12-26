@@ -1482,6 +1482,13 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             policy.reset()
             geo.get_filter().reload(force=True)
             db.audit("settings_update", username=session["admin"], detail="修改系统设置")
+            if geo_mode == "ip" and geo.get_filter().describe()["extra_ranges"] == 0:
+                db.audit("settings_update", username=session["admin"],
+                         detail="来源地域限制为「仅允许白名单 IP」，但服务级白名单为空，"
+                                "所有公网来源都会被拒绝", success=False)
+                flash("注意：来源地域限制已设为「仅允许白名单 IP」，但来源白名单是空的，"
+                      "SFTP/FTP 的所有公网来源都会被拒绝；请到页面底部「来源白名单 geo_allow.txt」填写后保存。",
+                      "error")
             if web_host == "0.0.0.0":
                 remote = ",".join(token.strip() for token in re.split(r"[,;\s]+", web_allowed)
                                   if token.strip())
@@ -1521,10 +1528,21 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 flash("设置已保存；SFTP 端口/绑定地址的变更需重启 SFTP 服务后生效。", "success")
             return redirect(url_for("settings"))
         values = db.get_settings()
+        check_ip = (request.args.get("check_ip") or "").strip()[:64]
+        geo_check = None
+        if check_ip:
+            geo_check = {
+                "input": check_ip,
+                "mode": (values.get("geo_mode") or "off"),
+                "cn": geo.explain(check_ip, "cn"),
+                "ip": geo.explain(check_ip, "ip"),
+                "now": geo.explain(check_ip, values.get("geo_mode") or "off"),
+            }
         return render_template("settings.html", s=values, status=sftp_app.status(),
                                ftp=ftp_app.status(), active="settings",
                                geo_info=geo.get_filter().describe(),
-                               geo_allow_text=geo.read_extra_text())
+                               geo_allow_text=geo.read_extra_text(),
+                               geo_check=geo_check)
 
     @app.route("/settings/geo-allow", methods=["POST"])
     @login_required

@@ -210,5 +210,71 @@ def write_extra(text: str) -> dict:
 _geo = GeoFilter()
 
 
+# ---------------------------------------------------------------- 试算（1.9.2）
+def _cn_networks() -> list:
+    path = next((p for p in _CN_CANDIDATES if p.exists()), None)
+    return _read_cidr_file(path) if path else []
+
+
+def _match_line(nets, addr) -> str:
+    for net in nets:
+        try:
+            if addr in net:
+                return str(net)
+        except TypeError:
+            continue
+    return ""
+
+
+def explain(ip: str, mode: str = "cn") -> dict:
+    """给出某个 IP 在指定模式下的判定明细，供管理台「白名单试算」使用。"""
+    info = {
+        "ip": (ip or "").strip(), "mode": (mode or "off").lower(), "ok": False,
+        "allowed": False, "reason": "", "matched": "", "matched_line": "",
+        "in_cn": False, "in_extra": False, "in_cn_zone": False,
+    }
+    try:
+        addr = ipaddress.ip_address(info["ip"])
+    except ValueError:
+        info["reason"] = "无法解析为 IPv4 地址，请检查是否写错（例如 300.1.1.1）"
+        return info
+    info["ok"] = True
+    if addr.is_loopback or addr.is_private or addr.is_link_local:
+        info.update(allowed=True, matched="private",
+                    reason="内网 / 回环 / 链路本地来源始终放行（不受地域限制影响）")
+        return info
+    if addr.version != 4:
+        info.update(allowed=True, matched="ipv6",
+                    reason="IPv6 来源目前不参与地域过滤，直接放行")
+        return info
+
+    cn_line = _match_line(_cn_networks(), addr)
+    extra_line = _match_line(_read_cidr_file(EXTRA_PATH), addr)
+    info["in_cn"] = bool(cn_line)
+    info["in_extra"] = bool(extra_line)
+    info["in_cn_zone"] = info["in_cn"]
+    mode = info["mode"]
+    if mode == "off":
+        info.update(allowed=True, matched="off", reason="地域限制已关闭，所有来源放行")
+    elif mode == "ip":
+        if extra_line:
+            info.update(allowed=True, matched="extra", matched_line=extra_line,
+                        reason="命中服务级白名单条目")
+        else:
+            info.update(allowed=False, matched="none",
+                        reason="未命中服务级白名单；该模式不参考内置中国大陆段，国内 IP 也必须列进来")
+    else:
+        if extra_line:
+            info.update(allowed=True, matched="extra", matched_line=extra_line,
+                        reason="命中服务级白名单条目（额外放行）")
+        elif cn_line:
+            info.update(allowed=True, matched="cn", matched_line=cn_line,
+                        reason="命中内置中国大陆 IP 段")
+        else:
+            info.update(allowed=False, matched="none",
+                        reason="不属于中国大陆 IP 段，且未写入服务级白名单")
+    return info
+
+
 def get_filter() -> GeoFilter:
     return _geo

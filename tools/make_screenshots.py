@@ -114,7 +114,7 @@ with c.session_transaction() as sess:
     token = sess.get("_csrf")
 c.post("/login", data={"username": "admin", "password": "AdminPass12345", "_csrf": token})
 
-for path, name in [("/", "dashboard"), ("/settings", "settings"),
+for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "settings"),
                    ("/logs", "logs"), ("/users", "users"),
                    ("/backup", "backup"), ("/admins", "admins")]:
     grab(path, name)

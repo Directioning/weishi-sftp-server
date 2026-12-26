@@ -58,6 +58,28 @@ jobs:
       - name: Geo filter and netlog (39)
         run: python tests/test_geo.py
 
+      # 1.9.x 功能用例：此前只在本地跑，未纳管到 CI，导致红用例有机会随版本发布
+      - name: Admin role / backup restore / log search (76)
+        run: python tests/test_admin_backup.py
+
+      - name: Source allowlist editor / trial check (44)
+        run: python tests/test_geo_allow_ui.py
+
+      - name: Schema migration (1.6.8)
+        run: python tests/test_migration_168.py
+
+      - name: Public key login
+        run: python tests/test_publickey_login.py
+
+      - name: Hardening (ban escalation / channel cap)
+        run: python tests/test_security_hardening.py
+
+      - name: Backup protection
+        run: python tests/test_backup_protection.py
+
+      - name: Security bans / installer upgrade
+        run: python tests/test_security_bans.py
+
   package:
     name: Build exe
     runs-on: windows-2022

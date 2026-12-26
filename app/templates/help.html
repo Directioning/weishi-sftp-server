@@ -120,6 +120,41 @@
   </div>
 </section>
 
+<section class="card" style="margin-top:18px" id="两个白名单">
+  <div class="card-head">
+    <h2>两个白名单的区别（IP 加了还被拦就看这里）</h2>
+    <span class="badge badge-read">最常见误配</span>
+  </div>
+  <div class="card-body">
+    <p>本产品有两处「白名单」，作用完全不同的两道门，<b>都要过</b>，互相不能替代。</p>
+    <table class="table">
+      <thead><tr><th>对比项</th><th>账号级「并发 / IP 白名单」</th><th>服务级「来源白名单 geo_allow.txt」</th></tr></thead>
+      <tbody>
+        <tr><td>入口</td><td>账号管理 → 编辑账号</td><td>系统设置 → 页面底部</td></tr>
+        <tr><td>作用范围</td><td>仅这一个账号</td><td>所有账号、SFTP 与 FTP 全部协议</td></tr>
+        <tr><td>判断时机</td><td>密码/公钥通过之后</td><td>TCP 连接建立阶段，早于登录</td></tr>
+        <tr><td>留空含义</td><td>不限制该账号来源</td><td>没有额外放行</td></tr>
+        <tr><td>被拦时的审计</td><td><code>login_fail</code> ·「来源 IP 不在白名单」</td><td><code>geo_block</code> ·「来源不在白名单 geo_allow.txt 内」</td></tr>
+      </tbody>
+    </table>
+    <h3 style="margin-top:14px">加在哪：看审计日志的那一行</h3>
+    <ul>
+      <li>审计是 <code>geo_block</code> → 去<b>系统设置 → 来源白名单</b>（或把「来源地域限制」切到「仅允许中国大陆来源」）。</li>
+      <li>审计是 <code>login_fail · 来源 IP 不在白名单</code> → 去<b>账号管理 → 该账号</b>。</li>
+      <li>审计是「账号或密码错误」→ 与白名单无关。</li>
+      <li>两类都没有却连不上 → 查目录权限、协议开关、配额。</li>
+    </ul>
+    <h3>推荐配法</h3>
+    <ul>
+      <li><b>只服务国内</b>：地域限制选「仅允许中国大陆来源」，服务级白名单留空，零维护。</li>
+      <li><b>有海外/港澳台出口</b>：仍是「仅允许中国大陆来源」，只把这些出口 IP 写成服务级白名单例外。</li>
+      <li><b>限制某账号只能从公司登录</b>：这时才用账号级白名单。</li>
+      <li><b>「仅允许白名单 IP」模式</b>不认内置中国段，等于所有来源都要手写，只在来源极少且固定时使用。</li>
+    </ul>
+    <p class="muted">不确定某个 IP 会怎样？系统设置页底部提供「白名单试算」：输入 IP 即可看到在两种模式下是放行还是拒绝、命中哪条规则。</p>
+  </div>
+</section>
+
 <section class="card" style="margin-top:18px">
   <div class="card-head">
     <h2>常用操作路径</h2>
