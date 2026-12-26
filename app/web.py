@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import csv
+import gzip
+import hashlib
 import io
 import hmac
 import ipaddress
@@ -11,6 +13,7 @@ import secrets
 import shutil
 import string
 import tarfile
+import threading
 import time
 from datetime import datetime
 from functools import wraps
@@ -192,6 +195,29 @@ def ip_allowed_by_settings(ip: str) -> bool:
         except ValueError:
             continue
     return False
+
+
+class _HashingWriter:
+    """1.9.5 归档用：写文件的同时累计 sha256 与字节数，完成后即可给出校验值。"""
+
+    def __init__(self, fh):
+        self._fh = fh
+        self.sha256 = hashlib.sha256()
+        self.bytes = 0
+
+    def write(self, data: bytes) -> int:
+        self.sha256.update(data)
+        self.bytes += len(data)
+        return self._fh.write(data)
+
+    def close(self) -> None:
+        try:
+            self._fh.close()
+        except OSError:
+            pass
+
+    def hexdigest(self) -> str:
+        return self.sha256.hexdigest()
 
 
 def attachment_header(filename: str, ascii_fallback: str) -> dict[str, str]:
@@ -1206,28 +1232,51 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
     @app.route("/logs")
     @login_required
     def logs():
-        page = max(1, _form_int("page", 1, request.args))
+        """1.9.5：改为按 id 游标翻页，百万级日志深翻页不再随页码变慢。"""
         filters = _log_filters()
-        items, total = db.list_logs(page, PAGE_SIZE, **filters)
-        pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
-        return render_template("logs.html", logs=items, page=page, pages=pages, total=total,
+        before_id = max(0, _form_int("before_id", 0, request.args))
+        after_id = max(0, _form_int("after_id", 0, request.args))
+        items, has_more = db.list_logs_cursor(limit=PAGE_SIZE, before_id=before_id,
+                                              after_id=after_id, **filters)
+        total = db.count_logs(**filters)
+        return render_template("logs.html", logs=items, total=total, has_more=has_more,
+                               has_newer=after_id > 0,
+                               newest_id=(int(items[0]["id"]) if items else 0),
+                               oldest_id=(int(items[-1]["id"]) if items else 0),
+                               cursor_mode=(before_id > 0 or after_id > 0),
                                **filters, active="logs")
 
     @app.route("/logs/export.csv")
     @login_required
     def logs_export():
-        items, _ = db.list_logs(page=1, per_page=5000, **_log_filters())
-        out = io.StringIO()
-        writer = csv.writer(out)
-        writer.writerow(["时间", "事件", "账号", "来源IP", "路径", "详情", "结果"])
-        for item in items:
-            writer.writerow([csv_safe(item["ts"]), csv_safe(item["event"]),
-                             csv_safe(item["username"]), csv_safe(item["ip"]),
-                             csv_safe(item["path"]), csv_safe(item["detail"]),
-                             "成功" if item["success"] else "失败"])
-        data = "\ufeff" + out.getvalue()
-        return Response(data, mimetype="text/csv; charset=utf-8",
-                        headers=attachment_header("SFTP审计日志.csv", "sftp-audit-logs.csv"))
+        """1.9.5：按筛选条件流式导出全部记录（原实现只导前 5000 条）。"""
+        filters = _log_filters()
+        total = db.count_logs(**filters)
+
+        def _stream():
+            buf = io.StringIO()
+            writer = csv.writer(buf)
+            yield "\ufeff"
+            writer.writerow(["时间", "事件", "账号", "来源IP", "路径", "详情", "结果"])
+            yield buf.getvalue()
+            buf.seek(0)
+            buf.truncate()
+            for item in db.iter_logs(batch_size=2000, ascending=True, **filters):
+                writer.writerow([csv_safe(item["ts"]), csv_safe(item["event"]),
+                                 csv_safe(item["username"]), csv_safe(item["ip"]),
+                                 csv_safe(item["path"]), csv_safe(item["detail"]),
+                                 "成功" if item["success"] else "失败"])
+                if buf.tell() > 32768:
+                    yield buf.getvalue()
+                    buf.seek(0)
+                    buf.truncate()
+            tail = buf.getvalue()
+            if tail:
+                yield tail
+
+        headers = attachment_header(f"SFTP审计日志-{total}条.csv", "sftp-audit-logs.csv")
+        headers["X-Audit-Rows"] = str(total)
+        return Response(_stream(), mimetype="text/csv; charset=utf-8", headers=headers)
 
     @app.route("/logs/prune", methods=["POST"])
     @login_required
@@ -1318,31 +1367,138 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             flash(f"审计链在记录 #{result.get('bad_id')} 处校验失败，可能存在篡改。", "error")
         return redirect(url_for("logs"))
 
+    ARCHIVE_HEADER = ["时间", "事件", "账号", "来源IP", "路径", "详情", "结果", "行哈希"]
+    archive_state: dict[str, Any] = {"state": "idle"}
+    archive_lock = threading.Lock()
+
+    def _archive_chunk(buf: io.StringIO) -> bytes:
+        data = buf.getvalue().encode("utf-8")
+        buf.seek(0)
+        buf.truncate()
+        return data
+
+    def _run_archive(job: dict[str, Any], total: int, archive_dir: Path, base: str,
+                     part_rows: int, actor: str, filters: dict[str, Any]) -> None:
+        parts = 1 if part_rows <= 0 else max(1, (total + part_rows - 1) // part_rows)
+        done = 0
+        files: list[str] = []
+        fh = None
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        written_in_part = 0
+
+        def _open_part(index: int) -> tuple[Any, str]:
+            name = (f"{base}.csv.gz" if parts == 1
+                    else f"{base}.part{index:02d}of{parts:02d}.csv.gz")
+            target = archive_dir / name
+            handle = _HashingWriter(gzip.open(target, "wb"))
+            head = io.StringIO()
+            csv.writer(head).writerow(ARCHIVE_HEADER)
+            handle.write(("\ufeff" + head.getvalue()).encode("utf-8"))
+            return handle, name
+
+        def _close_part(handle, name: str) -> None:
+            handle.write(_archive_chunk(buf))
+            handle.close()
+            # gzip 的尾部校验字节由压缩器在 close 时写出，不经过 _HashingWriter，
+            # 所以校验值必须读回成品文件再算，保证和 .sha256 旁文件严格对应。
+            digest = hashlib.sha256()
+            with open(archive_dir / name, "rb") as fh_in:
+                for chunk in iter(lambda: fh_in.read(1 << 20), b""):
+                    digest.update(chunk)
+            (archive_dir / (name + ".sha256")).write_text(
+                f"{digest.hexdigest()}  {name}\n", encoding="utf-8")
+            files.append(name)
+            job["files"] = list(files)
+
+        try:
+            part_index = 1
+            fh, part_name = _open_part(part_index)
+            for item in db.iter_logs(batch_size=1000, ascending=True, **filters):
+                writer.writerow([csv_safe(item["ts"]), csv_safe(item["event"]),
+                                 csv_safe(item["username"]), csv_safe(item["ip"]),
+                                 csv_safe(item["path"]), csv_safe(item["detail"]),
+                                 "成功" if item["success"] else "失败",
+                                 csv_safe(item.get("row_hash", ""))])
+                done += 1
+                written_in_part += 1
+                job["done"] = done
+                if buf.tell() > 32768:
+                    fh.write(_archive_chunk(buf))
+                if part_rows > 0 and written_in_part >= part_rows and done < total:
+                    _close_part(fh, part_name)
+                    part_index += 1
+                    written_in_part = 0
+                    fh, part_name = _open_part(part_index)
+            _close_part(fh, part_name)
+            fh = None
+            job["state"] = "done"
+            job["finished"] = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
+            db.audit("log_archive", username=actor,
+                     detail=(f"归档 {done}/{total} 条日志到 {archive_dir}"
+                             f"（{len(files)} 个文件，sha256 已写入 .sha256 旁文件）"))
+        except Exception as exc:  # noqa: BLE001
+            if fh is not None:
+                try:
+                    fh.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            job["state"] = "error"
+            job["error"] = f"{type(exc).__name__}: {exc}"[:200]
+            job["finished"] = f"{datetime.now():%Y-%m-%d %H:%M:%S}"
+            try:
+                db.audit("log_archive", username=actor, success=False,
+                         detail=f"归档失败（已写入 {done}/{total} 条）：{job['error']}")
+            except Exception:  # noqa: BLE001
+                pass
+
     @app.route("/logs/archive", methods=["POST"])
     @login_required
     def logs_archive():
-        import gzip
+        """1.9.5：后台线程流式归档，可按日期范围、可分卷，结束写 sha256 并留痕。"""
+        with archive_lock:
+            running = archive_state.get("state") == "running"
+        if running:
+            flash("上一次归档仍在进行，请等它完成后再发起。", "info")
+            return redirect(url_for("logs"))
+        date_from = _clean_date(request.form.get("date_from"))
+        date_to = _clean_date(request.form.get("date_to"))
+        part_rows = max(0, _form_int("part_rows", 0))
+        if 0 < part_rows < 100:
+            part_rows = 100
+        filters = {"date_from": date_from, "date_to": date_to}
+        total = db.count_logs(**filters)
+        if total <= 0:
+            flash("当前范围内没有可归档的日志（0 条），未生成文件。", "info")
+            return redirect(url_for("logs"))
         archive_dir = DATA_DIR / (db.get_setting("log_archive_dir", "archive") or "archive")
         archive_dir.mkdir(parents=True, exist_ok=True)
-        items, total = db.list_logs(page=1, per_page=100000)
-        name = f"sftp-audit-{datetime.now():%Y%m%d-%H%M%S}.csv.gz"
-        target = archive_dir / name
-        out = io.StringIO()
-        writer = csv.writer(out)
-        writer.writerow(["时间", "事件", "账号", "来源IP", "路径", "详情", "结果", "行哈希"])
-        for item in items:
-            writer.writerow([csv_safe(item["ts"]), csv_safe(item["event"]),
-                             csv_safe(item["username"]), csv_safe(item["ip"]),
-                             csv_safe(item["path"]), csv_safe(item["detail"]),
-                             "成功" if item["success"] else "失败",
-                             csv_safe(item.get("row_hash", ""))])
-        raw = ("\ufeff" + out.getvalue()).encode("utf-8")
-        with gzip.open(target, "wb") as fh:
-            fh.write(raw)
-        db.audit("log_archive", username=session["admin"],
-                 detail=f"归档 {len(items)}/{total} 条日志到 {target}")
-        flash(f"已归档 {len(items)} 条日志：{target}", "success")
+        base = f"sftp-audit-{datetime.now():%Y%m%d-%H%M%S}"
+        job = {"state": "running", "total": total, "done": 0, "files": [],
+               "base": base, "dir": str(archive_dir),
+               "started": f"{datetime.now():%Y-%m-%d %H:%M:%S}", "error": "",
+               "parts": 1 if part_rows <= 0 else max(1, (total + part_rows - 1) // part_rows)}
+        with archive_lock:
+            archive_state.clear()
+            archive_state.update(job)
+        actor = session["admin"]
+        threading.Thread(target=_run_archive, name="audit-archive", daemon=True,
+                         args=(archive_state, total, archive_dir, base, part_rows, actor,
+                               filters)).start()
+        db.audit("log_archive_start", username=actor, ip=_client_ip(),
+                 detail=(f"开始归档 {total} 条日志"
+                         f"（{job['parts']} 个文件，范围 {date_from or '最早'}~{date_to or '最新'}）"))
+        flash(f"已开始后台归档 {total} 条日志（{job['parts']} 个文件），进度见下方提示。", "success")
         return redirect(url_for("logs"))
+
+    @app.route("/logs/archive/status")
+    @login_required
+    def logs_archive_status():
+        with archive_lock:
+            job = dict(archive_state)
+        job["percent"] = (round(job.get("done", 0) * 100.0 / job["total"], 1)
+                          if job.get("total") else 0)
+        return jsonify(job)
 
     # ------------------------------------------------------------ 设置
     @app.route("/settings", methods=["GET", "POST"])

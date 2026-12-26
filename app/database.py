@@ -825,9 +825,10 @@ def reset_audit_stats_for_tests() -> None:
         _audit_dropped = 0
 
 
-def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str = "",
-              only_failed: bool = False, ip: str = "", path: str = "",
-              date_from: str = "", date_to: str = "") -> tuple[list[dict[str, Any]], int]:
+def _log_where(event: str = "", username: str = "", only_failed: bool = False,
+               ip: str = "", path: str = "", date_from: str = "",
+               date_to: str = "") -> tuple[str, list[Any]]:
+    """把筛选条件拼成 WHERE 子句，供计数、分页、流式读取共用一份。"""
     where = []
     params: list[Any] = []
     if event:
@@ -851,6 +852,22 @@ def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str 
     if only_failed:
         where.append("success=0")
     clause = ("WHERE " + " AND ".join(where)) if where else ""
+    return clause, params
+
+
+def count_logs(**filters: Any) -> int:
+    """只做 COUNT(*)，导出前取总数用，不把数据读进内存。"""
+    clause, params = _log_where(**filters)
+    with connect() as con:
+        return int(con.execute(f"SELECT COUNT(*) AS c FROM audit_logs {clause}", params)
+                   .fetchone()["c"])
+
+
+def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str = "",
+              only_failed: bool = False, ip: str = "", path: str = "",
+              date_from: str = "", date_to: str = "") -> tuple[list[dict[str, Any]], int]:
+    clause, params = _log_where(event=event, username=username, only_failed=only_failed,
+                                ip=ip, path=path, date_from=date_from, date_to=date_to)
     with connect() as con:
         total = con.execute(f"SELECT COUNT(*) AS c FROM audit_logs {clause}", params).fetchone()["c"]
         rows = con.execute(
@@ -858,6 +875,64 @@ def list_logs(page: int = 1, per_page: int = 50, event: str = "", username: str 
             (*params, per_page, (page - 1) * per_page),
         ).fetchall()
     return [dict(r) for r in rows], int(total)
+
+
+def list_logs_cursor(limit: int = 50, before_id: int = 0, after_id: int = 0,
+                     **filters: Any) -> tuple[list[dict[str, Any]], bool]:
+    """1.9.5 游标分页：按主键 id 定位窗口，替代深翻页的 OFFSET。
+
+    - before_id > 0：取比它更旧的 limit 条（下一页 / 更旧）
+    - after_id  > 0：取比它更新的 limit 条（上一页 / 较新），返回时仍按时间倒序
+    返回 (rows, has_more)，has_more 表示该方向还有更多记录。
+    """
+    limit = max(1, min(int(limit), 1000))
+    clause, params = _log_where(**filters)
+    conds = []
+    if before_id > 0:
+        conds.append("id < ?")
+        params = list(params) + [int(before_id)]
+    elif after_id > 0:
+        conds.append("id > ?")
+        params = list(params) + [int(after_id)]
+    if conds:
+        clause = (clause + " AND " if clause else "WHERE ") + " AND ".join(conds)
+    order = "ASC" if after_id > 0 and before_id <= 0 else "DESC"
+    with connect() as con:
+        rows = con.execute(
+            f"SELECT * FROM audit_logs {clause} ORDER BY id {order} LIMIT ?",
+            (*params, limit + 1),
+        ).fetchall()
+    items = [dict(r) for r in rows[:limit]]
+    has_more = len(rows) > limit
+    if order == "ASC":
+        items.reverse()
+    return items, has_more
+
+
+def iter_logs(batch_size: int = 2000, ascending: bool = True,
+              **filters: Any) -> Iterator[dict[str, Any]]:
+    """1.9.5 流式读取：按 id 游标一批一批吐，导出/归档不再一次读十万条进内存。"""
+    batch_size = max(1, min(int(batch_size), 50000))
+    clause, base_params = _log_where(**filters)
+    order = "ASC" if ascending else "DESC"
+    comparator = ">" if ascending else "<"
+    last_id = 0 if ascending else 2 ** 63 - 1
+    while True:
+        params = list(base_params) + [last_id, batch_size]
+        cond = f"id {comparator} ?"
+        full_clause = (clause + " AND " if clause else "WHERE ") + cond
+        with connect() as con:
+            rows = con.execute(
+                f"SELECT * FROM audit_logs {full_clause} ORDER BY id {order} LIMIT ?",
+                params,
+            ).fetchall()
+        if not rows:
+            return
+        for row in rows:
+            last_id = int(row["id"])
+            yield dict(row)
+        if len(rows) < batch_size:
+            return
 
 
 def stats() -> dict[str, Any]:

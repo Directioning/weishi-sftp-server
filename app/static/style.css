@@ -789,3 +789,7 @@ footer{color:#98a2b3!important;font-size:10.5px!important;border-top-color:#edf0
 .kv-list span{color:#667085}
 .alert-warning{background:#fffaeb;border:1px solid #fedf89;color:#93370d}
 .session-item .table-actions{display:flex;align-items:center;gap:8px}
+
+/* 1.9.5：审计页筛选栏旁边的条数提示保持单行，不再折成两行 */
+.card-head .hint{white-space:nowrap}
+

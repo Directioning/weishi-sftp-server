@@ -5,20 +5,20 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.4-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.5-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-444%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-492%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.4-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.5-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（38 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.4.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（39 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.5.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -83,6 +83,7 @@
 - **来源白名单在线维护**（1.9.1）：设置页直接查看/编辑服务级 `geo_allow.txt`，显示条数与生效网段，逐行校验后原子替换、即时生效
 - **一键加白名单**（1.9.3）：审计日志里 `geo_block` 行右侧「加本 IP」「加 /24」，确认即写入 `geo_allow.txt` 并立即生效，附带时间与操作人注释；已被现有条目覆盖、内网来源、地域限制关闭等情况只提示不写入
 - **白名单试算**（1.9.2）：输入任意来源 IP，同时给出「仅允许中国大陆来源」与「仅允许白名单 IP」两种模式下的放行/拒绝结论、原因与命中条目，只演算不改配置
+- **审计导出与归档流式化**（1.9.5）：日志导出不再只导前 5000 条，按 id 游标流式输出筛选后的全部记录，边下边存、文件名带条数；归档改后台线程流式写 gzip，支持按日期范围、按行数分卷（`*.part01of06.csv.gz`），每个文件附带 `.sha256` 旁文件，页面实时显示「已归档 X / Y 条」；日志页翻页改为游标定位，深翻页不变慢，且翻页保留全部筛选条件
 - **审计可靠写入**（1.9.4）：写库失败不再静默——总览红条显示失败次数、待补写条数与队列积压，同时落盘 `audit_fail.log`，库恢复后自动按顺序补写；后台队列有上限（5000 条），溢出转落盘而不是无限吃内存；关停时先停连接、再清队列，没写完的落盘并计数
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
@@ -146,7 +147,7 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.4.exe`，右键以管理员身份运行
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.5.exe`，右键以管理员身份运行
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**
@@ -241,7 +242,7 @@ weishi-sftp-server/
 │   ├── data/cn_ip_list.txt  # 中国大陆 IPv4 段（离线数据）
 │   ├── static/              # 样式与前端脚本
 │   └── templates/           # Jinja2 页面
-├── tests/                   # 444 项自动化测试（18 个脚本，与 CI 同口径）
+├── tests/                   # 492 项自动化测试（19 个脚本，与 CI 同口径）
 ├── tools/                   # 打包、品牌替换、服务加固、预览生成
 ├── docs/                    # 使用说明书与截图
 ├── build.spec               # PyInstaller 打包脚本
@@ -399,7 +400,7 @@ python tests\test_branding.py        # 13 项  品牌自定义
 python tests\test_geo.py             # 39 项  地域过滤与连接降噪
 ```
 
-当前基线：**444 项全部通过**。CI 在 Windows + Python 3.8 上跑完整套件（见 `.github/workflows/ci.yml`）。
+当前基线：**492 项全部通过**。CI 在 Windows + Python 3.8 上跑完整套件（见 `.github/workflows/ci.yml`）。
 
 ## 构建安装包
 
@@ -435,7 +436,7 @@ python -m PyInstaller --noconfirm build.spec
 
 欢迎 Issue 与 PR。提交前请：
 
-1. 跑一遍 `tests\` 下的全部套件，保持 444 项通过
+1. 跑一遍 `tests\` 下的全部套件，保持 492 项通过
 2. 新增功能附带对应测试
 3. 遵循现有代码风格（纯标准库 + 上述依赖，不引入新的 Web 框架）
 4. 不要在提交中包含任何真实 IP、密钥、生产数据目录

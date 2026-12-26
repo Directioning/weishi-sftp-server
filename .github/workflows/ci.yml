@@ -93,6 +93,10 @@ jobs:
       - name: Version snapshot isolation (20)
         run: python tests/test_version_isolation.py
 
+      # 1.9.5 新增：审计导出不截断、归档后台分卷 + sha256、日志页游标翻页
+      - name: Audit stream export / archive / cursor paging (48)
+        run: python tests/test_logs_streaming.py
+
   package:
     name: Build exe
     runs-on: windows-2022

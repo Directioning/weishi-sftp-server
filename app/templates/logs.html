@@ -14,11 +14,6 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <button class="btn btn-sm" type="submit">校验哈希链</button>
     </form>
-    <form method="post" action="{{ url_for('logs_archive') }}" class="inline-form"
-          data-confirm="把当前全部审计日志归档为 gzip CSV？归档不会删除在线记录。">
-      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-      <button class="btn btn-sm" type="submit">归档日志</button>
-    </form>
     <form method="post" action="{{ url_for('logs_prune') }}" class="inline-form"
           data-confirm="按保留策略清理过期日志？当前策略见系统设置。">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
@@ -32,6 +27,28 @@
     {% endif %}
   </div>
 </div>
+
+<div id="archive-progress" class="alert alert-info" style="display:none"></div>
+
+<section class="card">
+  <div class="card-body tight">
+    <form method="post" action="{{ url_for('logs_archive') }}" class="toolbar archive-form"
+          data-confirm="把指定范围内的审计日志归档为 gzip CSV？归档不会删除在线记录，完成后会写 sha256 校验文件。">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <strong style="font-size:13px;color:#475467">归档日志</strong>
+      <label class="hint" style="display:flex;align-items:center;gap:6px">起始
+        <input type="date" name="date_from" value="{{ date_from or '' }}" title="归档起始日期（留空=最早）" style="width:150px">
+      </label>
+      <label class="hint" style="display:flex;align-items:center;gap:6px">结束
+        <input type="date" name="date_to" value="{{ date_to or '' }}" title="归档结束日期（留空=最新）" style="width:150px">
+      </label>
+      <input type="number" name="part_rows" value="0" min="0" step="100" title="每个分卷行数，0=不分卷"
+             style="width:110px" placeholder="分卷行数">
+      <button class="btn btn-sm" type="submit">开始归档</button>
+      <span class="hint">日期留空=不限范围；分卷行数 0=不分卷；不会删除在线记录</span>
+    </form>
+  </div>
+</section>
 
 <section class="card">
   <div class="card-head">
@@ -75,7 +92,7 @@
             <form method="post" action="{{ url_for('logs_geo_allow') }}" class="inline-form">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="ip" value="{{ item.ip }}">
-              <input type="hidden" name="next" value="{{ url_for('logs', page=page, event=event, username=username, ip=ip, path=path, date_from=date_from, date_to=date_to, failed='1' if only_failed else '') }}">
+              <input type="hidden" name="next" value="{{ url_for('logs', event=event, username=username, ip=ip, path=path, date_from=date_from, date_to=date_to, failed='1' if only_failed else '') }}">
               <button class="btn btn-sm" type="submit" name="scope" value="ip"
                       title="把该来源地址以 /32 加入服务级来源白名单 geo_allow.txt"
                       data-confirm="把 {{ item.ip }} 加入服务级来源白名单 geo_allow.txt？只放行这一个地址，加入后立即生效。">加本 IP</button>
@@ -97,22 +114,53 @@
     {% endif %}
   </div>
   <div class="card-foot">
-    <span class="hint">第 {{ page }} / {{ pages }} 页</span>
+    <span class="hint">
+      共 {{ total }} 条，本页 {{ logs|length }} 条
+      <span class="muted">（按 ID 游标翻页，翻到第几页都不会变慢）</span>
+    </span>
     <div class="pagination">
-      {% if page > 1 %}
-        <a class="page-num" href="{{ url_for('logs', page=page-1, event=event, username=username, failed='1' if only_failed else '') }}">上一页</a>
+      <a class="page-num" href="{{ url_for('logs', event=event, username=username, ip=ip, path=path, date_from=date_from, date_to=date_to, failed='1' if only_failed else '') }}">最新</a>
+      {% if cursor_mode %}
+        <a class="page-num" href="{{ url_for('logs', after_id=newest_id, event=event, username=username, ip=ip, path=path, date_from=date_from, date_to=date_to, failed='1' if only_failed else '') }}">上一页（较新）</a>
       {% endif %}
-      {% for p in range(1, pages + 1) %}
-        {% if p == 1 or p == pages or (p >= page - 2 and p <= page + 2) %}
-          <a class="page-num {{ 'active' if p == page }}" href="{{ url_for('logs', page=p, event=event, username=username, failed='1' if only_failed else '') }}">{{ p }}</a>
-        {% elif p == page - 3 or p == page + 3 %}
-          <span class="page-num">…</span>
-        {% endif %}
-      {% endfor %}
-      {% if page < pages %}
-        <a class="page-num" href="{{ url_for('logs', page=page+1, event=event, username=username, failed='1' if only_failed else '') }}">下一页</a>
+      {% if has_more %}
+        <a class="page-num" href="{{ url_for('logs', before_id=oldest_id, event=event, username=username, ip=ip, path=path, date_from=date_from, date_to=date_to, failed='1' if only_failed else '') }}">下一页（更旧）</a>
       {% endif %}
     </div>
   </div>
 </section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var box = document.getElementById('archive-progress');
+  if (!box) { return; }
+  var reloaded = false;
+  function paint(job) {
+    if (!job || job.state === 'idle') { box.style.display = 'none'; return; }
+    box.style.display = 'flex';
+    if (job.state === 'running') {
+      box.textContent = '正在归档：' + job.done + ' / ' + job.total + ' 条（' + job.percent +
+        '%），已写文件 ' + (job.files || []).length + ' 个，目录 ' + job.dir;
+    } else if (job.state === 'done') {
+      box.textContent = '归档完成：' + job.done + ' / ' + job.total + ' 条，文件 ' +
+        (job.files || []).join('、') + '（sha256 已写入同名 .sha256）';
+    } else {
+      box.className = 'alert alert-error';
+      box.textContent = '归档失败：' + (job.error || '未知原因');
+    }
+  }
+  function tick() {
+    fetch('{{ url_for("logs_archive_status") }}', {headers: {'X-Requested-With': 'fetch'}})
+      .then(function (r) { return r.json(); })
+      .then(function (job) {
+        paint(job);
+        if (job.state === 'running') { setTimeout(tick, 1500); }
+        else if (job.state === 'done' && !reloaded) { reloaded = true; setTimeout(function () { location.reload(); }, 1200); }
+      })
+      .catch(function () { setTimeout(tick, 4000); });
+  }
+  tick();
+})();
+</script>
 {% endblock %}
