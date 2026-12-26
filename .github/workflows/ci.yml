@@ -101,6 +101,10 @@ jobs:
       - name: Maintenance loop / disk guard / auto backup (87)
         run: python tests/test_stability_196.py
 
+      # 1.9.7 新增：账号有效期自动禁用、一键临时账号、上下行分别限速、实时传输列表
+      - name: Account expiry / temp account / throttle / live transfers (102)
+        run: python tests/test_197_users.py
+
   package:
     name: Build exe
     runs-on: windows-2022

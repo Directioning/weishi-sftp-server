@@ -15,7 +15,7 @@ import string
 import tarfile
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 from pathlib import Path
 from typing import Any
@@ -27,7 +27,7 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from . import database as db
 from . import firewall
 from . import alerts
-from . import autobackup, diskguard, geo, policy, protection
+from . import accounts, autobackup, diskguard, geo, policy, protection, transfers
 from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
@@ -523,6 +523,19 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         data["min_free_mb"] = diskguard.threshold_bytes() // 1024 ** 2
         data["auto_backups"] = autobackup.list_backups()[-3:]
         data["auto_backup_dir"] = str(autobackup.backup_dir())
+        # 1.9.7：实时传输与即将到期账号
+        data["transfers"] = transfers.snapshot()
+        data["transfer_summary"] = transfers.summary()
+        expiring = []
+        for user in db.list_users():
+            value = (user.get("expires_at") or "").strip()
+            if not value:
+                continue
+            text, style = accounts.status_text(user)
+            if style in ("badge-warn", "badge-delete"):
+                expiring.append({"username": user["username"], "text": text,
+                                 "style": style, "enabled": int(user.get("enabled") or 0)})
+        data["expiring_accounts"] = expiring[:5]
         root_warning = _root_warnings()
         drives = [item["volume"] for item in local_drives()]
         return render_template("dashboard.html", stats=data, sessions=sessions, logs=logs,
@@ -538,6 +551,12 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         status["guard"] = guard.snapshot()
         status["ftp"] = ftp_app.status()
         return jsonify(status)
+
+    @app.route("/api/transfers")
+    @login_required
+    def api_transfers():
+        """1.9.7：正在传输的文件列表，总览页每 2 秒轮询一次。"""
+        return jsonify({"items": transfers.snapshot(), "summary": transfers.summary()})
 
     @app.route("/api/system/stats")
     @login_required
@@ -795,13 +814,21 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         online_counts: dict[str, int] = {}
         for s in sessions:
             online_counts[s["username"]] = online_counts.get(s["username"], 0) + 1
+        # 1.9.7：列表直接给每行算好有效期徽标，模板不再自己解析时间
+        for item in items:
+            item["expire_text"], item["expire_class"] = accounts.status_text(item)
+            item["speed_text"] = _speed_label(item)
         return render_template("users.html", users=items, keyword=keyword, active="users",
-                               sessions=sessions, online_counts=online_counts)
+                               sessions=sessions, online_counts=online_counts,
+                               presets=accounts.PRESETS, groups=db.list_groups())
 
     @app.route("/users/new")
     @login_required
     def user_new():
-        return render_template("user_form.html", user=None, groups=db.list_groups(), active="users")
+        # 1.9.7：新建时 user=None，模板对 user 为空的判断保持原样；
+        # 有效期与限速字段在空值下显示为空 / 0（不限速）。
+        return render_template("user_form.html", user=None, groups=db.list_groups(),
+                               active="users")
 
     @app.route("/users/<int:user_id>/edit")
     @login_required
@@ -836,6 +863,11 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         allow_ftp = 1 if request.form.get("allow_ftp") else 0
         public_keys_text = (request.form.get("public_keys") or "").strip()
         note = (request.form.get("note") or "").strip()
+        # 1.9.7：有效期与上传/下载限速
+        expires_at, expires_error = accounts.normalize_expires(
+            request.form.get("expires_at") or "")
+        upload_kbps = _form_int("upload_kbps", 0)
+        download_kbps = _form_int("download_kbps", 0)
         try:
             public_keys = parse_public_keys(public_keys_text)
         except ValueError as exc:
@@ -845,6 +877,12 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             errors_public_key = ""
 
         errors: list[str] = []
+        if expires_error:
+            errors.append(expires_error)
+        if upload_kbps < 0 or upload_kbps > 1048576:
+            errors.append("上传限速需在 0-1048576 KB/s 之间（0 表示不限速）。")
+        if download_kbps < 0 or download_kbps > 1048576:
+            errors.append("下载限速需在 0-1048576 KB/s 之间（0 表示不限速）。")
         if errors_public_key:
             errors.append(errors_public_key)
         if pubkey_only and not public_keys:
@@ -898,6 +936,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                     "deny_overwrite": deny_overwrite, "pubkey_only": pubkey_only,
                     "allow_sftp": allow_sftp, "allow_ftp": allow_ftp,
                     "note": note, "public_keys_text": public_keys_text,
+                    "expires_at": expires_at, "upload_kbps": upload_kbps,
+                    "download_kbps": download_kbps,
                     "group_permissions": None, "last_login": ""}
             return render_template("user_form.html", user=user, groups=db.list_groups(),
                                    active="users"), 400
@@ -913,7 +953,9 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                                               deny_overwrite=deny_overwrite,
                                               pubkey_only=pubkey_only,
                                               allow_sftp=allow_sftp, allow_ftp=allow_ftp,
-                                              note=note)
+                                              note=note, expires_at=expires_at,
+                                              upload_kbps=upload_kbps,
+                                              download_kbps=download_kbps)
                 if password:
                     fields["password_hash"] = hash_password(password)
                 db.update_user(user_id, **fields)
@@ -925,7 +967,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 new_id = db.create_user(username, hash_password(password), group_id, perm_mode,
                                         custom_perms, enabled, ip_allowlist, max_sessions, note,
                                         deny_delete, deny_rename, deny_overwrite,
-                                        allow_sftp, allow_ftp)
+                                        allow_sftp, allow_ftp, expires_at,
+                                        upload_kbps, download_kbps)
                 db.update_user(new_id, pubkey_only=pubkey_only)
                 db.replace_user_public_keys(new_id, public_keys)
                 db.audit("user_create", username=session["admin"],
@@ -935,6 +978,39 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         except Exception as exc:
             flash(f"保存失败：{exc}", "error")
             return redirect(url_for("users"))
+        return redirect(url_for("users"))
+
+    @app.route("/users/temp", methods=["POST"])
+    @login_required
+    def user_temp():
+        """1.9.7：一键生成临时账号（默认 1 / 7 / 30 天有效，到期自动失效）。"""
+        days = _form_int("days", 7)
+        if days not in accounts.PRESETS:
+            days = 7
+        group_id = _form_int("group_id", 0)
+        group = db.get_group(group_id) if group_id else None
+        if not group:
+            flash("请先选择有效的账号组。", "error")
+            return redirect(url_for("users"))
+        username = accounts.temp_username()
+        password = accounts.temp_password()
+        expires_at = (datetime.now() + timedelta(days=days)).strftime(accounts.EXPIRE_FORMAT)
+        try:
+            new_id = db.create_user(
+                username, hash_password(password), group_id, "inherit",
+                int(group.get("permissions") or 0), 1, "", 0,
+                f"{days} 天临时账号（{session['admin']} 创建）", 0, 0, 0,
+                1, 0,
+                expires_at)
+        except Exception as exc:  # noqa: BLE001
+            flash(f"临时账号创建失败：{exc}", "error")
+            return redirect(url_for("users"))
+        db.audit("user_temp", username=session["admin"], ip=_client_ip(),
+                 detail=f"创建 {days} 天临时账号 {username}，有效期至 {expires_at[:16]}，"
+                        f"账号组「{group['name']}」")
+        flash(f"临时账号已创建：{username} / {password}，有效期至 {expires_at[:16]}"
+              f"（{days} 天）。账号组「{group['name']}」，密码只显示这一次，请立即交给使用者。",
+              "success")
         return redirect(url_for("users"))
 
     @app.route("/users/<int:user_id>/delete", methods=["POST"])
@@ -2157,6 +2233,16 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
 
 def _client_ip() -> str:
     return request.remote_addr or ""
+
+
+def _speed_label(user: dict) -> str:
+    """1.9.7：账号列表用的限速文字，如「上 512 / 下 —」表示只限上传。"""
+    up = int(user.get("upload_kbps") or 0)
+    down = int(user.get("download_kbps") or 0)
+    if not up and not down:
+        return "不限速"
+    return "上 %s / 下 %s" % ("%d KB/s" % up if up else "—",
+                            "%d KB/s" % down if down else "—")
 
 
 def _form_int(name: str, default: int = 0, source=None) -> int:

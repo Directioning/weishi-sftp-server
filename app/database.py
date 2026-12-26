@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS users (
     allow_sftp    INTEGER NOT NULL DEFAULT 1,
     allow_ftp     INTEGER NOT NULL DEFAULT 0,
     note          TEXT NOT NULL DEFAULT '',
+    expires_at    TEXT NOT NULL DEFAULT '',           -- 1.9.7 到期时间，空为永久
+    upload_kbps   INTEGER NOT NULL DEFAULT 0,         -- 1.9.7 上传限速 KB/s，0 不限
+    download_kbps INTEGER NOT NULL DEFAULT 0,         -- 1.9.7 下载限速 KB/s，0 不限
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
     last_login    TEXT
@@ -206,6 +209,10 @@ def init_db() -> dict[str, Any]:
             # 1.7.0 协议开关：老账号保持“仅 SFTP”，FTP 需在账号页手动开启
             ("allow_sftp", "INTEGER NOT NULL DEFAULT 1"),
             ("allow_ftp", "INTEGER NOT NULL DEFAULT 0"),
+            # 1.9.7 有效期与上传/下载限速；老账号补列后保持“永久 + 不限速”
+            ("expires_at", "TEXT NOT NULL DEFAULT ''"),
+            ("upload_kbps", "INTEGER NOT NULL DEFAULT 0"),
+            ("download_kbps", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in user_cols:
                 con.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
@@ -401,6 +408,19 @@ def get_user(user_id: int) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
+def list_users_expired(now_text: str) -> list[dict[str, Any]]:
+    """1.9.7：已到期但仍处于启用状态的账号，供维护任务自动禁用。"""
+    if not (now_text or "").strip():
+        return []
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, username, expires_at FROM users "
+            "WHERE enabled=1 AND expires_at<>'' AND expires_at<=? ORDER BY id",
+            (now_text,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
 def get_user_by_name(username: str) -> dict[str, Any] | None:
     with connect() as con:
         row = con.execute(
@@ -415,18 +435,21 @@ def create_user(username: str, password_hash: str, group_id: int | None, perm_mo
                 permissions: int, enabled: int, ip_allowlist: str, max_sessions: int,
                 note: str, deny_delete: int = 0, deny_rename: int = 0,
                 deny_overwrite: int = 0, allow_sftp: int = 1,
-                allow_ftp: int = 0) -> int:
+                allow_ftp: int = 0, expires_at: str = "",
+                upload_kbps: int = 0, download_kbps: int = 0) -> int:
     ts = now_str()
     with connect() as con:
         cur = con.execute(
             "INSERT INTO users(username, group_id, password_hash, perm_mode, permissions, enabled, "
             "ip_allowlist, max_sessions, deny_delete, deny_rename, deny_overwrite, "
-            "allow_sftp, allow_ftp, note, created_at, updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "allow_sftp, allow_ftp, note, expires_at, upload_kbps, download_kbps, "
+            "created_at, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (username, group_id, password_hash, perm_mode, permissions, enabled,
              ip_allowlist, max_sessions, int(bool(deny_delete)), int(bool(deny_rename)),
              int(bool(deny_overwrite)), int(bool(allow_sftp)), int(bool(allow_ftp)),
-             note, ts, ts),
+             note, (expires_at or "").strip(), max(0, int(upload_kbps or 0)),
+             max(0, int(download_kbps or 0)), ts, ts),
         )
         return int(cur.lastrowid)
 
@@ -434,7 +457,8 @@ def create_user(username: str, password_hash: str, group_id: int | None, perm_mo
 def update_user(user_id: int, **fields: Any) -> None:
     allowed = {"group_id", "password_hash", "perm_mode", "permissions", "enabled",
                "ip_allowlist", "max_sessions", "deny_delete", "deny_rename",
-               "deny_overwrite", "pubkey_only", "allow_sftp", "allow_ftp", "note"}
+               "deny_overwrite", "pubkey_only", "allow_sftp", "allow_ftp", "note",
+               "expires_at", "upload_kbps", "download_kbps"}
     data = {k: v for k, v in fields.items() if k in allowed}
     data["updated_at"] = now_str()
     cols = ", ".join(f"{k}=?" for k in data)

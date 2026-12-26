@@ -793,3 +793,25 @@ footer{color:#98a2b3!important;font-size:10.5px!important;border-top-color:#edf0
 /* 1.9.5：审计页筛选栏旁边的条数提示保持单行，不再折成两行 */
 .card-head .hint{white-space:nowrap}
 
+
+/* 1.9.7：实时传输进度条（细条形，宽度按百分比） */
+.progress {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 32, 63, .08);
+  overflow: hidden;
+  margin-top: 6px;
+}
+.progress > span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #1f9d8f, #2bb5a4);
+  border-radius: 999px;
+  transition: width .4s ease;
+}
+
+/* 1.9.7：账号表列多了一列，收窄内边距并让徽标不折行，避免「完全控 / 制」这种断字 */
+.users-table th, .users-table td { padding-left: 10px; padding-right: 10px; }
+.users-table .badge { white-space: nowrap; }
+.users-table td:nth-child(5) { min-width: 132px; }
+.users-table td:nth-child(2) { max-width: 168px; }

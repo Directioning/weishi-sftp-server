@@ -211,6 +211,56 @@
   </div>
 </section>
 
+<section class="card" id="transfers-card">
+  <div class="card-head">
+    <h2>实时传输</h2>
+    <span class="hint" id="transfer-summary">
+      上传 {{ stats.transfer_summary.upload_text }} · 下载 {{ stats.transfer_summary.download_text }}
+      · {{ stats.transfer_summary.count }} 个进行中
+    </span>
+  </div>
+  <div class="card-body tight">
+    {% if stats.expiring_accounts %}
+    <div class="alert alert-warn" style="margin:10px 14px">
+      账号有效期提醒：
+      {% for item in stats.expiring_accounts %}
+        <b class="mono">{{ item.username }}</b> {{ item.text }}{% if not loop.last %}；{% endif %}
+      {% endfor %}
+      —— 到期后无法登录，下一次维护会自动禁用。
+    </div>
+    {% endif %}
+    <table class="table" id="transfer-table">
+      <thead>
+        <tr><th style="width:150px">账号 / 来源</th><th style="width:70px">协议</th>
+            <th>文件</th><th style="width:180px">进度</th><th style="width:150px">速度</th>
+            <th style="width:130px">预计剩余</th></tr>
+      </thead>
+      <tbody>
+      {% for t in stats.transfers %}
+        <tr>
+          <td class="mono">{{ t.username }}<div class="muted">{{ t.ip }}</div></td>
+          <td><span class="badge badge-read">{{ t.protocol }}</span>
+              <div class="muted">{{ '上传' if t.direction == 'upload' else '下载' }}</div></td>
+          <td class="mono path" title="{{ t.path }}">{{ t.path }}</td>
+          <td>
+            {{ t.done_text }}{% if t.total %} / {{ t.total_text }}（{{ t.percent }}%）{% endif %}
+            <div class="progress"><span style="width:{{ t.percent or 3 }}%"></span></div>
+          </td>
+          <td class="mono">{{ t.speed_text }}{% if t.limit_kbps %}
+              <div class="muted">限速 {{ t.limit_kbps }} KB/s</div>{% endif %}</td>
+          <td class="mono">{{ t.eta_text }}<div class="muted">已用 {{ t.elapsed_text }}</div></td>
+        </tr>
+      {% endfor %}
+      {% if not stats.transfers %}
+        <tr><td colspan="6" class="muted" style="text-align:center;padding:18px">
+          当前没有进行中的传输。客户端上传或下载时会在这里显示文件名、进度、速度与预计剩余时间。
+        </td></tr>
+      {% endif %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
 <section class="card" id="maintenance-card">
   <div class="card-head">
     <h2>后台维护</h2>
@@ -326,4 +376,48 @@
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='dashboard-live.js') }}?v={{ APP_VERSION }}"></script>
+<script>
+// 1.9.7：实时传输每 2 秒刷新一次，只重画表体，不整页刷新
+(function () {
+  var body = document.querySelector('#transfer-table tbody');
+  var summary = document.getElementById('transfer-summary');
+  if (!body || !summary) { return; }
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"]/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c];
+    });
+  }
+  function row(t) {
+    var pct = t.percent || 3;
+    var size = esc(t.done_text) + (t.total ? ' / ' + esc(t.total_text) + '（' + t.percent + '%）' : '');
+    return '<tr>' +
+      '<td class="mono">' + esc(t.username) + '<div class="muted">' + esc(t.ip) + '</div></td>' +
+      '<td><span class="badge badge-read">' + esc(t.protocol) + '</span><div class="muted">' +
+        (t.direction === 'upload' ? '上传' : '下载') + '</div></td>' +
+      '<td class="mono path" title="' + esc(t.path) + '">' + esc(t.path) + '</td>' +
+      '<td>' + size + '<div class="progress"><span style="width:' + pct + '%"></span></div></td>' +
+      '<td class="mono">' + esc(t.speed_text) +
+        (t.limit_kbps ? '<div class="muted">限速 ' + t.limit_kbps + ' KB/s</div>' : '') + '</td>' +
+      '<td class="mono">' + esc(t.eta_text) + '<div class="muted">已用 ' + esc(t.elapsed_text) + '</div></td>' +
+      '</tr>';
+  }
+  function empty() {
+    return '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px">' +
+      '当前没有进行中的传输。客户端上传或下载时会在这里显示文件名、进度、速度与预计剩余时间。</td></tr>';
+  }
+  function refresh() {
+    fetch('/api/transfers', {headers: {'X-Requested-With': 'fetch'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) { return; }
+        summary.textContent = '上传 ' + data.summary.upload_text + ' · 下载 ' +
+          data.summary.download_text + ' · ' + data.summary.count + ' 个进行中';
+        body.innerHTML = data.items.length ? data.items.map(row).join('') : empty();
+      })
+      .catch(function () {});
+  }
+  setInterval(refresh, 2000);
+})();
+</script>
+
 {% endblock %}

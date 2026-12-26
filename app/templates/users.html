@@ -15,6 +15,36 @@
   </div>
 </div>
 
+<section class="card" id="temp-account">
+  <div class="card-head">
+    <h2>临时账号</h2>
+    <span class="hint">给临时协作的客户、外包或代维开一个会自动过期的账号，到期后无法登录并在下一次维护时自动禁用</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('user_temp') }}" class="toolbar"
+          data-confirm="立即创建临时账号？用户名与密码只在本页显示一次。">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label class="muted" for="temp-group">账号组</label>
+      <select id="temp-group" name="group_id" style="width:200px">
+        {% for g in groups %}
+        <option value="{{ g.id }}">{{ g.name }}</option>
+        {% endfor %}
+      </select>
+      <label class="muted" for="temp-days">有效期</label>
+      <select id="temp-days" name="days" style="width:130px">
+        {% for d in presets %}
+        <option value="{{ d }}" {{ 'selected' if d == 7 }}>{{ d }} 天</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-primary btn-sm" type="submit">一键生成临时账号</button>
+    </form>
+    <div class="hint">
+      生成的账号只开 SFTP、继承所选账号组的权限，密码为 14 位随机字母数字；
+      创建后提示条里会显示用户名与密码（只显示这一次），审计日志记录 <code>user_temp</code>。
+    </div>
+  </div>
+</section>
+
 <section class="card">
   <div class="card-head">
     <form method="get" action="{{ url_for('users') }}" class="toolbar">
@@ -28,7 +58,7 @@
     {% if users %}
     <table class="table users-table">
       <thead>
-        <tr><th>账号</th><th>账号组 / 目录</th><th>生效权限</th><th>状态</th><th>并发 / IP 白名单</th><th>协议</th><th>备份防护</th><th>最近登录</th><th>操作</th></tr>
+        <tr><th>账号</th><th>账号组 / 目录</th><th>生效权限</th><th>状态</th><th>有效期 / 限速</th><th>并发 / IP 白名单</th><th>协议</th><th>备份防护</th><th>最近登录</th><th>操作</th></tr>
       </thead>
       <tbody>
       {% for u in users %}
@@ -52,6 +82,10 @@
             {% if online_counts.get(u.username) %}
               <span class="badge badge-read">{{ online_counts[u.username] }} 在线</span>
             {% endif %}
+          </td>
+          <td>
+            <span class="badge {{ u.expire_class }}">{{ u.expire_text }}</span>
+            <div class="muted">{{ u.speed_text }}</div>
           </td>
           <td>
             {{ u.max_sessions or '默认' }}

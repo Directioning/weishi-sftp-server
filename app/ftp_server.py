@@ -25,7 +25,7 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import diskguard, geo, netlog, policy, protection, storage
+from . import accounts, diskguard, geo, netlog, policy, protection, storage, transfers
 from .config import DATA_DIR
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
@@ -117,6 +117,65 @@ class _Session:
         self.last = time.time()
 
 
+class _TrackedFile:
+    """1.9.7：把 pyftpdlib 打开的真实文件包一层，读写时计数、限速、登记进度。
+
+    只代理读写，其它属性（name/fileno/closed/seek…）原样透传，避免破坏 pyftpdlib
+    对文件对象的假设。
+    """
+
+    def __init__(self, fileobj, transfer_id: int, throttle, direction: str):
+        self._f = fileobj
+        self._tid = transfer_id
+        self._throttle = throttle
+        self._direction = direction
+
+    def read(self, *args, **kwargs):
+        data = self._f.read(*args, **kwargs)
+        if data:
+            self._throttle.wait(len(data))
+            transfers.update(self._tid, len(data))
+        return data
+
+    def readline(self, *args, **kwargs):
+        data = self._f.readline(*args, **kwargs)
+        if data:
+            self._throttle.wait(len(data))
+            transfers.update(self._tid, len(data))
+        return data
+
+    def write(self, data):
+        written = self._f.write(data)
+        size = len(data) if written is None else written
+        if size:
+            self._throttle.wait(size)
+            transfers.update(self._tid, size)
+        return written
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def close(self):
+        try:
+            return self._f.close()
+        finally:
+            transfers.finish(self._tid, "done")
+
+    def __getattr__(self, name):
+        return getattr(self._f, name)
+
+    def __iter__(self):
+        return iter(self._f)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+        return False
+
+
 class _VirtualFS(AbstractedFS):
     """在 pyftpdlib 2.x 的“真实路径”语义上执行权限位与防护策略。
 
@@ -204,7 +263,27 @@ class _VirtualFS(AbstractedFS):
                 raise FilesystemError(why)
         else:
             self._need(PERM_READ, vpath, "读取")
-        return open(filename, mode)
+
+        handle = open(filename, mode)
+        # 1.9.7：实时传输登记 + 按账号限速（0 表示不限速）
+        try:
+            ctx = self.ctx or {}
+            direction = "upload" if writing else "download"
+            limit = int(ctx.get("upload_kbps" if writing else "download_kbps") or 0)
+            total = 0
+            if not writing:
+                try:
+                    total = int(os.path.getsize(filename))
+                except OSError:
+                    total = 0
+            tid = transfers.start(username=str(ctx.get("username") or ""),
+                                  ip=str(ctx.get("ip") or ""), protocol="FTP",
+                                  path=vpath, direction=direction, total=total,
+                                  limit_kbps=limit)
+            return _TrackedFile(handle, tid, transfers.Throttle(limit), direction)
+        except Exception:  # noqa: BLE001
+            log.debug("登记 FTP 实时传输失败", exc_info=True)
+            return handle
 
     def remove(self, path):
         vpath = self._vpath(path)
@@ -461,6 +540,14 @@ class _Authorizer:
                    "密码错误（FTP）", ok=False)
             raise AuthenticationFailed("账号或密码错误")
 
+        # 1.9.7：到期账号不再允许登录（与维护任务的自动禁用互为兜底）。
+        # 密码校验之后才判断，避免不知道密码的人也能探出账号是否到期。
+        if accounts.is_expired(user):
+            reason = accounts.expired_reason(user)
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   reason + "（FTP）", ok=False)
+            raise AuthenticationFailed(reason)
+
         group = db.get_group(int(user["group_id"])) if user.get("group_id") else None
         if not group:
             app.guard.record_failure(ip, username)
@@ -494,6 +581,9 @@ class _Authorizer:
             "deny_delete": int(user.get("deny_delete") or 0),
             "deny_rename": int(user.get("deny_rename") or 0),
             "deny_overwrite": int(user.get("deny_overwrite") or 0),
+            # 1.9.7：按账号配置的上传/下载限速（KB/s，0 不限）
+            "upload_kbps": int(user.get("upload_kbps") or 0),
+            "download_kbps": int(user.get("download_kbps") or 0),
         }
         app.guard.record_success(ip, username)
         return True

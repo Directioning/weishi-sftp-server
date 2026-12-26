@@ -138,6 +138,28 @@
           </label>
         </div>
 
+        <div class="field">
+          <label for="expires_at">有效期至（留空表示永久）</label>
+          <input id="expires_at" name="expires_at" type="text" placeholder="2026-12-31 18:00"
+                 value="{{ (user.expires_at or '')[:16] if user else '' }}">
+          <div class="hint">
+            到点后该账号无法再登录，并在下一次后台维护时自动禁用（审计 <code>account_expire</code>）。
+            填 <code>2026-12-31</code> 表示当天 00:00 到期，填 <code>2026-12-31 18:00</code> 精确到分钟。
+          </div>
+        </div>
+        <div class="field">
+          <label for="upload_kbps">上传限速（KB/s，0 不限）</label>
+          <input id="upload_kbps" name="upload_kbps" type="number" min="0" max="1048576"
+                 value="{{ user.upload_kbps or 0 if user else 0 }}">
+          <div class="hint">SFTP 与 FTP 上传都生效，按块节流；0 表示不限速，例如 2048 约等于 2 MB/s。</div>
+        </div>
+        <div class="field">
+          <label for="download_kbps">下载限速（KB/s，0 不限）</label>
+          <input id="download_kbps" name="download_kbps" type="number" min="0" max="1048576"
+                 value="{{ user.download_kbps or 0 if user else 0 }}">
+          <div class="hint">上传与下载分开配置：可以只让客户慢慢取，内部账号照常高速传。</div>
+        </div>
+
         <div class="field" style="grid-column:1/-1">
           <label for="note">备注</label>
           <input id="note" name="note" type="text" maxlength="100"

@@ -16,7 +16,7 @@ from typing import Any
 import paramiko
 
 from . import database as db
-from . import diskguard, geo, netlog, policy, storage
+from . import accounts, diskguard, geo, netlog, policy, storage, transfers
 from .config import HOST_KEY_PATH
 from .security import (
     PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE, AdmissionGuard, contains_traversal,
@@ -74,6 +74,19 @@ class SFTPHandle(paramiko.SFTPHandle):
         self._write_pos = fileobj.tell() if self.writefile is not None else 0
         self.upload_denied = False
         self._closed = False
+        # 1.9.7：实时传输登记与按账号限速（0 表示不限速）
+        ctx = interface.ctx if interface is not None else {}
+        self.transfer_id = 0
+        self._throttle = None
+        direction = "upload" if self.writefile is not None else "download"
+        limit = int(ctx.get("upload_kbps" if direction == "upload" else "download_kbps") or 0)
+        try:
+            self.transfer_id = transfers.start(
+                username=str(ctx.get("username") or ""), ip=str(ctx.get("ip") or ""),
+                protocol="SFTP", path=vpath, direction=direction, total=0, limit_kbps=limit)
+            self._throttle = transfers.Throttle(limit)
+        except Exception:  # noqa: BLE001
+            log.debug("登记实时传输失败", exc_info=True)
 
     def read(self, offset: int, length: int) -> bytes | int:
         if self.readfile is None:
@@ -84,6 +97,10 @@ class SFTPHandle(paramiko.SFTPHandle):
             self.bytes_read += len(data)
             self.interface.server_obj.add_bytes(self.interface.ctx.get("sid", ""),
                                                 downloaded=len(data))
+            # 1.9.7：下载限速与实时进度
+            if self._throttle is not None and data:
+                self._throttle.wait(len(data))
+                transfers.update(self.transfer_id, len(data))
             return data
         except OSError:
             return paramiko.SFTP_FAILURE
@@ -110,6 +127,10 @@ class SFTPHandle(paramiko.SFTPHandle):
             self.bytes_written += len(data)
             self.interface.server_obj.add_bytes(self.interface.ctx.get("sid", ""),
                                                 uploaded=len(data))
+            # 1.9.7：上传限速与实时进度
+            if self._throttle is not None:
+                self._throttle.wait(len(data))
+                transfers.update(self.transfer_id, len(data))
             self.interface.touch()
             elapsed = time.perf_counter() - started
             if elapsed >= 2:
@@ -146,6 +167,8 @@ class SFTPHandle(paramiko.SFTPHandle):
             log.warning("慢关闭 path=%s bytes=%s 耗时=%.2fs",
                         self.vpath, self.bytes_written, elapsed)
         self.interface.touch()
+        if self.transfer_id:
+            transfers.finish(self.transfer_id, "failed" if self.upload_denied else "done")
         if self.writefile is not None or self.bytes_written:
             _audit("upload", self.interface.ctx, self.vpath,
                    f"写入 {self.bytes_written} 字节", ok=not self.upload_denied)
@@ -606,6 +629,13 @@ class SSHServer(paramiko.ServerInterface):
             app.guard.record_failure(ip, username)
             self._fail(username, "密码错误")
             return paramiko.AUTH_FAILED
+        # 1.9.7：到期账号不再允许登录，与维护任务的自动禁用互为兜底。
+        # 密码校验之后才判断，避免不知道密码的人也能探出账号是否到期。
+        if accounts.is_expired(user):
+            self._fail(username, accounts.expired_reason(user))
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   accounts.expired_reason(user), ok=False)
+            return paramiko.AUTH_FAILED
 
         group = db.get_group(int(user["group_id"])) if user.get("group_id") else None
         if not group:
@@ -649,6 +679,9 @@ class SSHServer(paramiko.ServerInterface):
             "deny_delete": int(user.get("deny_delete") or 0),
             "deny_rename": int(user.get("deny_rename") or 0),
             "deny_overwrite": int(user.get("deny_overwrite") or 0),
+            # 1.9.7：按账号配置的上传/下载限速（KB/s，0 不限）
+            "upload_kbps": int(user.get("upload_kbps") or 0),
+            "download_kbps": int(user.get("download_kbps") or 0),
         }
         self.app.guard.record_success(ip, username)
         db.touch_login(username)

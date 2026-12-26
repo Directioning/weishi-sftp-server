@@ -195,6 +195,12 @@ class Runtime:
                 raise RuntimeError(result.get("error", "自动备份失败"))
             return f"已备份 {Path(result['file']).name}（{result['size']} 字节）"
 
+        def expire_accounts() -> str:
+            # 1.9.7：到期账号自动禁用，避免「已到期但还显示启用」的状态漂移
+            from . import accounts
+            done = accounts.expire_now()
+            return f"禁用 {len(done)} 个到期账号：{', '.join(done[:5])}" if done else "无到期账号"
+
         def check_disk() -> str:
             paths = [("数据目录", str(DATA_DIR))]
             try:
@@ -208,7 +214,8 @@ class Runtime:
             return "磁盘空间正常"
 
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
-                ("auto_backup", auto_backup), ("check_disk", check_disk)]
+                ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
+                ("check_disk", check_disk)]
 
     def maintenance_status(self) -> dict[str, Any]:
         try:
