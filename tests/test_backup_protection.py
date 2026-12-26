@@ -177,7 +177,8 @@ def check_templates():
     users_page = client.get("/users").get_data(as_text=True)
     assert "操作" in users_page and "/edit" in users_page
     css = open(os.path.join(ROOT, "app", "static", "style.css"), encoding="utf-8").read()
-    assert ".users-table th:nth-child(8){width:14%}" in css
+    # 账号表共 9 列（含「操作」列），列宽按最新样式校验
+    assert ".users-table th:nth-child(9){width:13%}" in css
     assert ".table-scroll" not in users_page
     settings_page = client.get("/settings").get_data(as_text=True)
     assert "account_lock_scope" in settings_page and "账号 + 来源 IP" in settings_page

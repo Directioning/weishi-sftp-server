@@ -95,8 +95,15 @@ def grab(path: str, name: str) -> None:
     html = c.get(path).get_data(as_text=True)
     html = html.replace('="/static/', f'="{static_prefix}')
     html = html.replace("='/static/", f"='{static_prefix}")
+    # 截图只用演示数据：临时数据目录统一改成产品默认安装路径
+    html = html.replace(str(TMP), r"C:\ProgramData\WeishiFTP")
     (OUT / f"{name}.html").write_text(html, encoding="utf-8")
     print("saved", name, len(html))
+
+
+# 演示来源白名单（1.9.1 设置页可在线编辑），内容全部为文档保留网段
+from app import geo  # noqa: E402
+geo.write_extra("# 海外分支固定出口\n203.0.113.10\n198.51.100.0/24\n")
 
 
 # 登录页（未登录）
@@ -121,5 +128,14 @@ only_geo = (
 (OUT / "settings-geo.html").write_text(
     html.replace("</head>", only_geo), encoding="utf-8")
 print("saved settings-geo")
+
+# 单独出一张「来源白名单 geo_allow.txt」卡片（1.9.1 新增在线编辑）
+only_allow = (
+    '<style>main .card:not(#geo-allow), main .settings-split, main .page-head,'
+    ' main .toolbar, main form > .card:not(#geo-allow) { display: none !important; }</style></head>'
+)
+(OUT / "settings-allow.html").write_text(
+    html.replace("</head>", only_allow), encoding="utf-8")
+print("saved settings-allow")
 
 print("临时数据目录：", TMP)

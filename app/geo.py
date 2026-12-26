@@ -15,6 +15,7 @@ from __future__ import annotations
 import bisect
 import ipaddress
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from .config import DATA_DIR, RESOURCE_DIR
@@ -116,7 +117,7 @@ class GeoFilter:
         value = int(addr)
         if mode == "ip":
             ok = self._contains(self._extra, value)
-            result = (True, "") if ok else (False, "来源不在白名单 geo_allow.txt 内")
+            result = (True, "") if ok else (False, "来源不在白名单 geo_allow.txt 内（管理台：系统设置 → 来源白名单）")
         else:
             if not self._cn[0]:
                 return True, ""
@@ -129,13 +130,81 @@ class GeoFilter:
 
     def describe(self) -> dict:
         self.reload()
+        mtime = ""
+        if EXTRA_PATH.exists():
+            try:
+                mtime = datetime.fromtimestamp(EXTRA_PATH.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
+            except OSError:
+                mtime = ""
         return {
             "cn_ranges": len(self._cn[0]),
             "extra_ranges": len(self._extra[0]),
+            "extra_lines": len([ln for ln in read_extra_text().splitlines()
+                                if ln.strip() and not ln.strip().startswith("#")]),
+            "extra_mtime": mtime,
             "error": self.error,
             "extra_file": str(EXTRA_PATH),
             "extra_exists": EXTRA_PATH.exists(),
         }
+
+
+# ---------------------------------------------------------------- 白名单文件读写（1.9.1）
+def read_extra_text() -> str:
+    """读取服务级白名单原文；文件不存在返回空串。"""
+    try:
+        return EXTRA_PATH.read_text(encoding="utf-8-sig")
+    except OSError:
+        return ""
+
+
+def parse_extra(text: str) -> tuple[list[str], list[str]]:
+    """按行校验白名单内容，返回 (可用行, 错误说明)。"""
+    valid: list[str] = []
+    errors: list[str] = []
+    for no, raw in enumerate((text or "").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        try:
+            if "/" not in line and "-" in line:
+                a, b = [p.strip() for p in line.split("-", 1)]
+                list(ipaddress.summarize_address_range(
+                    ipaddress.IPv4Address(a), ipaddress.IPv4Address(b)))
+            else:
+                net = ipaddress.ip_network(line, strict=False)
+                if net.version != 4:
+                    raise ValueError("仅支持 IPv4")
+        except ValueError as exc:
+            errors.append(f"第 {no} 行「{line}」无法识别：{exc}")
+            continue
+        valid.append(line)
+    return valid, errors
+
+
+def write_extra(text: str) -> dict:
+    """整体替换白名单文件；写入前先校验，写后立即重载。注释与空行原样保留。"""
+    valid, errors = parse_extra(text)
+    if errors:
+        return {"ok": False, "errors": errors, "count": len(valid)}
+    kept: list[str] = []
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            kept.append(raw.rstrip())
+            continue
+        kept.append(line)
+    while kept and not kept[-1].strip():
+        kept.pop()
+    body = "\n".join(kept)
+    if body:
+        body += "\n"
+    EXTRA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = EXTRA_PATH.with_name(EXTRA_PATH.name + ".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    tmp.replace(EXTRA_PATH)
+    _geo.reload(force=True)
+    _cache.clear()
+    return {"ok": True, "errors": [], "count": len(valid)}
 
 
 _geo = GeoFilter()

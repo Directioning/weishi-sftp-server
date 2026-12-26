@@ -46,16 +46,22 @@ def check_persistent_and_escalation():
     g.reset_ip(ip)
     for _ in range(5):
         g.record_failure(ip, "root")
-    data = g.entries()["ips"][0]
-    assert data["strikes"] == 5 and data["permanent"] is True
+    # 第 5 次触发后进入永久封禁池，永久池由 permanent_entries() 单独展示
     assert g.is_banned(ip) == (True, -1)
+    perm = [e for e in g.permanent_entries() if e["ip"] == ip]
+    assert perm and "自动升级" in perm[0]["reason"], perm
+    assert g.entries()["ips"] == []
 
     # 新进程内重新加载：封禁和递增次数都应保留
     again = make_guard(scope, threshold=1)
     assert again.is_banned(ip)[0] is True
-    assert again.entries()["ips"][0]["strikes"] == 5
+    assert [e for e in again.permanent_entries() if e["ip"] == ip], again.permanent_entries()
     again.reset_ip(ip)
     assert again.entries()["ips"] == []
+    # 永久池只能手动解封，reset_ip 不应清掉
+    assert [e for e in again.permanent_entries() if e["ip"] == ip]
+    again.remove_permanent(ip, "测试清理")
+    assert [e for e in again.permanent_entries() if e["ip"] == ip] == []
     print("persistent ban + 5-level escalation ok")
 
 

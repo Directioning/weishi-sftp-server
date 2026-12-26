@@ -411,7 +411,7 @@
               <option value="cn" {{ 'selected' if s.geo_mode == 'cn' }}>仅允许中国大陆来源</option>
               <option value="ip" {{ 'selected' if s.geo_mode == 'ip' }}>仅允许白名单 IP（最严格）</option>
             </select>
-            <div class="hint">启用后境外/白名单外来源在协议握手前即被断开，不再产生登录尝试。内网、回环永远放行；港澳台、海外分支或固定公网 IP 需在数据目录的 <code>geo_allow.txt</code> 里按 <code>IP/掩码</code> 逐行填写（例如 <code>203.0.113.10/32</code>）。选「仅允许白名单 IP」时必须先填好该文件，否则所有公网来源都会被拒绝。</div>
+            <div class="hint">启用后境外/白名单外来源在协议握手前即被断开，不再产生登录尝试。内网、回环永远放行；港澳台、海外分支或固定公网 IP 需写入<strong>下方「来源白名单 geo_allow.txt」</strong>（可直接在线编辑）。注意「仅允许白名单 IP」模式<strong>不参考</strong>内置中国大陆段，国内 IP 也必须列在白名单里；账号管理里的「IP 白名单」是账号级收紧，不能替代这里。</div>
           </div>
           <div class="field">
             <label for="geo_log_policy">地域拒绝记录</label>
@@ -440,6 +440,38 @@
     <a class="btn" href="{{ url_for('dashboard') }}">取消</a>
   </div>
 </form>
+
+<section class="card" id="geo-allow">
+  <div class="card-head"><h2>来源白名单 geo_allow.txt</h2>
+    <span class="badge {{ 'badge-on' if geo_info.extra_exists else 'badge-off' }}">
+      {% if geo_info.extra_exists %}已创建 · {{ geo_info.extra_lines }} 条{% else %}尚未创建{% endif %}
+    </span>
+  </div>
+  <div class="card-body">
+    <div class="hint">
+      文件：<span class="mono">{{ geo_info.extra_file }}</span>
+      {% if geo_info.extra_exists %} · 最后修改 <span class="mono">{{ geo_info.extra_mtime }}</span>{% endif %}
+      · 生效网段 {{ geo_info.extra_ranges }} 个
+      {% if geo_info.error %}<br><b>{{ geo_info.error }}</b>{% endif %}
+    </div>
+    <div class="hint">
+      这份白名单是<strong>服务级</strong>的：对所有账号生效，也是「仅允许白名单 IP」模式唯一认的清单。
+      账号管理里每个账号的「IP 白名单」是另一件事（只收紧该账号能从哪里登录），<strong>不会</strong>让被地域过滤拦掉的来源放行。
+      一行一条：<code>203.0.113.10</code>、<code>203.0.113.0/24</code>、<code>203.0.113.1-203.0.113.50</code>；<code>#</code> 开头为注释。
+      保存后立即生效，无需重启。
+    </div>
+    <form method="post" action="{{ url_for('settings_geo_allow') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="field">
+        <label for="geo_allow_text">白名单内容</label>
+        <textarea id="geo_allow_text" name="geo_allow_text" rows="8" spellcheck="false"
+                  placeholder="203.0.113.10&#10;198.51.100.0/24">{{ geo_allow_text }}</textarea>
+        <div class="hint">保存时逐行校验：有无法识别的行会整体拒绝并指出行号，不会写坏现有白名单。</div>
+      </div>
+      <button class="btn btn-primary" type="submit">保存白名单</button>
+    </form>
+  </div>
+</section>
 
 <form id="regen-form" method="post" action="{{ url_for('regenerate_hostkey') }}">
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">

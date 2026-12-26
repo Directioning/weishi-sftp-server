@@ -1522,7 +1522,26 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             return redirect(url_for("settings"))
         values = db.get_settings()
         return render_template("settings.html", s=values, status=sftp_app.status(),
-                               ftp=ftp_app.status(), active="settings")
+                               ftp=ftp_app.status(), active="settings",
+                               geo_info=geo.get_filter().describe(),
+                               geo_allow_text=geo.read_extra_text())
+
+    @app.route("/settings/geo-allow", methods=["POST"])
+    @login_required
+    def settings_geo_allow():
+        """1.9.1：在线编辑服务级来源白名单 geo_allow.txt。"""
+        text = (request.form.get("geo_allow_text") or "")[:20000]
+        result = geo.write_extra(text)
+        if not result["ok"]:
+            db.audit("settings_update", username=session["admin"], ip=_client_ip(),
+                     detail="来源白名单保存失败：" + "；".join(result["errors"])[:400],
+                     success=False)
+            flash("白名单未保存，请先修正：" + "；".join(result["errors"][:3]), "error")
+            return redirect(url_for("settings") + "#geo")
+        db.audit("settings_update", username=session["admin"], ip=_client_ip(),
+                 detail=f"更新服务级来源白名单：{result['count']} 条（即时生效）")
+        flash(f"来源白名单已保存，共 {result['count']} 条，立即生效（无需重启）。", "success")
+        return redirect(url_for("settings") + "#geo")
 
     @app.route("/settings/test-alert", methods=["POST"])
     @login_required

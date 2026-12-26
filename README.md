@@ -5,7 +5,7 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.0-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.1-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Tests" src="https://img.shields.io/badge/tests-213%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
@@ -18,7 +18,7 @@
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（32 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.0.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（34 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.1.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -79,6 +79,7 @@
 - **连接类事件降噪**（1.8.0）：同一来源每小时只留 1 条原始事件 + 1 条汇总，境外扫描器不再刷屏
 - 审计表后台队列写入、WAL 模式，上传下载不阻塞
 - **审计检索**（1.9.0）：按事件、账号、来源 IP 前缀、路径/详情关键字、起止日期组合筛选，导出复用同一条件
+- **来源白名单在线维护**（1.9.1）：设置页直接查看/编辑服务级 `geo_allow.txt`，显示条数与生效网段，逐行校验后原子替换、即时生效
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
 ### 安全防护
@@ -88,7 +89,7 @@
 - **防火墙联动**：封禁同时写 Windows 防火墙 Block 规则（覆盖 21 / 2222 / FTP 被动段），并校验规则是否生效
 - 账号锁定范围可选「账号 + 来源 IP」，避免多 IP 撞同一账号把正常客户端全局锁死
 - 单 IP / 全局未认证并发上限、每分钟新连接限速、认证阶段超时
-- **来源地域过滤**（1.8.0）：内置约 7,500 条中国大陆 IPv4 段，握手前直接断开境外来源；支持 `geo_allow.txt` 白名单旁路
+- **来源地域过滤**（1.8.0）：内置约 7,500 条中国大陆 IPv4 段，握手前直接断开境外来源；支持 `geo_allow.txt` 白名单旁路，1.9.1 起可在系统设置页在线维护（逐行校验、即时生效）
 - **双因素认证**（TOTP）、主机密钥指纹展示与轮换
 - 管理台：CSRF 令牌、来源 IP 白名单、登录失败封禁、自签 HTTPS
 - 告警：Webhook（HMAC 签名）与 SMTP 邮件，同类告警自动抑制
@@ -122,6 +123,10 @@
 **系统设置 · 接入控制** — 1.8.0 新增的来源地域限制与连接记录降噪：
 
 ![系统设置 · 接入控制](docs/screenshots/settings-geo.png)
+
+**系统设置 · 来源白名单** — 1.9.1 新增，服务级 `geo_allow.txt` 可直接在线查看与编辑：
+
+![来源白名单](docs/screenshots/settings-allow.png)
 
 | 审计日志 | 账号管理 |
 | --- | --- |
