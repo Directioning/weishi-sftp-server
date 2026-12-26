@@ -42,7 +42,8 @@ for ev, user, ip, path, detail in [
     ("login_ok", "finance_li", "192.168.1.52", "", "SFTP 登录成功"),
     ("ftp_conn", "", "45.148.10.71", "", "FTP 连接建立"),
     ("ftp_conn", "", "45.148.10.71", "", "同来源 1 小时内已发生多次（汇总）"),
-    ("geo_deny", "", "103.94.108.14", "", "来源不在允许地域，握手前断开"),
+    ("geo_block", "", "103.94.108.14", "", "来源不在白名单 geo_allow.txt 内（SFTP 2222）"),
+    ("geo_block", "", "45.148.10.71", "", "来源不在白名单 geo_allow.txt 内（FTP 5621）"),
     ("upload", "backup_sync", "192.168.1.60", r"\每日增量\db_20261224.bak", "写入 1.8 GB"),
     ("auth_fail", "", "185.220.101.9", "", "账号或密码错误"),
     ("ban_add", "", "185.220.101.9", "", "第 5 次失败，写入防火墙封禁 15 分钟"),
@@ -50,6 +51,10 @@ for ev, user, ip, path, detail in [
     ("settings", "admin", "127.0.0.1", "", "geo_mode: off -> cn"),
 ]:
     db.audit(ev, username=user, ip=ip, path=path, detail=detail)
+# 地域拒绝与登录失败应体现为失败结果
+with db.connect() as con:
+    con.execute("UPDATE audit_logs SET success=0 WHERE event IN ('geo_block','auth_fail')")
+    con.commit()
 db.flush_audit()
 
 

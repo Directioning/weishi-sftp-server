@@ -1243,6 +1243,68 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         flash(f"已清空 {total} 条审计日志（本次清空操作本身已记入新的日志）。", "success")
         return redirect(url_for("logs"))
 
+    @app.route("/logs/geo-allow", methods=["POST"])
+    @login_required
+    def logs_geo_allow():
+        """1.9.3：审计日志里的 geo_block 行一键把来源加入服务级白名单。"""
+        ip = (request.form.get("ip") or "").strip()
+        scope = (request.form.get("scope") or "ip").strip().lower()
+        back = request.form.get("next") or url_for("logs")
+        if not back.startswith("/") or back.startswith("//"):
+            back = url_for("logs")
+        # 容忍粘贴成 1.2.3.4/32 这种写法，统一取网络地址再处理
+        if "/" in ip:
+            try:
+                ip = str(ipaddress.ip_network(ip, strict=False).network_address)
+            except ValueError:
+                pass
+
+        def _fail(msg):
+            db.audit("settings_update", username=session["admin"], ip=_client_ip(),
+                     detail=f"审计日志加入来源白名单失败：{ip} — {msg}"[:400], success=False)
+            flash(msg, "error")
+            return redirect(back)
+
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            return _fail(f"「{ip}」不是有效的 IP 地址，未做任何修改。")
+        if addr.version != 4:
+            flash("IPv6 来源目前不参与地域过滤，本来就会被放行，不需要加入白名单。", "info")
+            return redirect(back)
+        if geo.is_local(addr):
+            flash(f"{ip} 是内网 / 回环 / 链路本地地址，本来就不受地域限制影响，"
+                  "不需要加入白名单。", "info")
+            return redirect(back)
+        mode = policy.net()["geo_mode"]
+        if mode == "off":
+            flash("地域限制当前是关闭的（off），所有来源都放行，不需要加入白名单。", "info")
+            return redirect(back)
+
+        if scope == "cidr24":
+            entry = str(ipaddress.ip_network(f"{ip}/24", strict=False))
+        elif scope == "ip":
+            entry = f"{ip}/32"
+        else:
+            return _fail(f"未知的添加范围「{scope}」，未做任何修改。")
+
+        note = (f"从审计日志加入 {datetime.now():%Y-%m-%d %H:%M} "
+                f"（操作人 {session['admin']}）")
+        res = geo.add_entry(entry, note=note)
+        if not res["ok"]:
+            return _fail(f"白名单写入失败：{res['error']}，未做任何修改。")
+        if not res["added"]:
+            db.audit("settings_update", username=session["admin"], ip=_client_ip(),
+                     detail=f"审计日志加入来源白名单未变更：{entry} 已被 {res['existing']} 覆盖")
+            flash(f"{entry} 已被现有条目 {res['existing']} 覆盖，没有重复写入"
+                  f"（当前共 {res['count']} 条）。", "info")
+            return redirect(back)
+        db.audit("settings_update", username=session["admin"], ip=_client_ip(),
+                 detail=f"从审计日志加入来源白名单：{entry}（共 {res['count']} 条，即时生效）")
+        flash(f"已把 {entry} 加入来源白名单，共 {res['count']} 条，立即生效。"
+              f"提示：固定 IP 变了以后需要重新加入，长期使用建议按网段添加。", "success")
+        return redirect(back)
+
     @app.route("/logs/verify", methods=["POST"])
     @login_required
     def logs_verify():

@@ -29,6 +29,21 @@ EXTRA_PATH = DATA_DIR / "geo_allow.txt"
 
 _cache: dict[tuple[str, str], tuple[bool, str]] = {}
 
+# 「永远放行」的来源：回环、链路本地、RFC1918 内网与运营商级 NAT（100.64.0.0/10）。
+# 这里不用 IPv4Address.is_private：它会把 192.0.2.0/24、198.51.100.0/24、203.0.113.0/24
+# 这类文档保留段也算成私有，导致真实公网来源被误判成内网、提示「不需要加入白名单」。
+_LOCAL_V4 = tuple(ipaddress.ip_network(n) for n in
+                  ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10"))
+
+
+def is_local(addr) -> bool:
+    """判断来源是否属于不受地域限制影响的内网 / 本机地址。"""
+    if addr.is_loopback or addr.is_link_local:
+        return True
+    if addr.version == 4:
+        return any(addr in net for net in _LOCAL_V4)
+    return False
+
 
 def _read_cidr_file(path: Path) -> list:
     nets = []
@@ -102,7 +117,7 @@ class GeoFilter:
             addr = ipaddress.ip_address(ip)
         except ValueError:
             return True, ""
-        if addr.is_loopback or addr.is_private or addr.is_link_local:
+        if is_local(addr):
             return True, ""
         if addr.version != 4:
             return True, "IPv6 来源未启用地域过滤"
@@ -207,6 +222,48 @@ def write_extra(text: str) -> dict:
     return {"ok": True, "errors": [], "count": len(valid)}
 
 
+def add_entry(entry: str, note: str = "") -> dict:
+    """追加一条白名单（1.9.3：审计日志页一键加入）。
+
+    返回 {"ok":是否成功, "added":是否真的新增, "existing":被哪条现有条目覆盖,
+          "count":写入后条数, "error":错误说明}。
+    已被现有条目完整覆盖时不重复写入，避免白名单越堆越长。
+    """
+    out = {"ok": False, "added": False, "existing": "", "count": 0, "error": ""}
+    line = (entry or "").strip()
+    if not line:
+        out["error"] = "条目为空"
+        return out
+    valid, errors = parse_extra(line)
+    if errors or not valid:
+        out["error"] = errors[0] if errors else "条目无法识别"
+        return out
+    try:
+        net = ipaddress.ip_network(valid[0], strict=False)
+    except ValueError as exc:
+        out["error"] = str(exc)
+        return out
+    existing_nets = _read_cidr_file(EXTRA_PATH)
+    for have in existing_nets:
+        try:
+            if net.subnet_of(have):
+                out.update(ok=True, added=False, existing=str(have),
+                           count=len(existing_nets))
+                return out
+        except (TypeError, ValueError):
+            continue
+    text = read_extra_text()
+    if text and not text.endswith("\n"):
+        text += "\n"
+    if note:
+        text += f"# {note}\n"
+    text += valid[0] + "\n"
+    res = write_extra(text)
+    out.update(ok=res["ok"], added=res["ok"], count=res["count"],
+               error="；".join(res["errors"]) if res["errors"] else "")
+    return out
+
+
 _geo = GeoFilter()
 
 
@@ -239,7 +296,7 @@ def explain(ip: str, mode: str = "cn") -> dict:
         info["reason"] = "无法解析为 IPv4 地址，请检查是否写错（例如 300.1.1.1）"
         return info
     info["ok"] = True
-    if addr.is_loopback or addr.is_private or addr.is_link_local:
+    if is_local(addr):
         info.update(allowed=True, matched="private",
                     reason="内网 / 回环 / 链路本地来源始终放行（不受地域限制影响）")
         return info

@@ -5,9 +5,9 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.2-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.3-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-257%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-360%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
@@ -18,7 +18,7 @@
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（36 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.2.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（37 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.3.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -81,6 +81,7 @@
 - 审计表后台队列写入、WAL 模式，上传下载不阻塞
 - **审计检索**（1.9.0）：按事件、账号、来源 IP 前缀、路径/详情关键字、起止日期组合筛选，导出复用同一条件
 - **来源白名单在线维护**（1.9.1）：设置页直接查看/编辑服务级 `geo_allow.txt`，显示条数与生效网段，逐行校验后原子替换、即时生效
+- **一键加白名单**（1.9.3）：审计日志里 `geo_block` 行右侧「加本 IP」「加 /24」，确认即写入 `geo_allow.txt` 并立即生效，附带时间与操作人注释；已被现有条目覆盖、内网来源、地域限制关闭等情况只提示不写入
 - **白名单试算**（1.9.2）：输入任意来源 IP，同时给出「仅允许中国大陆来源」与「仅允许白名单 IP」两种模式下的放行/拒绝结论、原因与命中条目，只演算不改配置
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
@@ -132,7 +133,7 @@
 
 | 审计日志 | 账号管理 |
 | --- | --- |
-| ![审计日志](docs/screenshots/logs.png) | ![账号管理](docs/screenshots/users.png) |
+| ![审计日志 · 地域拒绝一键加白名单](docs/screenshots/logs.png) | ![账号管理](docs/screenshots/users.png) |
 
 | 数据备份与恢复（1.9.0） | 管理员与角色（1.9.0） |
 | --- | --- |
@@ -289,11 +290,19 @@ TCP 握手 ──▶ ① 服务级来源过滤：系统设置 → 来源地域�
 
 | 审计事件 / 详情 | 说明 | 去哪加 |
 | --- | --- | --- |
-| `geo_block` · 来源不在白名单 geo_allow.txt 内 | 服务级没放行（`ip` 模式只认这个文件） | 系统设置 → 来源白名单 |
+| `geo_block` · 来源不在白名单 geo_allow.txt 内 | 服务级没放行（`ip` 模式只认这个文件） | 审计日志该行 →「加本 IP」/「加 /24」，或系统设置 → 来源白名单 |
 | `geo_block` · 来源不在允许地域（非中国大陆） | `cn` 模式下判定为境外 | 需要放行就加服务级白名单；不需要就说明拦截正常 |
 | `login_fail` · 来源 IP 不在白名单 | 账号级不匹配 | 账号管理 → 该账号 → 并发 / IP 白名单 |
 | `login_fail` · 账号或密码错误 | 与白名单无关 | 核对密码 / 公钥 |
 | 以上都没记录，仍连不上 | 被 ④ 拦住 | 查目录权限、协议开关、配额 |
+
+### 最快的一条路：在审计日志里点一下（1.9.3 起）
+
+筛「地域拒绝」，被拦的那一行右侧有 **「加本 IP」**（写 `/32`）和 **「加 /24」**（写该来源所在网段），确认后直接追加到 `geo_allow.txt` 末尾，附一行注释记下加入时间与操作人，**立即生效、无需重启**，同时落一条 `settings_update` 审计。
+
+- 出口是固定专线 → 加本 IP；家宽/移动网络出口会漂 → 加 /24（或干脆用 `cn` 模式）。
+- 已被更宽条目覆盖（比如已有 `203.0.113.0/24`）、来源是内网/回环、地域限制处于关闭状态 → 只提示、不写文件，白名单不会被堆出一堆重复行。
+- 只读审计员看不到这一列，调接口也会 403。
 
 ### 推荐的四种配法（选一个，别叠着折腾）
 
@@ -408,7 +417,7 @@ python -m PyInstaller --noconfirm build.spec
 服务被结束后管理台会一起停。双击桌面「启动唯识科技SFTP服务」，或管理员命令行 `sc start WeishiFTP`。
 
 **Q：IP 明明加到白名单了，还是被拦？**
-两个白名单不是一回事，见 [两个白名单，到底该加哪个](#两个白名单到底该加哪个)。最简判断：审计日志是 `geo_block` 就加到**系统设置 → 来源白名单**；是 `login_fail / 来源 IP 不在白名单` 才加到**账号管理 → 该账号**。另外「仅允许白名单 IP」模式不认内置中国大陆段，国内 IP 也必须列进去。
+两个白名单不是一回事，见 [两个白名单，到底该加哪个](#两个白名单到底该加哪个)。最简判断：审计日志是 `geo_block` 就点该行的**「加本 IP」/「加 /24」**（1.9.3 起，等价于写系统设置 → 来源白名单）；是 `login_fail / 来源 IP 不在白名单` 才加到**账号管理 → 该账号**。另外「仅允许白名单 IP」模式不认内置中国大陆段，国内 IP 也必须列进去。
 
 **Q：审计日志里出现大量「FTP 连接建立」？**
 境外扫描器只做 TCP 建连、不试密码。把「FTP 连接记录」设为「不记录」，或启用「来源地域限制 = 仅允许中国大陆来源」。

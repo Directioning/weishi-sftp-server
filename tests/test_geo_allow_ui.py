@@ -29,6 +29,7 @@ def check(name, cond, detail=""):
 
 from app import database as db  # noqa: E402
 from app import geo  # noqa: E402
+from app import policy  # noqa: E402
 from app.security import LoginGuard, hash_password  # noqa: E402
 from app.web import create_app  # noqa: E402
 
@@ -166,6 +167,105 @@ r = ac.post("/settings/geo-allow",
             data={"_csrf": csrf_of(ac), "geo_allow_text": "8.8.8.8/32"})
 check("审计员不能保存白名单", r.status_code == 403, r.status_code)
 check("审计员写入未生效", "8.8.8.8/32" not in geo.read_extra_text())
+
+
+# ---------------------------------------------------------------- 一键加入白名单（1.9.3）
+geo.write_extra("# 财务出口\n183.157.124.73/32\n")
+res = geo.add_entry("79.124.40.174/32", note="测试加入")
+check("add_entry 追加成功", res["ok"] and res["added"] and res["count"] == 2, res)
+check("add_entry 保留原注释", "# 财务出口" in geo.read_extra_text(),
+      geo.read_extra_text().replace("\n", "|"))
+check("add_entry 写入备注行", "测试加入" in geo.read_extra_text())
+check("add_entry 追加后 ip 模式放行",
+      geo.get_filter().allowed("79.124.40.174", "ip")[0] is True)
+res = geo.add_entry("79.124.40.174/32")
+check("重复条目不再写入", res["ok"] and not res["added"] and res["existing"] == "79.124.40.174/32", res)
+res = geo.add_entry("79.124.40.0/24")
+check("更宽的网段允许追加", res["ok"] and res["added"], res)
+res = geo.add_entry("79.124.40.174/32")
+check("被更宽条目覆盖时不写入", res["ok"] and not res["added"] and bool(res["existing"]), res)
+res = geo.add_entry("183.157.124.73/32")
+check("已被现有条目覆盖时回报原条目", res["ok"] and not res["added"]
+      and res["existing"] == "183.157.124.73/32", res)
+res = geo.add_entry("不是IP")
+check("非法条目被拒绝", (not res["ok"]) and bool(res["error"]), res)
+before = geo.read_extra_text()
+res = geo.add_entry("")
+check("空条目被拒绝且不落盘", (not res["ok"]) and geo.read_extra_text() == before, res)
+
+db.set_settings({"geo_mode": "cn"})
+policy.reset()
+with db.connect() as con:
+    con.execute("DELETE FROM audit_logs")
+    con.commit()
+
+
+
+def _audit(event, ip, detail="来源不在白名单 geo_allow.txt 内（SFTP 2222）", success=False):
+    db.audit(event, username="zhangsan", ip=ip, path="/", detail=detail, success=success)
+
+
+_audit("geo_block", "203.0.113.66")
+page_logs = client.get("/logs?event=geo_block").get_data(as_text=True)
+check("审计页有白名单操作列", "来源白名单" in page_logs)
+check("geo_block 行出现两个按钮", "加本 IP" in page_logs and "加 /24" in page_logs, len(page_logs))
+check("按钮指向一键加入路由", "/logs/geo-allow" in page_logs)
+check("按钮带二次确认", "加入服务级来源白名单 geo_allow.txt" in page_logs)
+check("非地域事件行没有按钮",
+      "加本 IP" not in client.get("/logs?event=login").get_data(as_text=True))
+
+r = client.post("/logs/geo-allow",
+                data={"_csrf": csrf_of(client), "ip": "203.0.113.66/32",
+                      "scope": "cidr24", "next": "/logs?event=geo_block"},
+                follow_redirects=True)
+body = r.get_data(as_text=True)
+check("一键加入成功提示", "加入来源白名单" in body, r.status_code)
+check("一键加入后 ip 模式放行",
+      geo.get_filter().allowed("203.0.113.9", "ip")[0] is True,
+      geo.read_extra_text().replace("\n", "|"))
+check("一键加入跳回筛选页", r.request.path == "/logs", r.request.path)
+with db.connect() as con:
+    row = con.execute("SELECT detail, ip FROM audit_logs WHERE event='settings_update' "
+                      "ORDER BY id DESC LIMIT 1").fetchone()
+check("一键加入写入审计", row is not None and "203.0.113.0/24" in (row["detail"] or ""),
+      row["detail"] if row else "无记录")
+
+r = client.post("/logs/geo-allow",
+                data={"_csrf": csrf_of(client), "ip": "203.0.113.66", "scope": "ip"},
+                follow_redirects=True)
+check("已被覆盖时提示未重复写入", "覆盖" in r.get_data(as_text=True))
+
+r = client.post("/logs/geo-allow",
+                data={"_csrf": csrf_of(client), "ip": "192.168.10.20", "scope": "ip"},
+                follow_redirects=True)
+check("内网来源提示无需加入", "不需要加入白名单" in r.get_data(as_text=True)
+      and "192.168.10.20/32" not in geo.read_extra_text())
+
+r = client.post("/logs/geo-allow",
+                data={"_csrf": csrf_of(client), "ip": "300.1.1.1", "scope": "ip"},
+                follow_redirects=True)
+check("非法 IP 被拒绝", "不是有效的 IP 地址" in r.get_data(as_text=True))
+
+db.set_settings({"geo_mode": "off"})
+policy.reset()
+r = client.post("/logs/geo-allow",
+                data={"_csrf": csrf_of(client), "ip": "8.8.8.8", "scope": "ip"},
+                follow_redirects=True)
+check("关闭模式提示无需加入", "不需要加入白名单" in r.get_data(as_text=True)
+      and "8.8.8.8/32" not in geo.read_extra_text())
+db.set_settings({"geo_mode": "cn"})
+policy.reset()
+
+r = client.post("/logs/geo-allow",
+                data={"_csrf": csrf_of(client), "ip": "79.124.40.174", "scope": "bad"},
+                follow_redirects=True)
+check("未知范围被拒绝", "未知的添加范围" in r.get_data(as_text=True))
+
+r = ac.post("/logs/geo-allow",
+            data={"_csrf": csrf_of(ac), "ip": "203.0.113.7", "scope": "ip"})
+check("审计员不能一键加白名单", r.status_code == 403, r.status_code)
+check("审计员写入未生效（一键）", "203.0.113.7" not in geo.read_extra_text())
+check("审计员日志页无操作列", "加本 IP" not in ac.get("/logs").get_data(as_text=True))
 
 print(f"\n通过 {PASS} 项，失败 {FAIL} 项")
 shutil.rmtree(TMP, ignore_errors=True)

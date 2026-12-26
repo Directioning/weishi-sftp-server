@@ -62,7 +62,7 @@ jobs:
       - name: Admin role / backup restore / log search (76)
         run: python tests/test_admin_backup.py
 
-      - name: Source allowlist editor / trial check (44)
+      - name: Source allowlist editor / trial check (71)
         run: python tests/test_geo_allow_ui.py
 
       - name: Schema migration (1.6.8)

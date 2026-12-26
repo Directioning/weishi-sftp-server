@@ -85,7 +85,10 @@
   document.addEventListener("submit", (event) => {
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
-    const message = form.dataset.confirm;
+    /* 同一个表单里多个提交按钮可以各自带确认文案（如审计页“加本 IP / 加 /24”）。 */
+    const submitter = event.submitter || null;
+    const fromButton = submitter && submitter.dataset ? submitter.dataset.confirm : "";
+    const message = fromButton || form.dataset.confirm;
     if (message && !window.confirm(message)) {
       event.preventDefault();
       event.stopImmediatePropagation();

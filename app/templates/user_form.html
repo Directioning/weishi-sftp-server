@@ -121,9 +121,9 @@
           </div>
           <div class="hint" style="background:#fff7e6;border-left:3px solid #f0a020;padding:6px 10px;margin-top:6px">
             <strong>这是「账号级」收紧，只管这一个账号</strong>。如果你的来源在握手阶段就被断开（审计里是
-            <code>geo_block</code>、提示 <code>geo_allow.txt</code>），加在这里<strong>无效</strong>——要去
-            <a href="{{ url_for('settings') }}#geo">系统设置 → 来源地域限制</a> 或
-            <a href="{{ url_for('settings') }}#geo-allow">来源白名单 geo_allow.txt</a>。
+            <code>geo_block</code>、提示 <code>geo_allow.txt</code>），加在这里<strong>无效</strong>——最快是去
+            <a href="{{ url_for('logs') }}?event=geo_block">审计日志 → 地域拒绝</a> 那一行点「加本 IP」，
+            也可以去 <a href="{{ url_for('settings') }}#geo-allow">系统设置 → 来源白名单 geo_allow.txt</a> 手写。
             两者的区别见 <a href="{{ url_for('help_page') }}#两个白名单">功能说明</a>。
           </div>
         </div>
