@@ -27,7 +27,7 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from . import database as db
 from . import firewall
 from . import alerts
-from . import geo, policy, protection
+from . import autobackup, diskguard, geo, policy, protection
 from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
@@ -510,6 +510,19 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         data["guard"] = guard_stats
         # 1.9.4：审计写库是否可靠，直接在总览暴露，不再静默丢事件
         data["audit_health"] = db.audit_health()
+        # 1.9.6：维护线程在干什么、磁盘还剩多少、自动备份有没有落下，总览页一眼可见
+        data["maintenance"] = (runtime.maintenance_status() if runtime is not None else
+                               {"running": False, "healthy": True, "tasks": {}})
+        disk_paths = [("数据目录", str(DATA_DIR))]
+        try:
+            for group in db.list_groups():
+                disk_paths.append((f"账号组「{group['name']}」", str(group["root_dir"])))
+        except Exception:  # noqa: BLE001
+            pass
+        data["low_disks"] = diskguard.low_disk_report(disk_paths)
+        data["min_free_mb"] = diskguard.threshold_bytes() // 1024 ** 2
+        data["auto_backups"] = autobackup.list_backups()[-3:]
+        data["auto_backup_dir"] = str(autobackup.backup_dir())
         root_warning = _root_warnings()
         drives = [item["volume"] for item in local_drives()]
         return render_template("dashboard.html", stats=data, sessions=sessions, logs=logs,
@@ -1501,6 +1514,28 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         return jsonify(job)
 
     # ------------------------------------------------------------ 设置
+    @app.route("/maintenance/run", methods=["POST"])
+    @login_required
+    def maintenance_run():
+        """1.9.6：手动触发一轮维护（回收站清理 / 日志保留 / 自动备份 / 磁盘检查）。"""
+        if runtime is None:
+            flash("当前运行方式不支持手动维护。", "error")
+            return redirect(url_for("settings"))
+        result = runtime.maintenance.run_now(timeout=60)
+        if not result:
+            flash("维护任务执行超时，请查看服务日志。", "error")
+            return redirect(url_for("settings"))
+        failed = [name for name, item in result.items() if not item["ok"]]
+        summary = "；".join(f"{name}: {item['result'] or item['error']}"
+                           for name, item in result.items())
+        db.audit("maintenance_run", username=session["admin"], ip=_client_ip(),
+                 detail=("手动执行维护 " + summary)[:400], success=not failed)
+        if failed:
+            flash(f"维护完成，但 {len(failed)} 项失败：{summary}", "error")
+        else:
+            flash(f"维护完成：{summary}", "success")
+        return redirect(url_for("settings"))
+
     @app.route("/settings", methods=["GET", "POST"])
     @login_required
     def settings():
@@ -1575,6 +1610,12 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             version_backup = "1" if request.form.get("version_backup") else "0"
             version_keep = _form_int("version_keep", 10)
             version_strict = "1" if request.form.get("version_strict") else "0"
+            # 1.9.6：磁盘保护阈值与每日自动备份
+            min_free_mb = _form_int("min_free_mb", 2048)
+            auto_backup_enabled = "1" if request.form.get("auto_backup_enabled") else "0"
+            auto_backup_hour = _form_int("auto_backup_hour", 3)
+            auto_backup_keep = _form_int("auto_backup_keep", 7)
+            auto_backup_dir = (request.form.get("auto_backup_dir") or "backups").strip()[:40]
             upload_scan = "1" if request.form.get("upload_scan") else "0"
             upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
             brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
@@ -1608,6 +1649,9 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 ("回收站保留天数", recycle_days, 1, 3650),
                 ("回收站单文件上限", recycle_max, 0, 102400),
                 ("版本保留份数", version_keep, 1, 100),
+                ("磁盘保护阈值", min_free_mb, 0, 1048576),
+                ("自动备份小时", auto_backup_hour, 0, 23),
+                ("自动备份保留份数", auto_backup_keep, 1, 365),
                 ("FTP 端口", ftp_port, 1, 65535),
                 ("FTP 被动起始端口", ftp_passive_start, 1024, 65535),
                 ("FTP 被动结束端口", ftp_passive_end, 1024, 65535),
@@ -1696,6 +1740,11 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 "recycle_single_max_mb": str(recycle_max),
                 "version_backup": version_backup, "version_keep": str(version_keep),
                 "version_strict": version_strict,
+                "min_free_mb": str(min_free_mb),
+                "auto_backup_enabled": auto_backup_enabled,
+                "auto_backup_hour": str(auto_backup_hour),
+                "auto_backup_keep": str(auto_backup_keep),
+                "auto_backup_dir": auto_backup_dir or "backups",
                 "upload_scan": upload_scan, "upload_scan_action": upload_action,
                 "log_connect": log_connect, "geo_mode": geo_mode,
                 "geo_log_policy": geo_log_policy,
@@ -1765,7 +1814,14 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                                ftp=ftp_app.status(), active="settings",
                                geo_info=geo.get_filter().describe(),
                                geo_allow_text=geo.read_extra_text(),
-                               geo_check=geo_check)
+                               geo_check=geo_check,
+                               cert_info=(runtime.certificate_info() if runtime is not None
+                                          else {"exists": False, "warning": ""}),
+                               maintenance=(runtime.maintenance_status() if runtime is not None
+                                            else {"running": False, "tasks": {}}),
+                               auto_backups=autobackup.list_backups(),
+                               auto_backup_dir=str(autobackup.backup_dir()),
+                               min_free_mb=diskguard.threshold_bytes() // 1024 ** 2)
 
     @app.route("/settings/geo-allow", methods=["POST"])
     @login_required

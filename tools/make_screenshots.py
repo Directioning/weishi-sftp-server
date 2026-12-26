@@ -87,9 +87,60 @@ class FakeFTP:
         return []
 
 
+class FakeMaintenanceRuntime:
+    """文档截图用：演示「维护线程在跑、四个任务都有结果」的状态。"""
+
+    def maintenance_status(self):
+        return {
+            "running": True, "interval_sec": 3600, "interval_text": "1 小时",
+            "runs": 38, "last_run": "2026-12-26 23:00:04",
+            "next_run": "2026-12-27 00:00:04", "consecutive_failures": 0,
+            "last_error": "",
+            "tasks": {
+                "purge_recycle": {"last_run": "2026-12-26 23:00:04", "duration_ms": 18,
+                                  "last_result": "清理 2 个过期文件", "last_error": "",
+                                  "failures": 0},
+                "prune_logs": {"last_run": "2026-12-26 23:00:04", "duration_ms": 42,
+                               "last_result": "清理 0 条超过 90 天的日志", "last_error": "",
+                               "failures": 0},
+                "auto_backup": {"last_run": "2026-12-26 03:00:07", "duration_ms": 1284,
+                                "last_result": "已备份 WeishiFTP-backup-20261226-030005.wftpbackup"
+                                               "（1,842,113 字节）",
+                                "last_error": "", "failures": 0},
+                "check_disk": {"last_run": "2026-12-26 23:00:04", "duration_ms": 9,
+                               "last_result": "磁盘空间正常", "last_error": "", "failures": 0},
+            },
+            "healthy": True,
+        }
+
+    def certificate_info(self):
+        return {"exists": True, "path": r"C:\ProgramData\WeishiFTP\web_cert.pem",
+                "not_after": "2027-08-12", "days_left": 229, "warning": ""}
+
+    def restart_web_async(self, delay: float = 0.8):
+        return None
+
+    class maintenance:  # noqa: N801 - 仅为视图属性访问
+        @staticmethod
+        def run_now(timeout: float = 30.0):
+            return {}
+
+
+# 演示自动备份文件（截图里显示最近三份；mtime 与文件名日期对齐，避免时间戳全是截图当天）
+import time as _time  # noqa: E402
+demo_backups = TMP / "backups"
+demo_backups.mkdir(parents=True, exist_ok=True)
+for day in ("20261224", "20261225", "20261226"):
+    demo_file = demo_backups / f"WeishiFTP-backup-{day}-030005.wftpbackup"
+    demo_file.write_bytes(b"demo" * 1024)
+    stamp = _time.mktime(_time.strptime(day + " 030005", "%Y%m%d %H%M%S"))
+    os.utime(str(demo_file), (stamp, stamp))
+
 app = create_app(FakeSFTP(),
                  LoginGuard(lambda: 5, lambda: 15, lambda: 8, lambda: 15, scope="sftp"),
-                 LoginGuard(lambda: 5, lambda: 10, lambda: 5, lambda: 10, scope="web"))
+                 LoginGuard(lambda: 5, lambda: 10, lambda: 5, lambda: 10, scope="web"),
+                 runtime=FakeMaintenanceRuntime(),
+                 ftp_app=FakeFTP())
 app.config["TESTING"] = True
 c = app.test_client()
 

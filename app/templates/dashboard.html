@@ -211,6 +211,53 @@
   </div>
 </section>
 
+<section class="card" id="maintenance-card">
+  <div class="card-head">
+    <h2>后台维护</h2>
+    <span class="badge {{ 'badge-on' if stats.maintenance.running else 'badge-off' }}">
+      {{ '运行中' if stats.maintenance.running else '未运行' }}
+    </span>
+  </div>
+  <div class="card-body tight">
+    {% if not stats.maintenance.healthy %}
+    <div class="alert alert-danger" style="margin:10px 14px">
+      维护任务连续失败 {{ stats.maintenance.consecutive_failures }} 轮：{{ stats.maintenance.last_error }}
+      —— 请到「系统设置 → 后台维护与证书」查看具体任务。
+    </div>
+    {% endif %}
+    <div class="hint" style="padding:10px 14px">
+      上次执行 <b>{{ stats.maintenance.last_run or '尚未执行' }}</b>
+      {% if stats.maintenance.next_run %}· 下次约 <b>{{ stats.maintenance.next_run }}</b>{% endif %}
+      · 自动备份最近文件：
+      {% if stats.auto_backups %}
+        <span class="mono">{{ stats.auto_backups[-1].name }}</span>（{{ stats.auto_backups[-1].mtime }}）
+      {% else %}暂无{% endif %}
+      <br>磁盘保护阈值 <b>{{ stats.min_free_mb }}</b> MB；目录 <span class="mono">{{ stats.auto_backup_dir }}</span>。
+    </div>
+    <table class="table">
+      <thead><tr><th style="width:170px">任务</th><th style="width:160px">上次运行</th><th>结果</th></tr></thead>
+      <tbody>
+      {% for name, item in (stats.maintenance.tasks or {}).items() %}
+        <tr>
+          <td class="mono">{{ name }}</td>
+          <td class="mono nowrap">{{ item.last_run or '—' }}</td>
+          <td class="{{ 'muted' if not item.last_error else '' }}">
+            {% if item.last_error %}<span class="badge badge-delete">失败</span> {{ item.last_error }}
+            {% else %}{{ item.last_result or '—' }}{% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% if stats.low_disks %}
+    <div class="alert alert-warn" style="margin:10px 14px">
+      磁盘空间不足（阈值 {{ stats.min_free_mb }} MB）：
+      {% for item in stats.low_disks %}{{ item.label }} 剩余 {{ item.free_text }}{% if not loop.last %}；{% endif %}{% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</section>
+
 <div class="split">
   <section class="card">
     <div class="card-head">

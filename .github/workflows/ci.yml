@@ -97,6 +97,10 @@ jobs:
       - name: Audit stream export / archive / cursor paging (48)
         run: python tests/test_logs_streaming.py
 
+      # 1.9.6 新增：维护循环可停止、磁盘低空间保护、每日自动备份、证书/TLS
+      - name: Maintenance loop / disk guard / auto backup (87)
+        run: python tests/test_stability_196.py
+
   package:
     name: Build exe
     runs-on: windows-2022

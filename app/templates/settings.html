@@ -447,11 +447,109 @@
     </div>
   </section>
 
+  <section class="card" id="disk-backup" style="margin-top:18px">
+    <div class="card-head"><h2>磁盘保护与自动备份</h2><span class="badge badge-read">1.9.6</span></div>
+    <div class="card-body">
+      <div class="form-grid">
+        <div class="field">
+          <label for="min_free_mb">磁盘剩余空间保护阈值（MB）</label>
+          <input id="min_free_mb" name="min_free_mb" type="number" min="0" max="1048576" value="{{ s.min_free_mb }}">
+          <div class="hint">
+            写入前检查目标目录所在磁盘的剩余空间，低于该值直接拒绝上传/覆盖并提示原因，
+            避免「写到一半磁盘满」把文件写坏、数据库也写不进去。填 0 关闭本保护。默认 2048 MB。
+            当前实际阈值 <b>{{ min_free_mb }}</b> MB。
+          </div>
+        </div>
+        <div class="field">
+          <label class="check" style="font-weight:600">
+            <input type="checkbox" name="auto_backup_enabled" value="1" {{ 'checked' if s.auto_backup_enabled == '1' }}> 启用每日自动备份
+          </label>
+          <div class="hint">备份内容与「数据备份」页手动生成的一致（数据库、配置、必要密钥），落盘不下载。</div>
+        </div>
+        <div class="field">
+          <label for="auto_backup_hour">每天几点执行（0-23）</label>
+          <input id="auto_backup_hour" name="auto_backup_hour" type="number" min="0" max="23" value="{{ s.auto_backup_hour }}">
+          <div class="hint">到点后由后台维护线程执行；当天只跑一次，服务重启也不会重复备份。</div>
+        </div>
+        <div class="field">
+          <label for="auto_backup_keep">保留份数</label>
+          <input id="auto_backup_keep" name="auto_backup_keep" type="number" min="1" max="365" value="{{ s.auto_backup_keep }}">
+          <div class="hint">超出份数后自动删除最旧的备份文件。</div>
+        </div>
+        <div class="field">
+          <label for="auto_backup_dir">备份目录（相对数据目录）</label>
+          <input id="auto_backup_dir" name="auto_backup_dir" type="text" maxlength="40" value="{{ s.auto_backup_dir }}">
+          <div class="hint">默认 <span class="mono">backups</span>，实际路径 <span class="mono">{{ auto_backup_dir }}</span>。</div>
+        </div>
+      </div>
+      {% if auto_backups %}
+      <div class="hint" style="margin-top:8px">
+        最近的自动备份：
+        {% for item in auto_backups[-3:] %}
+          <span class="mono">{{ item.name }}</span>（{{ item.mtime }}，{{ (item.size / 1024) | round(0) | int }} KB）{% if not loop.last %} · {% endif %}
+        {% endfor %}
+      </div>
+      {% else %}
+      <div class="hint" style="margin-top:8px">还没有自动备份文件，可在下方「立即执行一次维护」里先跑一次。</div>
+      {% endif %}
+    </div>
+  </section>
+
   <div class="form-actions">
     <button class="btn btn-primary" type="submit">保存设置</button>
     <a class="btn" href="{{ url_for('dashboard') }}">取消</a>
   </div>
 </form>
+
+
+<section class="card" id="maintenance" style="margin-top:18px">
+  <div class="card-head">
+    <h2>后台维护与证书</h2>
+    <span class="badge {{ 'badge-on' if maintenance.running else 'badge-off' }}">
+      {{ '运行中' if maintenance.running else '未运行' }}
+    </span>
+  </div>
+  <div class="card-body">
+    <div class="hint">
+      维护线程每 <b>{{ maintenance.interval_text or '1 小时' }}</b> 跑一轮：回收站清理、日志保留、自动备份、磁盘检查。
+      上次执行 <b>{{ maintenance.last_run or '尚未执行' }}</b>{% if maintenance.next_run %}，下次约 <b>{{ maintenance.next_run }}</b>{% endif %}，
+      累计 <b>{{ maintenance.runs or 0 }}</b> 轮。
+      {% if maintenance.last_error %}<br><b style="color:#a52020">最近错误：{{ maintenance.last_error }}</b>{% endif %}
+    </div>
+    <table class="table" style="margin-top:10px">
+      <thead><tr><th style="width:180px">任务</th><th style="width:170px">上次运行</th><th>结果</th><th style="width:90px">耗时</th></tr></thead>
+      <tbody>
+      {% for name, item in (maintenance.tasks or {}).items() %}
+        <tr>
+          <td class="mono">{{ name }}</td>
+          <td class="mono nowrap">{{ item.last_run or '—' }}</td>
+          <td class="{{ 'muted' if not item.last_error else '' }}">
+            {% if item.last_error %}<span class="badge badge-delete">失败</span> {{ item.last_error }}
+            {% else %}{{ item.last_result or '—' }}{% endif %}
+          </td>
+          <td class="mono">{{ item.duration_ms or 0 }} ms</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <form method="post" action="{{ url_for('maintenance_run') }}" class="inline-form" style="margin-top:10px"
+          data-confirm="立即执行一轮维护（回收站清理、日志保留、自动备份、磁盘检查）？">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-sm" type="submit">立即执行一次维护</button>
+    </form>
+    <div class="hint" style="margin-top:14px">
+      管理台证书：
+      {% if cert_info.exists %}
+        到期日 <b>{{ cert_info.not_after }}</b>{% if cert_info.days_left is not none %}（剩余 {{ cert_info.days_left }} 天）{% endif %}
+        · <span class="mono">{{ cert_info.path }}</span>
+        {% if cert_info.warning %}<br><b style="color:#a52020">{{ cert_info.warning }}</b>{% endif %}
+      {% else %}
+        {{ cert_info.warning or '尚未生成，首次启用 HTTPS 时自动生成自签证书' }}
+      {% endif %}
+      <br>启用了 HTTPS 时只允许 TLS 1.2 及以上、关闭压缩与不安全重协商；公网暴露建议在前面再加一层反向代理。
+    </div>
+  </div>
+</section>
 
 <section class="card" id="geo-allow">
   <div class="card-head"><h2>来源白名单 geo_allow.txt</h2>

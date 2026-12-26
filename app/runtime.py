@@ -11,9 +11,12 @@ import time
 from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from typing import Any
 
 from . import database as db
 from .config import APP_NAME, APP_VERSION, DATA_DIR, LOG_PATH
+from . import autobackup, diskguard
+from .maintenance import MaintenanceLoop
 from .monitor import start_samples
 from .security import LoginGuard, hash_password
 from .sftp_server import SFTPServerApp
@@ -149,9 +152,8 @@ class Runtime:
         self.web_host = db.get_setting("web_host", "127.0.0.1")
         self.web_port = db.get_int_setting("web_port", 8080)
         start_samples()
-        self._maintenance_thread = threading.Thread(target=self._maintenance_loop,
-                                                     name="security-maintenance", daemon=True)
-        self._maintenance_thread.start()
+        self.maintenance = MaintenanceLoop(self._maintenance_tasks(), interval=3600.0)
+        self.maintenance.start()
 
     # ---------------------------------------------------- 服务
     def start_sftp(self) -> tuple[bool, str]:
@@ -170,22 +172,50 @@ class Runtime:
             results.append(("FTP", ok_ftp, msg_ftp))
         return results
 
-    def _maintenance_loop(self) -> None:
+    def _maintenance_tasks(self) -> list[tuple[str, Any]]:
+        """1.9.6：维护任务清单，每个任务单独记录结果，互不影响。"""
         from . import protection
-        while True:
-            time.sleep(3600)
+
+        def purge_recycle() -> str:
+            removed = protection.purge_recycle()
+            return f"清理 {removed} 个过期文件" if removed else "无过期文件"
+
+        def prune_logs() -> str:
+            days = db.get_int_setting("log_retention_days", 90)
+            if days <= 0:
+                return "未启用日志保留策略"
+            removed = db.prune_logs(days)
+            return f"清理 {removed} 条超过 {days} 天的日志"
+
+        def auto_backup() -> str:
+            result = autobackup.run_backup()
+            if result.get("skipped"):
+                return f"跳过：{result.get('reason', '')}"
+            if not result.get("ok"):
+                raise RuntimeError(result.get("error", "自动备份失败"))
+            return f"已备份 {Path(result['file']).name}（{result['size']} 字节）"
+
+        def check_disk() -> str:
+            paths = [("数据目录", str(DATA_DIR))]
             try:
-                removed = protection.purge_recycle()
-                if removed:
-                    log.info("回收站自动清理 %s 个过期文件", removed)
-            except Exception:
-                log.exception("回收站维护失败")
-            try:
-                days = db.get_int_setting("log_retention_days", 90)
-                if days > 0:
-                    db.prune_logs(days)
-            except Exception:
-                log.exception("日志保留策略执行失败")
+                for group in db.list_groups():
+                    paths.append((f"账号组「{group['name']}」", str(group["root_dir"])))
+            except Exception:  # noqa: BLE001
+                log.exception("读取账号组目录失败，仅检查数据目录")
+            low = diskguard.alert_if_low(paths)
+            if low:
+                return "低空间：" + "，".join(f"{i['label']} {i['free_text']}" for i in low)
+            return "磁盘空间正常"
+
+        return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
+                ("auto_backup", auto_backup), ("check_disk", check_disk)]
+
+    def maintenance_status(self) -> dict[str, Any]:
+        try:
+            return self.maintenance.status()
+        except Exception:  # noqa: BLE001
+            log.exception("读取维护状态失败")
+            return {"running": False, "healthy": False, "tasks": {}, "last_error": "状态不可用"}
 
     def stop_sftp(self) -> None:
         self.sftp.stop()
@@ -198,8 +228,17 @@ class Runtime:
             if https:
                 from werkzeug.serving import make_server
                 cert, key = ensure_web_certificate()
+                # 1.9.6 / #11：waitress 2.1 不支持 TLS（官方建议前置反向代理），
+                # 本机/内网场景继续用 werkzeug 的 threaded 服务器，但把 TLS 收紧：
+                # 只允许 TLS 1.2 以上、禁用压缩与不安全重协商，避免默认套件里的弱算法。
+                import ssl
+                context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                context.minimum_version = ssl.TLSVersion.TLSv1_2
+                context.options |= ssl.OP_NO_COMPRESSION
+                context.options |= getattr(ssl, "OP_NO_RENEGOTIATION", 0)
+                context.load_cert_chain(cert, key)
                 server = make_server(self.web_host, self.web_port, self.app,
-                                     threaded=True, ssl_context=(cert, key))
+                                     threaded=True, ssl_context=context)
                 target = server.serve_forever
             else:
                 from waitress import create_server
@@ -259,6 +298,11 @@ class Runtime:
                 log.error("管理台监听切换失败：%s", msg)
 
     def shutdown(self) -> None:
+        # 1.9.6：先停维护线程，避免它在关库之后还去写数据库或备份文件
+        try:
+            self.maintenance.stop(timeout=5)
+        except Exception:  # noqa: BLE001
+            log.exception("停止维护线程失败")
         # 1.9.4：关停顺序固定为「先停止接收连接 → 再等审计落地 → 最后收尾」，
         # 且必须检查 flush_audit 的返回值，没写完的事件落盘，不能静默丢。
         self.stop_sftp()
@@ -281,6 +325,29 @@ class Runtime:
                             health.get("dropped"), health.get("spill_path"))
         except Exception:
             log.exception("关停时收尾审计失败")
+
+    def certificate_info(self) -> dict[str, Any]:
+        """1.9.6：管理台证书到期情况，设置页与总览页用来提醒续期。"""
+        cert_path = DATA_DIR / "web_cert.pem"
+        info: dict[str, Any] = {"exists": cert_path.exists(), "path": str(cert_path),
+                                "not_after": "", "days_left": None, "warning": ""}
+        if not cert_path.exists():
+            info["warning"] = "尚未生成证书（首次启用 HTTPS 时自动生成）"
+            return info
+        try:
+            from cryptography import x509
+            cert = x509.load_pem_x509_certificate(cert_path.read_bytes())
+            not_after = getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after
+            days = (not_after - datetime.now(not_after.tzinfo)).days
+            info["not_after"] = not_after.strftime("%Y-%m-%d")
+            info["days_left"] = days
+            if days < 0:
+                info["warning"] = "证书已过期，请更换证书后重启管理台"
+            elif days < 30:
+                info["warning"] = f"证书将在 {days} 天后到期，建议尽快更换"
+        except Exception as exc:  # noqa: BLE001
+            info["warning"] = f"证书解析失败：{type(exc).__name__}"
+        return info
 
     def web_url(self) -> str:
         host = "127.0.0.1" if self.web_host in {"0.0.0.0", "::"} else self.web_host

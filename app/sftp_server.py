@@ -16,7 +16,7 @@ from typing import Any
 import paramiko
 
 from . import database as db
-from . import geo, netlog, policy, storage
+from . import diskguard, geo, netlog, policy, storage
 from .config import HOST_KEY_PATH
 from .security import (
     PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE, AdmissionGuard, contains_traversal,
@@ -343,6 +343,11 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return self._deny(vpath, "无读取权限，下载被拒绝", "读")
         if write_intent and self._quota_exceeded():
             return self._deny(vpath, "账号组空间配额已满", "写")
+        if write_intent:
+            # 1.9.6：磁盘真的满了再写会把文件写坏、数据库也写不进去，直接拒绝
+            allowed, why = diskguard.check_write(self._root())
+            if not allowed:
+                return self._deny(vpath, why, "写")
 
         exists = os.path.exists(real)
         if os.path.isdir(real):

@@ -25,7 +25,7 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import geo, netlog, policy, protection, storage
+from . import diskguard, geo, netlog, policy, protection, storage
 from .config import DATA_DIR
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
@@ -197,6 +197,11 @@ class _VirtualFS(AbstractedFS):
                     raise FilesystemError(str(exc))
             if self._quota_full():
                 raise FilesystemError("账号组存储配额已满")
+            # 1.9.6：磁盘剩余空间低于保护阈值时拒绝写入
+            allowed, why = diskguard.check_write(self.root)
+            if not allowed:
+                _audit("deny", self.ctx, vpath, why, ok=False)
+                raise FilesystemError(why)
         else:
             self._need(PERM_READ, vpath, "读取")
         return open(filename, mode)

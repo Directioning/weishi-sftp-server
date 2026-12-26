@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "1.9.5"
+APP_VERSION = "1.9.6"
 
 
 def _base_dir() -> Path:
@@ -145,6 +145,12 @@ DEFAULT_SETTINGS = {
     "upload_scan": "0",
     "upload_scan_action": "quarantine",
     "log_archive_dir": "archive",
+    # 1.9.6：磁盘低空间保护（MB，0=不限制）与每日自动备份
+    "min_free_mb": "2048",
+    "auto_backup_enabled": "1",
+    "auto_backup_hour": "3",
+    "auto_backup_keep": "7",
+    "auto_backup_dir": "backups",
     # 品牌与外观（可在管理台修改，刷新页面即生效；安装包/服务名需用 tools/build-brand.ps1 重新打包）
     "brand_product": APP_NAME,
     "brand_company": "唯识科技",
