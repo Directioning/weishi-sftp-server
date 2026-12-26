@@ -1,6 +1,7 @@
 """防护增强：删除回收站、覆盖前版本快照、上传 Defender 扫描。"""
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import queue
@@ -115,6 +116,52 @@ def _version_dir(group_id: object, vpath: str) -> Path:
     return _version_root / f"g{gid}" / Path(rel).parent
 
 
+def _version_tag(group_id: object, vpath: str) -> str:
+    """同组内按“完整虚拟路径”算稳定标签，区分同名不同目录/前缀相同的文件。
+
+    1.9.8（对应审查意见 07）：以前用文件名前 120 字符做 glob 前缀，
+    ``a`` 的快照清理会误匹配 ``a.b`` 的快照，超长文件名截断后还会互相顶掉。
+    标签用组 ID + 完整虚拟路径的哈希，前缀相似的文件互不影响。
+    """
+    gid = str(group_id or "").strip() or "nogroup"
+    rel = str(vpath).strip("/")
+    digest = hashlib.sha1(f"{gid}\x00{rel}".encode("utf-8")).hexdigest()
+    return digest[:12]
+
+
+_version_seq_lock = threading.Lock()
+_version_seq = 0
+
+
+def _next_version_seq() -> int:
+    """进程内单调序号：同一秒内的多次快照也能按创建顺序区分。"""
+    global _version_seq
+    with _version_seq_lock:
+        _version_seq += 1
+        return _version_seq % 100000
+
+
+def _snapshot_sort_key(path: Path) -> tuple[str, int]:
+    """按快照创建时间排序（文件名里的时间戳 + 序号），不看源文件 mtime。
+
+    1.9.8（对应审查意见 04）：``copy2`` 保留源文件 mtime，之前按 mtime 排序会
+    把“源文件较旧的新快照”排到后面先删掉，正好删了刚建的版本。
+    """
+    parts = path.name.strip(".").split("-")
+    # .{tag}-{YYYYmmdd}-{HHMMSS}-{seq}-{rand}.bak
+    if len(parts) >= 5:
+        stamp = parts[1] + parts[2]
+        try:
+            seq = int(parts[3])
+        except ValueError:
+            seq = 0
+        return stamp, seq
+    try:
+        return time.strftime("%Y%m%d%H%M%S", time.localtime(path.stat().st_mtime)), 0
+    except OSError:
+        return "", 0
+
+
 def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
     """覆盖已有文件前保留旧版本，最多保留 version_keep 份。
 
@@ -130,15 +177,26 @@ def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
         keep = max(1, db.get_int_setting("version_keep", 10))
         target_dir = _version_dir((ctx or {}).get("group_id"), vpath)
         target_dir.mkdir(parents=True, exist_ok=True)
-        stem = _safe_name(os.path.basename(real_path))
+        tag = _version_tag((ctx or {}).get("group_id"), vpath)
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        target = target_dir / f".{stem}.{stamp}.{os.urandom(3).hex()}.bak"
-        shutil.copy2(real_path, target)
-        items = sorted(target_dir.glob(f".{stem}.*.bak"), key=lambda p: p.stat().st_mtime,
-                       reverse=True)
+        seq = _next_version_seq()
+        target = target_dir / f".{tag}-{stamp}-{seq:05d}-{os.urandom(3).hex()}.bak"
+        # 先写临时文件再原子改名：中断留下的半截文件不会被当成可用版本
+        tmp = target.with_name(target.name + ".part")
+        shutil.copy2(real_path, tmp)
+        os.replace(tmp, target)
+        items = sorted(target_dir.glob(f".{tag}-*.bak"), key=_snapshot_sort_key, reverse=True)
         for old in items[keep:]:
             try:
                 old.unlink()
+            except OSError:
+                pass
+        # 清理中断残留的分片文件（超过 1 小时仍未改名的视为孤儿）
+        cutoff = time.time() - 3600
+        for part in target_dir.glob(f".{tag}-*.bak.part"):
+            try:
+                if part.stat().st_mtime < cutoff:
+                    part.unlink()
             except OSError:
                 pass
         return True

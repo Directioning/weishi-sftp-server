@@ -64,7 +64,8 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     detail   TEXT NOT NULL DEFAULT '',
     success  INTEGER NOT NULL DEFAULT 1,
     prev_hash TEXT NOT NULL DEFAULT '',
-    row_hash  TEXT NOT NULL DEFAULT ''
+    row_hash  TEXT NOT NULL DEFAULT '',
+    event_uid TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS settings (
@@ -142,6 +143,9 @@ CREATE TABLE IF NOT EXISTS recycle_items (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
+-- 1.9.8：每条审计事件带唯一标识，补写与重启回读都按它去重，避免重复入库
+CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid
+    ON audit_logs(event_uid) WHERE event_uid <> '';
 CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(username);
 CREATE INDEX IF NOT EXISTS idx_storage_drive_time ON storage_samples(drive, sampled_at);
 CREATE INDEX IF NOT EXISTS idx_security_bans_scope ON security_bans(scope, until);
@@ -220,9 +224,13 @@ def init_db() -> dict[str, Any]:
         audit_cols = [row["name"] for row in
                       con.execute("PRAGMA table_info(audit_logs)").fetchall()]
         for col, ddl in (("prev_hash", "TEXT NOT NULL DEFAULT ''"),
-                         ("row_hash", "TEXT NOT NULL DEFAULT ''")):
+                         ("row_hash", "TEXT NOT NULL DEFAULT ''"),
+                         # 1.9.8：事件唯一标识，补写/重启回读按它去重
+                         ("event_uid", "TEXT NOT NULL DEFAULT ''")):
             if col not in audit_cols:
                 con.execute(f"ALTER TABLE audit_logs ADD COLUMN {col} {ddl}")
+        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid "
+                    "ON audit_logs(event_uid) WHERE event_uid <> ''")
         _backfill_audit_chain(con)
         con.execute(
             "UPDATE admins SET password_changed_at=COALESCE(password_changed_at, created_at, ?) "
@@ -253,6 +261,11 @@ def init_db() -> dict[str, Any]:
                 ("admin", hash_password(pwd), now_str(), now_str()),
             )
             info["created_admin"] = {"username": "admin", "password": pwd}
+    # 1.9.8：启动即回读上次异常期间落盘的审计事件（按 uid 去重，重复启动不重复入库）
+    try:
+        info["audit_recovered"] = recover_spilled_audit()
+    except Exception:  # noqa: BLE001 - 回读失败不能影响服务启动
+        log.exception("审计应急文件回读异常")
     return info
 
 
@@ -506,8 +519,19 @@ def _audit_hash(prev_hash: str, ts: str, event: str, username: str, ip: str,
 
 
 def _write_audit_row(con: sqlite3.Connection, event: str, username: str, ip: str,
-                     path: str, detail: str, success: int, ts: str | None = None) -> None:
+                     path: str, detail: str, success: int, ts: str | None = None,
+                     uid: str = "") -> bool:
+    """写一条审计；带 uid 时按 uid 去重（补写与重启回读可能重复尝试）。
+
+    返回 True 表示确实写入了新行，False 表示该 uid 已存在（跳过）。
+    """
     ts = ts or now_str()
+    uid = (uid or "").strip()
+    if uid:
+        exists = con.execute("SELECT 1 FROM audit_logs WHERE event_uid=? LIMIT 1",
+                             (uid,)).fetchone()
+        if exists:
+            return False
     last = con.execute(
         "SELECT row_hash FROM audit_logs WHERE row_hash<>'' ORDER BY id DESC LIMIT 1"
     ).fetchone()
@@ -515,9 +539,10 @@ def _write_audit_row(con: sqlite3.Connection, event: str, username: str, ip: str
     row_hash = _audit_hash(prev, ts, event, username, ip, path, detail, success)
     con.execute(
         "INSERT INTO audit_logs(ts, event, username, ip, path, detail, success, "
-        "prev_hash, row_hash) VALUES(?,?,?,?,?,?,?,?,?)",
-        (ts, event, username, ip, path, detail, success, prev, row_hash),
+        "prev_hash, row_hash, event_uid) VALUES(?,?,?,?,?,?,?,?,?,?)",
+        (ts, event, username, ip, path, detail, success, prev, row_hash, uid),
     )
+    return True
 
 
 def _backfill_audit_chain(con: sqlite3.Connection) -> None:
@@ -574,31 +599,134 @@ _AUDIT_FAIL_LAST = ""          # 最近一次失败原因（给管理台展示�
 _AUDIT_FAIL_LAST_TS = 0.0
 _AUDIT_SPILL_PATH = DB_PATH.parent / "audit_fail.log"
 _AUDIT_SPILL_MAX_BYTES = 8 * 1024 * 1024
+# 1.9.8：轮转保留多代，避免连续故障时后一段日志把待恢复事件覆盖掉
+_AUDIT_SPILL_KEEP = 5
+_AUDIT_SPILL_FAILED = 0        # 落盘本身失败的条数（不能计入“已保存”）
+_AUDIT_SPILL_ROTATIONS = 0     # 本进程触发轮转次数
+_AUDIT_RESTORED = 0            # 启动时从落盘文件回读入库条数
+_AUDIT_SPILL_FILES = [_AUDIT_SPILL_PATH] + [
+    _AUDIT_SPILL_PATH.with_name(f"audit_fail.log.{i}") for i in range(1, _AUDIT_SPILL_KEEP + 1)
+]
 
 
-def _spill_audit(record: dict[str, Any]) -> None:
-    """把审计事件追加到应急落盘文件；任何异常都不向上抛。"""
+def _new_event_uid() -> str:
+    """审计事件的稳定唯一标识：补写、重启回读、队列溢出都靠它去重。"""
+    import uuid
+    return uuid.uuid4().hex
+
+
+def _spill_audit(record: dict[str, Any]) -> bool:
+    """把审计事件追加到应急落盘文件；返回是否真的写成功。
+
+    1.9.8：写入失败不再当作成功——调用方（关停落盘、队列溢出）必须据此
+    决定是否计数，避免“报告已保存 N 条”但实际一条都没落盘。
+    """
+    global _AUDIT_SPILL_FAILED, _AUDIT_SPILL_ROTATIONS
     try:
         _AUDIT_SPILL_PATH.parent.mkdir(parents=True, exist_ok=True)
         try:
             if _AUDIT_SPILL_PATH.stat().st_size > _AUDIT_SPILL_MAX_BYTES:
-                backup = _AUDIT_SPILL_PATH.with_suffix(".log.1")
+                # 滚动：.4 -> .5，.3 -> .4 …… 最老的一份被丢弃前先留痕
+                with _AUDIT_FAIL_LOCK:
+                    _AUDIT_SPILL_ROTATIONS += 1
+                for index in range(_AUDIT_SPILL_KEEP - 1, 0, -1):
+                    src = _AUDIT_SPILL_PATH.with_name(f"audit_fail.log.{index}")
+                    dst = _AUDIT_SPILL_PATH.with_name(f"audit_fail.log.{index + 1}")
+                    if src.exists():
+                        if dst.exists():
+                            dst.unlink()
+                        src.rename(dst)
+                backup = _AUDIT_SPILL_PATH.with_name("audit_fail.log.1")
                 if backup.exists():
                     backup.unlink()
                 _AUDIT_SPILL_PATH.rename(backup)
+                log.error("审计应急文件超过 %s 字节，已轮转（保留 %s 代）",
+                          _AUDIT_SPILL_MAX_BYTES, _AUDIT_SPILL_KEEP)
         except OSError:
             pass
         with open(_AUDIT_SPILL_PATH, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return True
     except Exception:  # noqa: BLE001 - 兜底写入不能影响主流程
-        log.debug("审计应急落盘失败", exc_info=True)
+        with _AUDIT_FAIL_LOCK:
+            _AUDIT_SPILL_FAILED += 1
+            failed = _AUDIT_SPILL_FAILED
+        log.error("审计应急落盘失败（第 %s 次，path=%s）", failed, _AUDIT_SPILL_PATH,
+                  exc_info=True)
+        return False
+
+
+def _spill_file_list() -> list[Any]:
+    """当前存在的应急文件，最老的在前（回读按时间顺序更接近原顺序）。"""
+    files = [p for p in _AUDIT_SPILL_FILES if p.exists()]
+    return list(reversed(files))
+
+
+def recover_spilled_audit(limit: int = 20000) -> int:
+    """启动时把应急落盘文件里的事件回读进库，成功后删除已确认入库的文件。
+
+    1.9.8（对应审查意见 01）：以前只把失败事件写进文件就结束，重启后没人回读，
+    相当于“写进去了但永远不在审计里”。现在按 uid 去重补写，重复重启也不会重复入库。
+    """
+    global _AUDIT_RESTORED, _AUDIT_FAIL_RECOVERED
+    restored = 0
+    for path in _spill_file_list():
+        records: list[dict[str, Any]] = []
+        try:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        records.append(json.loads(line))
+                    except ValueError:
+                        continue
+                    if len(records) >= limit:
+                        break
+        except OSError as exc:
+            log.warning("读取审计应急文件失败 %s：%s", path, exc)
+            continue
+        if not records:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            continue
+        written = 0
+        try:
+            with connect() as con:
+                for record in records:
+                    try:
+                        if _write_audit_row(con, record.get("event", "audit_restore"),
+                                            record.get("username", ""), record.get("ip", ""),
+                                            record.get("path", ""), record.get("detail", ""),
+                                            1 if record.get("success", True) else 0,
+                                            ts=record.get("ts"), uid=record.get("uid", "")):
+                            written += 1
+                    except sqlite3.Error:
+                        raise
+            # 只有提交成功才删除文件：失败时保留，下次启动继续重试
+            path.unlink()
+        except (sqlite3.Error, OSError) as exc:
+            log.error("审计应急文件回读失败 %s：%s（文件保留，下次启动重试）", path, exc)
+            continue
+        restored += written
+    if restored:
+        with _AUDIT_FAIL_LOCK:
+            _AUDIT_RESTORED += restored
+            _AUDIT_FAIL_RECOVERED += restored
+        log.warning("已从应急落盘文件回读 %s 条审计入库", restored)
+    return restored
 
 
 def _record_audit_failure(event: str, username: str, ip: str, path: str,
-                          detail: str, success: bool, exc: Exception) -> None:
+                          detail: str, success: bool, exc: Exception,
+                          uid: str = "", ts: str = "") -> None:
     global _AUDIT_FAIL_TOTAL, _AUDIT_FAIL_LAST, _AUDIT_FAIL_LAST_TS
-    record = {"ts": now_str(), "event": event, "username": username, "ip": ip,
-              "path": path, "detail": detail, "success": bool(success)}
+    record = {"ts": ts or now_str(), "event": event, "username": username, "ip": ip,
+              "path": path, "detail": detail, "success": bool(success),
+              "uid": uid or _new_event_uid()}
     with _AUDIT_FAIL_LOCK:
         _AUDIT_FAIL_TOTAL += 1
         _AUDIT_FAIL_LAST = str(exc)[:200]
@@ -608,37 +736,82 @@ def _record_audit_failure(event: str, username: str, ip: str, path: str,
         else:
             log.error("审计补写缓冲已满(%s)，本条仅落盘不自动补写", _AUDIT_FAIL_BUFFER_MAX)
         total = _AUDIT_FAIL_TOTAL
-    _spill_audit(record)
+    spilled = _spill_audit(record)
     # 失败日志做节流，避免数据库长期异常时把日志刷爆
     if total <= 5 or total % 100 == 0:
-        log.error("审计写库失败 累计=%s 原因=%s（已写入 %s）",
-                  total, exc, _AUDIT_SPILL_PATH)
+        log.error("审计写库失败 累计=%s 原因=%s（应急文件 %s，落盘=%s）",
+                  total, exc, _AUDIT_SPILL_PATH, "成功" if spilled else "失败")
 
 
-def _retry_audit_failures_locked(con: sqlite3.Connection, limit: int = 50) -> int:
-    """把内存里待补写的事件按原顺序写回库；成功一条出队一条。"""
-    global _AUDIT_FAIL_RECOVERED
-    written = 0
-    while written < limit:
-        with _AUDIT_FAIL_LOCK:
-            if not _AUDIT_FAIL_BUFFER:
-                return written
-            record = _AUDIT_FAIL_BUFFER[0]
+def _retry_audit_failures_locked(con: sqlite3.Connection, limit: int = 50) -> list[dict[str, Any]]:
+    """把内存里待补写的事件写回库；只返回“已写入”的记录，不在此处出队。
+
+    1.9.8（对应审查意见 02）：以前一写入就 pop + 计数，但提交发生在 with 块退出时。
+    如果提交失败，事件已从缓冲移除、成功计数已加=数据丢失且状态虚高。
+    现在调用方必须在事务提交成功后再调 _ack_audit_failures()。
+    """
+    written: list[dict[str, Any]] = []
+    with _AUDIT_FAIL_LOCK:
+        batch = list(_AUDIT_FAIL_BUFFER[:limit])
+    for record in batch:
         try:
-            _write_audit_row(con, record["event"], record.get("username", ""),
-                             record.get("ip", ""), record.get("path", ""),
-                             record.get("detail", ""), 1 if record.get("success") else 0,
-                             ts=record.get("ts"))
+            _write_audit_row(con, record.get("event", "audit_retry"),
+                             record.get("username", ""), record.get("ip", ""),
+                             record.get("path", ""), record.get("detail", ""),
+                             1 if record.get("success") else 0,
+                             ts=record.get("ts"), uid=record.get("uid", ""))
         except sqlite3.Error:
             break  # 还没恢复，下次再试
-        with _AUDIT_FAIL_LOCK:
-            if _AUDIT_FAIL_BUFFER and _AUDIT_FAIL_BUFFER[0] is record:
-                _AUDIT_FAIL_BUFFER.pop(0)
-            _AUDIT_FAIL_RECOVERED += 1
-        written += 1
-    if written:
-        log.info("审计补写完成 %s 条", written)
+        written.append(record)
     return written
+
+
+def _ack_audit_failures(records: list[dict[str, Any]]) -> None:
+    """事务提交成功之后才把补写记录移出缓冲、累加成功计数。"""
+    global _AUDIT_FAIL_RECOVERED
+    if not records:
+        return
+    ids = {id(rec) for rec in records}
+    with _AUDIT_FAIL_LOCK:
+        remaining = [rec for rec in _AUDIT_FAIL_BUFFER if id(rec) not in ids]
+        _AUDIT_FAIL_BUFFER[:] = remaining
+        _AUDIT_FAIL_RECOVERED += len(records)
+        pending = len(remaining)
+    log.info("审计补写完成 %s 条（待补写剩余 %s 条）", len(records), pending)
+    # 已入库的事件从应急文件里剔除，避免健康状态长期“有未回读文件”而误报
+    _compact_spill({str(rec.get("uid") or "") for rec in records} - {""})
+
+
+def _compact_spill(remove_uids: set[str]) -> None:
+    """把已经确认入库的 uid 从应急文件里删掉；保留其余待恢复记录。"""
+    if not remove_uids:
+        return
+    for path in _AUDIT_SPILL_FILES:
+        if not path.exists():
+            continue
+        try:
+            kept: list[str] = []
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    text = line.strip()
+                    if not text:
+                        continue
+                    try:
+                        record = json.loads(text)
+                    except ValueError:
+                        continue
+                    if str(record.get("uid") or "") in remove_uids:
+                        continue
+                    kept.append(text)
+            if kept:
+                tmp = path.with_name(path.name + ".tmp")
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write("\n".join(kept) + "\n")
+                os.replace(tmp, path)
+            else:
+                path.unlink()
+        except OSError:
+            log.debug("压缩审计应急文件失败 %s", path, exc_info=True)
 
 
 def audit_health() -> dict[str, Any]:
@@ -649,11 +822,19 @@ def audit_health() -> dict[str, Any]:
         recovered = _AUDIT_FAIL_RECOVERED
         last = _AUDIT_FAIL_LAST
         last_ts = _AUDIT_FAIL_LAST_TS
+        spill_failed = _AUDIT_SPILL_FAILED
+        rotations = _AUDIT_SPILL_ROTATIONS
+        restored = _AUDIT_RESTORED
     spill_size = 0
-    try:
-        spill_size = _AUDIT_SPILL_PATH.stat().st_size
-    except OSError:
-        spill_size = 0
+    spill_files = []
+    for path in _AUDIT_SPILL_FILES:
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size > 0:
+            spill_files.append({"path": str(path), "size": size})
+            spill_size += size
     return {
         "fail_total": total,
         "pending": pending,
@@ -663,15 +844,24 @@ def audit_health() -> dict[str, Any]:
         "dropped": _audit_dropped,
         "spill_path": str(_AUDIT_SPILL_PATH),
         "spill_size": spill_size,
+        "spill_files": spill_files,
+        "spill_pending": len(spill_files),
+        "spill_failed": spill_failed,
+        "spill_rotations": rotations,
+        "restored_from_disk": restored,
         "last_error": last,
         "last_error_at": last_ts,
-        "healthy": pending == 0 and _audit_dropped == 0,
+        # 落盘本身失败 / 有未回读的应急文件，都说明审计没有真正落账
+        "healthy": (pending == 0 and _audit_dropped == 0 and spill_failed == 0
+                    and not spill_files),
     }
 
 
 def audit(event: str, username: str = "", ip: str = "", path: str = "",
-          detail: str = "", success: bool = True) -> None:
+          detail: str = "", success: bool = True, uid: str = "") -> None:
     global _AUDIT_SUPPRESS_LAST
+    uid = uid or _new_event_uid()
+    retried: list[dict[str, Any]] = []
     try:
         with _AUDIT_WRITE_LOCK:
             if _should_suppress_audit(event, detail):
@@ -685,12 +875,15 @@ def audit(event: str, username: str = "", ip: str = "", path: str = "",
             with connect() as con:
                 if time.time() - _AUDIT_SUPPRESS_LAST >= _AUDIT_SUPPRESS_WINDOW:
                     _flush_suppressed_locked(con)
-                _write_audit_row(con, event, username, ip, path, detail, 1 if success else 0)
-                _retry_audit_failures_locked(con)
+                _write_audit_row(con, event, username, ip, path, detail, 1 if success else 0,
+                                 uid=uid)
+                retried = _retry_audit_failures_locked(con)
+        # 1.9.8：只有事务真的提交成功后，才把补写记录出队并累加成功计数
+        _ack_audit_failures(retried)
     except sqlite3.Error as exc:
         # 1.9.4：审计写库失败不能再静默吞掉 —— 计入失败次数、写应急落盘文件、
-        # 并在下一次成功写入时按顺序补写进库。
-        _record_audit_failure(event, username, ip, path, detail, success, exc)
+        # 并在下一次成功写入时按顺序补写进库。1.9.8 起带 uid，重启后仍可回读去重。
+        _record_audit_failure(event, username, ip, path, detail, success, exc, uid=uid)
     # 告警采用旁路队列，不阻塞审计写入
     try:
         from . import alerts
@@ -753,9 +946,9 @@ def _audit_loop() -> None:
         try:
             if item is None:
                 return
-            enqueued, event, username, ip, path, detail, success = item
+            enqueued, event, username, ip, path, detail, success, uid = item
             started = time.perf_counter()
-            audit(event, username, ip, path, detail, success)
+            audit(event, username, ip, path, detail, success, uid=uid)
             elapsed = time.perf_counter() - started
             waited = time.perf_counter() - enqueued
             if waited >= 2 or elapsed >= 2:
@@ -784,7 +977,8 @@ def audit_async(event: str, username: str = "", ip: str = "", path: str = "",
     """把审计写入放到后台线程，避免磁盘/数据库慢时阻塞 SFTP 请求线程。"""
     global _audit_dropped
     _ensure_audit_thread()
-    item = (time.perf_counter(), event, username, ip, path, detail, success)
+    uid = _new_event_uid()
+    item = (time.perf_counter(), event, username, ip, path, detail, success, uid)
     try:
         _audit_queue.put_nowait(item)
     except queue.Full:
@@ -792,12 +986,12 @@ def audit_async(event: str, username: str = "", ip: str = "", path: str = "",
         with _AUDIT_FAIL_LOCK:
             _audit_dropped += 1
             dropped = _audit_dropped
-        _spill_audit({"ts": now_str(), "event": event, "username": username, "ip": ip,
-                      "path": path, "detail": detail, "success": bool(success),
-                      "reason": "queue_full"})
+        spilled = _spill_audit({"ts": now_str(), "event": event, "username": username, "ip": ip,
+                                "path": path, "detail": detail, "success": bool(success),
+                                "uid": uid, "reason": "queue_full"})
         if dropped <= 5 or dropped % 100 == 0:
-            log.error("审计队列已满(%s)，事件转为落盘，累计丢弃入队 %s 条",
-                      AUDIT_QUEUE_MAX, dropped)
+            log.error("审计队列已满(%s)，事件转为落盘（%s），累计丢弃入队 %s 条",
+                      AUDIT_QUEUE_MAX, "成功" if spilled else "失败", dropped)
 
 
 def flush_audit(timeout: float = 10.0) -> bool:
@@ -809,8 +1003,9 @@ def flush_audit(timeout: float = 10.0) -> bool:
 
 
 def drain_audit_to_disk() -> int:
-    """关停收尾：把队列里没来得及写库的事件落盘，返回落盘条数。"""
+    """关停收尾：把队列里没来得及写库的事件落盘，返回**确实写成功**的条数。"""
     count = 0
+    failed = 0
     while True:
         try:
             item = _audit_queue.get_nowait()
@@ -819,27 +1014,31 @@ def drain_audit_to_disk() -> int:
         try:
             if item is None:
                 continue
-            _enqueued, event, username, ip, path, detail, success = item
-            _spill_audit({"ts": now_str(), "event": event, "username": username, "ip": ip,
-                          "path": path, "detail": detail, "success": bool(success),
-                          "reason": "shutdown"})
-            count += 1
+            _enqueued, event, username, ip, path, detail, success, uid = item
+            if _spill_audit({"ts": now_str(), "event": event, "username": username, "ip": ip,
+                             "path": path, "detail": detail, "success": bool(success),
+                             "uid": uid, "reason": "shutdown"}):
+                count += 1
+            else:
+                failed += 1
         except Exception:  # noqa: BLE001
-            log.debug("关停落盘单条失败", exc_info=True)
+            failed += 1
+            log.error("关停落盘单条失败", exc_info=True)
         finally:
             try:
                 _audit_queue.task_done()
             except ValueError:
                 pass
-    if count:
-        log.warning("关停时审计队列未清空，已落盘 %s 条到 %s", count, _AUDIT_SPILL_PATH)
+    if count or failed:
+        log.warning("关停时审计队列未清空：成功落盘 %s 条、失败 %s 条（%s）",
+                    count, failed, _AUDIT_SPILL_PATH)
     return count
 
 
 def reset_audit_stats_for_tests() -> None:
     """测试辅助：清空失败计数与缓冲。"""
     global _AUDIT_FAIL_TOTAL, _AUDIT_FAIL_RECOVERED, _AUDIT_FAIL_LAST, _AUDIT_FAIL_LAST_TS
-    global _audit_dropped
+    global _audit_dropped, _AUDIT_SPILL_FAILED, _AUDIT_SPILL_ROTATIONS, _AUDIT_RESTORED
     with _AUDIT_FAIL_LOCK:
         _AUDIT_FAIL_BUFFER.clear()
         _AUDIT_FAIL_TOTAL = 0
@@ -847,6 +1046,9 @@ def reset_audit_stats_for_tests() -> None:
         _AUDIT_FAIL_LAST = ""
         _AUDIT_FAIL_LAST_TS = 0.0
         _audit_dropped = 0
+        _AUDIT_SPILL_FAILED = 0
+        _AUDIT_SPILL_ROTATIONS = 0
+        _AUDIT_RESTORED = 0
 
 
 def _log_where(event: str = "", username: str = "", only_failed: bool = False,

@@ -213,9 +213,14 @@ class Runtime:
                 return "低空间：" + "，".join(f"{i['label']} {i['free_text']}" for i in low)
             return "磁盘空间正常"
 
+        def recover_audit() -> str:
+            # 1.9.8：数据库恢复后把应急落盘文件里的事件回读入库（按 uid 去重）
+            restored = db.recover_spilled_audit()
+            return f"回读 {restored} 条应急审计" if restored else "无需回读"
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
-                ("check_disk", check_disk)]
+                ("check_disk", check_disk), ("recover_audit", recover_audit)]
 
     def maintenance_status(self) -> dict[str, Any]:
         try:

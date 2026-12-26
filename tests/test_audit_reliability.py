@@ -104,7 +104,8 @@ def case_queue_bounded():
     time.sleep(0.2)
     import queue as queue_mod
     db._audit_queue = queue_mod.Queue(maxsize=1)
-    db._audit_queue.put_nowait((time.perf_counter(), "filler", "", "", "", "", True))
+    db._audit_queue.put_nowait((time.perf_counter(), "filler", "", "", "", "", True,
+                                "filler-uid"))
     check("队列已满", db._audit_queue.full() is True)
 
     before = db.audit_health()["dropped"]
@@ -119,27 +120,98 @@ def case_queue_bounded():
 
 
 def case_shutdown_drain():
-    print("\n[3] 关停收尾：未写完的队列落盘")
+    print("\n[3] 关停收尾：未写完的队列确实落盘（1.9.8 起判据不再是恒真）")
+    import queue as queue_mod
     db.reset_audit_stats_for_tests()
+    # 换成一个没人消费的队列，保证两条事件一定还在队列里，测的就是落盘本身
+    db._audit_queue = queue_mod.Queue(maxsize=10)
     db.audit_async("test_shutdown_1", username="tester", detail="关停前事件1")
     db.audit_async("test_shutdown_2", username="tester", detail="关停前事件2")
+    check("关停前队列里确实有 2 条", db._audit_queue.qsize() == 2, db._audit_queue.qsize())
+
     spilled = db.drain_audit_to_disk()
-    check("落盘条数 > 0", spilled >= 0, spilled)
+    check("落盘条数恰为 2", spilled == 2, spilled)
     check("队列已空", db._audit_queue.empty() is True)
     check("flush 返回 True", db.flush_audit(timeout=2) is True)
+
     health = db.audit_health()
-    if spilled:
-        spill = read_spill(health["spill_path"])
-        check("落盘原因标记为 shutdown",
-              any(r.get("reason") == "shutdown" for r in spill),
-              [r.get("reason") for r in spill[-5:]])
+    spill = [r for r in read_spill(health["spill_path"]) if r.get("reason") == "shutdown"]
+    events = sorted(r.get("event") for r in spill)
+    check("应急文件里恰有 2 条 shutdown 记录", len(spill) == 2, events)
+    check("事件内容对得上", events == ["test_shutdown_1", "test_shutdown_2"], events)
+    check("关停落盘记录带唯一标识", all(r.get("uid") for r in spill),
+          [r.get("uid") for r in spill])
+    check("有未回读应急文件时标记不健康", health["healthy"] is False, health)
+    check("spill_pending 反映文件份数", health["spill_pending"] >= 1, health["spill_pending"])
+
+    # 1.9.8（审查意见 01）：重启相当于重新跑一次回读，事件必须真的进库，且不重复
+    restored = db.recover_spilled_audit()
+    check("回读入库至少 2 条", restored >= 2, restored)
+    with db.connect() as con:
+        rows = con.execute(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE event IN "
+            "('test_shutdown_1','test_shutdown_2')").fetchone()
+    check("库里正好 2 条", rows["c"] == 2, rows["c"])
+    check("再回读一次不重复入库", db.recover_spilled_audit() == 0)
+    with db.connect() as con:
+        rows = con.execute(
+            "SELECT COUNT(*) AS c FROM audit_logs WHERE event IN "
+            "('test_shutdown_1','test_shutdown_2')").fetchone()
+    check("重复回读后仍是 2 条", rows["c"] == 2, rows["c"])
+    health = db.audit_health()
+    check("回读完成后恢复健康", health["healthy"] is True, health)
+    check("审计链仍然有效", db.verify_audit_chain()["ok"] is True, db.verify_audit_chain())
+
+
+def case_spill_write_failure():
+    print("\n[4] 应急落盘失败不得计为成功（1.9.8 / 审查意见 05）")
+    import queue as queue_mod
+    from pathlib import Path
+    db.reset_audit_stats_for_tests()
+    db._audit_queue = queue_mod.Queue(maxsize=10)
+    db.audit_async("test_spill_fail", username="tester", detail="落盘必然失败的事件")
+    real_path = db._AUDIT_SPILL_PATH
+    # 把应急文件路径指向一个不存在的盘符，制造确定性的写入失败
+    db._AUDIT_SPILL_PATH = Path("Z:/weishi-no-such-dir/audit_fail.log")
+    try:
+        spilled = db.drain_audit_to_disk()
+        health = db.audit_health()
+        check("落盘失败时不虚报条数", spilled == 0, spilled)
+        check("落盘失败被单独计数", health["spill_failed"] >= 1, health["spill_failed"])
+        check("落盘失败时标记不健康", health["healthy"] is False, health)
+    finally:
+        db._AUDIT_SPILL_PATH = real_path
+
+
+def case_rotation_keeps_generations():
+    print("\n[5] 应急文件轮转保留多代，不覆盖待恢复记录（1.9.8 / 审查意见 06）")
+    db.reset_audit_stats_for_tests()
+    old_max = db._AUDIT_SPILL_MAX_BYTES
+    db._AUDIT_SPILL_MAX_BYTES = 1  # 每条都会触发一次轮转
+    try:
+        for index in range(3):
+            db._spill_audit({"ts": "2026-01-01 00:00:0%d" % index, "event": "rot_%d" % index,
+                             "username": "t", "ip": "", "path": "", "detail": "",
+                             "success": True, "uid": "rot-uid-%d" % index})
+    finally:
+        db._AUDIT_SPILL_MAX_BYTES = old_max
+    files = [p for p in db._AUDIT_SPILL_FILES if p.exists()]
+    check("轮转后仍保留多代文件", len(files) >= 2, [p.name for p in files])
+    restored = db.recover_spilled_audit()
+    check("多代文件里的事件都能回读", restored >= 2, restored)
+    with db.connect() as con:
+        rows = con.execute("SELECT COUNT(*) AS c FROM audit_logs WHERE event LIKE 'rot\\_%' "
+                           "ESCAPE '\\'").fetchone()
+    check("回读后库里能看到轮转前的事件", rows["c"] >= 2, rows["c"])
 
 
 def main():
-    print("== 1.9.4 审计可靠性测试 ==")
+    print("== 1.9.4 / 1.9.8 审计可靠性测试 ==")
     case_fail_visible()
     case_queue_bounded()
     case_shutdown_drain()
+    case_spill_write_failure()
+    case_rotation_keeps_generations()
     print("\n结果：%s" % ("全部通过" if not FAILS else "失败 %d 项：%s" % (len(FAILS), FAILS)))
     return 1 if FAILS else 0
 

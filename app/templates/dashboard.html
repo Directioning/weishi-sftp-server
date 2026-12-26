@@ -24,8 +24,13 @@
   <strong>审计日志写库异常</strong>：累计失败 {{ stats.audit_health.fail_total }} 次，
   待补写 {{ stats.audit_health.pending }} 条，队列积压 {{ stats.audit_health.queue_depth }}/{{ stats.audit_health.queue_max }}，
   转为落盘 {{ stats.audit_health.dropped }} 条{% if stats.audit_health.recovered %}，已成功补写 {{ stats.audit_health.recovered }} 条{% endif %}。
+  {% if stats.audit_health.spill_failed %}<br>应急文件写入失败 {{ stats.audit_health.spill_failed }} 条（磁盘可能已满或不可写）。{% endif %}
+  {% if stats.audit_health.spill_pending %}<br>尚有 {{ stats.audit_health.spill_pending }} 份应急文件未回读
+    （共 {{ stats.audit_health.spill_size }} 字节），数据库恢复正常后会自动回读入库。
+    {% if stats.audit_health.restored_from_disk %}本次运行已回读 {{ stats.audit_health.restored_from_disk }} 条。{% endif %}
+  {% endif %}
   {% if stats.audit_health.last_error %}<br>最近一次原因：{{ stats.audit_health.last_error }}。{% endif %}
-  应急记录在 <code>{{ stats.audit_health.spill_path }}</code>，数据库恢复后会自动补写，也可按该文件人工回收。
+  应急记录在 <code>{{ stats.audit_health.spill_path }}</code>（最多保留 5 代轮转），按事件唯一标识去重回读，重复启动不会重复入库。
 </div>
 {% endif %}
 

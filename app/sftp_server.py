@@ -237,11 +237,16 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return True
         return False
 
-    def _quota_exceeded(self) -> bool:
+    def _quota_exceeded(self, pending: int = 0) -> bool:
+        """1.9.8：改用三态配额判定，扫描未完成时不再直接把“没超”当结论。"""
         quota_mb = int(self.ctx.get("quota_mb") or 0)
         if quota_mb <= 0:
             return False
-        return storage.over_quota(self._root(), quota_mb)[0]
+        info = storage.check_quota(self._root(), quota_mb, pending_bytes=pending)
+        if info["state"] == "counting":
+            log.info("配额统计未完成（SFTP user=%s root=%s 已知=%s 字节），先用保守判定",
+                     self.ctx.get("username"), self._root(), info["used"])
+        return bool(info["over"])
 
     def _note_destructive(self, action: str, vpath: str) -> None:
         """同一账号短时间内大量删除/改名/覆盖时，写一条批量告警，便于对接监控。"""

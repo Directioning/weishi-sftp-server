@@ -37,6 +37,16 @@ db.create_user("backup_sync", hash_password("DemoPass123"), g2, "inherit", 2, 1,
                "备份同步专用", deny_delete=1, deny_rename=1, deny_overwrite=1, allow_sftp=1)
 db.create_user("audit_viewer", hash_password("DemoPass123"), g1, "custom", 1, 1, "192.168.1.0/24", 2,
                "只读审计账号")
+# 1.9.7：演示有效期与分别限速（客户账号限速取、内部账号不限速）
+import datetime as _dt  # noqa: E402
+from app import accounts as _accounts  # noqa: E402
+_soon = (_dt.datetime.now() + _dt.timedelta(days=2)).strftime(_accounts.EXPIRE_FORMAT)
+_expired = (_dt.datetime.now() - _dt.timedelta(days=1)).strftime(_accounts.EXPIRE_FORMAT)
+db.create_user("cust_hongguo", hash_password("DemoPass123"), g1, "inherit", 1, 1, "", 2,
+               "红果外包，仅下载对账单，到期自动失效", expires_at=_soon,
+               upload_kbps=512, download_kbps=4096)
+db.create_user("tmp122601", hash_password("DemoPass123"), g2, "inherit", 2, 1, "", 1,
+               "7 天临时账号", expires_at=_expired)
 
 for ev, user, ip, path, detail in [
     ("login_ok", "finance_li", "192.168.1.52", "", "SFTP 登录成功"),
@@ -107,8 +117,13 @@ class FakeMaintenanceRuntime:
                                 "last_result": "已备份 WeishiFTP-backup-20261226-030005.wftpbackup"
                                                "（1,842,113 字节）",
                                 "last_error": "", "failures": 0},
+                "expire_accounts": {"last_run": "2026-12-26 23:00:04", "duration_ms": 6,
+                                    "last_result": "禁用 1 个到期账号（tmp122601）",
+                                    "last_error": "", "failures": 0},
                 "check_disk": {"last_run": "2026-12-26 23:00:04", "duration_ms": 9,
                                "last_result": "磁盘空间正常", "last_error": "", "failures": 0},
+                "recover_audit": {"last_run": "2026-12-26 23:00:04", "duration_ms": 4,
+                                  "last_result": "无需回读", "last_error": "", "failures": 0},
             },
             "healthy": True,
         }
@@ -170,10 +185,41 @@ with c.session_transaction() as sess:
     token = sess.get("_csrf")
 c.post("/login", data={"username": "admin", "password": "AdminPass12345", "_csrf": token})
 
+# 1.9.7：演示实时传输（一个限速下载 + 一个不限速上传），总览页「实时传输」卡片有内容
+from app import transfers  # noqa: E402
+transfers.reset_for_tests()
+t1 = transfers.start("cust_hongguo", "192.168.1.52", "SFTP",
+                     r"\财务共享\2026\11月对账单.xlsx", "download",
+                     total=48 * 1024 * 1024, limit_kbps=4096)
+transfers.update(t1, 18 * 1024 * 1024)
+t2 = transfers.start("backup_sync", "192.168.1.60", "FTP",
+                     r"\每日增量\db_20261226.bak", "upload",
+                     total=2 * 1024 ** 3, limit_kbps=0)
+transfers.update(t2, 640 * 1024 * 1024)
+t3 = transfers.start("finance_li", "192.168.1.47", "SFTP",
+                     r"\财务共享\2026\凭证目录.zip", "upload", total=12 * 1024 * 1024,
+                     limit_kbps=2048)
+transfers.update(t3, 9 * 1024 * 1024)
+import time as _t2  # noqa: E402
+_t2.sleep(0.4)
+transfers.update(t1, 4 * 1024 * 1024)
+transfers.update(t2, 96 * 1024 * 1024)
+transfers.update(t3, 1024 * 1024)
+
 for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "settings"),
                    ("/logs", "logs"), ("/users", "users"),
                    ("/backup", "backup"), ("/admins", "admins")]:
     grab(path, name)
+
+# 单独出一张「临时账号」卡片（1.9.7 新增），供 README 做局部截图
+_html_users = (OUT / "users.html").read_text(encoding="utf-8")
+_only_temp = (
+    '<style>main .card:not(#temp-account), main .page-head,'
+    ' main .card:has(.users-table){ display: none !important; }</style></head>'
+)
+(OUT / "users-temp.html").write_text(
+    _html_users.replace("</head>", _only_temp), encoding="utf-8")
+print("saved users-temp")
 
 # 单独出一张「接入控制（来源地域与连接记录）」卡片，供 README 做局部截图
 html = (OUT / "settings.html").read_text(encoding="utf-8")

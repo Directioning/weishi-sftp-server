@@ -101,11 +101,58 @@ def used_bytes(root: str) -> int:
 
 
 def over_quota(root: str, quota_mb: int) -> tuple[bool, int]:
-    """返回 (是否超配额, 当前用量字节)。quota_mb<=0 表示不限。"""
-    if int(quota_mb or 0) <= 0:
-        return False, 0
-    used = used_bytes(root)
-    return used >= int(quota_mb) * 1024 * 1024, used
+    """返回 (是否超配额, 当前用量字节)。quota_mb<=0 表示不限。
+
+    1.9.8：判定不再只看一个布尔值——扫描未完成（用量偏小）时不能当成“没超”，
+    具体状态见 :func:`check_quota`。这里保留旧接口给老调用方，内部走同一套判定。
+    """
+    info = check_quota(root, quota_mb)
+    return info["over"], info["used"]
+
+
+# 扫描未完成时最多等这么久，等后台补全结果再判定；超时则按“已知量 + 保守标记”处理
+QUOTA_WAIT = 2.0
+# 已知量未超、但统计尚未完成时，为“新数据可能把余量吃掉”预留的比例
+QUOTA_HEADROOM = 0.02
+
+
+def check_quota(root: str, quota_mb: int, pending_bytes: int = 0,
+                wait: float = QUOTA_WAIT) -> dict:
+    """配额三态判定，SFTP / FTP / 管理台统一走这里。
+
+    state:
+      - ``unlimited``：未设配额；
+      - ``ok``：统计已完成且未超额；
+      - ``over``：已超额（会被拒绝写入）；
+      - ``counting``：扫描超时/后台补全中，已知量未超额。此时放行，但按预留量
+        保守判断：已知量已接近上限时按超额处理，避免统计滞后时被写爆。
+    """
+    quota = int(quota_mb or 0)
+    pending = max(0, int(pending_bytes or 0))
+    if quota <= 0:
+        return {"state": "unlimited", "over": False, "used": 0, "pending": pending,
+                "quota": 0, "limit": 0, "complete": True, "scanning": False}
+    root = str(root or "")
+    entry = usage(root)
+    deadline = time.perf_counter() + max(0.0, wait)
+    while not entry.get("complete", True) and time.perf_counter() < deadline:
+        time.sleep(0.1)
+        entry = usage(root)
+    complete = bool(entry.get("complete", True))
+    used = int(entry.get("bytes") or 0) + pending
+    limit = quota * 1024 * 1024
+    if used >= limit:
+        state = "over"
+    elif not complete and used >= limit * (1 - QUOTA_HEADROOM):
+        # 统计没扫完但已知量已经贴近上限：宁可按超额处理，也不要写超
+        state = "over"
+    elif not complete:
+        state = "counting"
+    else:
+        state = "ok"
+    return {"state": state, "over": state == "over", "used": used, "pending": pending,
+            "quota": quota, "limit": limit, "complete": complete,
+            "scanning": bool(entry.get("scanning"))}
 
 
 def invalidate(root: str = "") -> None:

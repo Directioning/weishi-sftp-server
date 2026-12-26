@@ -104,6 +104,9 @@ jobs:
       # 1.9.7 新增：账号有效期自动禁用、一键临时账号、上下行分别限速、实时传输列表
       - name: Account expiry / temp account / throttle / live transfers (102)
         run: python tests/test_197_users.py
+      # 1.9.8 新增：审计应急回读与提交后确认、配额三态、版本快照保留顺序
+      - name: Audit recovery / quota tri-state / version retention (37)
+        run: python tests/test_reliability_198.py
 
   package:
     name: Build exe

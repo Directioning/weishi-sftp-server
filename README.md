@@ -5,20 +5,20 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.7-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.8-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-681%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-735%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.7-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.8-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（39 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.7.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（41 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.8.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -86,6 +86,7 @@
 - **审计导出与归档流式化**（1.9.5）：日志导出不再只导前 5000 条，按 id 游标流式输出筛选后的全部记录，边下边存、文件名带条数；归档改后台线程流式写 gzip，支持按日期范围、按行数分卷（`*.part01of06.csv.gz`），每个文件附带 `.sha256` 旁文件，页面实时显示「已归档 X / Y 条」；日志页翻页改为游标定位，深翻页不变慢，且翻页保留全部筛选条件
 - **服务稳定性与自动备份**（1.9.6）：后台维护从「裸线程睡 1 小时」换成可停止、可观测的调度器，回收站清理 / 日志保留 / 自动备份 / 磁盘检查四个任务各自记录上次运行时间、耗时、结果与错误，总览页直接看，连续失败 3 轮回显红色告警，关停时秒级退出不再挂住；新增磁盘低空间保护，写入前按目标磁盘剩余空间判断，低于设定阈值（默认 2048 MB）直接拒绝并说明原因，避免写到一半磁盘满把文件写坏；新增每日自动备份，到点由维护线程把数据库、配置与必要密钥打成备份包落在数据目录 `backups\`，默认保留 7 份、自动清理最旧的，成功失败都写审计，也可在设置页一键立即执行；管理台 HTTPS 收紧到仅允许 TLS 1.2 及以上、关闭压缩与不安全重协商，并在设置页展示证书到期日与剩余天数
 - **用户管理、限速与实时传输**（1.9.7）：账号可设有效期，到期后无法登录并由后台维护自动禁用、写审计；账号页可一键生成 1 / 7 / 30 / 90 天临时账号，用户名密码自动生成、只显示一次；上传与下载可分别限速（KB/s），SFTP 与 FTP 都按块节流；总览新增「实时传输」卡片，按 2 秒轮询显示正在传输的文件、进度、速度、预计剩余与限速值
+- **审计与配额可靠性**（1.9.8）：写库失败的审计事件现在会在启动时按事件唯一标识回读入库，重复启动不会重复入库；补写改成「提交成功才算成功」，事务失败不再丢事件；应急落盘失败单独计数、不再虚报已保存，轮转保留 5 代；配额判定改为三态（已超额 / 统计中 / 完成），扫描未完成时不再一律放行，SFTP 与 FTP 结论一致；版本快照按创建时间保留，同组内前缀相同的文件名各自留档
 - **审计可靠写入**（1.9.4）：写库失败不再静默——总览红条显示失败次数、待补写条数与队列积压，同时落盘 `audit_fail.log`，库恢复后自动按顺序补写；后台队列有上限（5000 条），溢出转落盘而不是无限吃内存；关停时先停连接、再清队列，没写完的落盘并计数
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
@@ -157,7 +158,7 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.7.exe`，右键以管理员身份运行
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.8.exe`，右键以管理员身份运行
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**
@@ -252,7 +253,7 @@ weishi-sftp-server/
 │   ├── data/cn_ip_list.txt  # 中国大陆 IPv4 段（离线数据）
 │   ├── static/              # 样式与前端脚本
 │   └── templates/           # Jinja2 页面
-├── tests/                   # 681 项自动化测试（21 个脚本，与 CI 同口径）
+├── tests/                   # 735 项自动化测试（21 个脚本，与 CI 同口径）
 ├── tools/                   # 打包、品牌替换、服务加固、预览生成
 ├── docs/                    # 使用说明书与截图
 ├── build.spec               # PyInstaller 打包脚本
@@ -410,7 +411,7 @@ python tests\test_branding.py        # 13 项  品牌自定义
 python tests\test_geo.py             # 39 项  地域过滤与连接降噪
 ```
 
-当前基线：**681 项全部通过**。CI 在 Windows + Python 3.8 上跑完整套件（见 `.github/workflows/ci.yml`）。
+当前基线：**735 项全部通过**。CI 在 Windows + Python 3.8 上跑完整套件（见 `.github/workflows/ci.yml`）。
 
 ## 构建安装包
 
@@ -446,7 +447,7 @@ python -m PyInstaller --noconfirm build.spec
 
 欢迎 Issue 与 PR。提交前请：
 
-1. 跑一遍 `tests\` 下的全部套件，保持 681 项通过
+1. 跑一遍 `tests\` 下的全部套件，保持 735 项通过
 2. 新增功能附带对应测试
 3. 遵循现有代码风格（纯标准库 + 上述依赖，不引入新的 Web 框架）
 4. 不要在提交中包含任何真实 IP、密钥、生产数据目录

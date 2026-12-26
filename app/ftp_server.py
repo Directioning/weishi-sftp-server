@@ -204,12 +204,17 @@ class _VirtualFS(AbstractedFS):
         except Exception:
             return "/"
 
-    def _quota_full(self) -> bool:
+    def _quota_full(self, pending: int = 0) -> bool:
         # 1.9.4：与 SFTP 共用 app/storage 的用量缓存，不再各算一套
+        # 1.9.8：改用三态判定，扫描未完成时按保守口径处理（与 SFTP 结论一致）
         quota_mb = int(self.ctx.get("quota_mb") or 0)
         if quota_mb <= 0:
             return False
-        return storage.over_quota(self.root, quota_mb)[0]
+        info = storage.check_quota(self.root, quota_mb, pending_bytes=pending)
+        if info["state"] == "counting":
+            log.info("配额统计未完成（FTP user=%s root=%s 已知=%s 字节），先用保守判定",
+                     self.ctx.get("username"), self.root, info["used"])
+        return bool(info["over"])
 
     # -------------------------------------------------- 目录
     def listdir(self, path):
