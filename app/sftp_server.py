@@ -16,7 +16,7 @@ from typing import Any
 import paramiko
 
 from . import database as db
-from . import accounts, diskguard, geo, limits, netlog, pending, policy, storage, transfers
+from . import accounts, diskguard, geo, limits, mounts, netlog, pending, policy, storage, transfers
 from .config import HOST_KEY_PATH
 from .security import (
     PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE, AdmissionGuard, contains_traversal,
@@ -265,17 +265,48 @@ class SFTPInterface(paramiko.SFTPServerInterface):
         return self.ctx.get("root", "")
 
     def _resolve(self, path: str, need_write: bool = False) -> tuple[str, str]:
-        """返回 (虚拟路径, 本地绝对路径)；越界或非法抛 PermissionError。"""
+        """返回 (虚拟路径, 本地绝对路径)；越界或非法抛 PermissionError。
+
+        1.9.15（审查意见 #33）：先按账号的「额外授权目录」分派——
+        `/` 落到账号组根目录，`/<挂载名>/...` 落到对应挂载目录。
+        """
         if contains_traversal(path):
             raise PermissionError("路径包含越界字符")
         vpath = normalize_virtual_path(path)
-        root = self._root()
-        if not root or not os.path.isdir(root):
+        primary = self._root()
+        if not primary or not os.path.isdir(primary):
             raise PermissionError("账号组根目录不可用")
-        target = os.path.join(root, vpath.lstrip("/"))
+        mount, rest = mounts.split(vpath, self._mounts())
+        if mount is not None:
+            if not mount["available"]:
+                raise PermissionError("挂载目录不存在或不可访问：%s" % mount["path"])
+            root = mount["path"]
+        else:
+            root, rest = primary, vpath
+        target = os.path.join(root, rest.lstrip("/")) if rest.strip("/") else root
         if not _inside(target, root):
             raise PermissionError("路径越出允许目录")
         return vpath, target
+
+    def _mounts(self) -> list[dict]:
+        return self.ctx.get("mounts") or []
+
+    def _is_mount_point(self, vpath: str) -> bool:
+        mount, rest = mounts.split(vpath, self._mounts())
+        return mount is not None and not rest.strip("/")
+
+    def _target_root(self, real: str) -> str:
+        """真实路径所属的根（主目录或某个挂载目录），用于磁盘与用量判断。"""
+        candidates = []
+        primary = self._root()
+        if _inside(real, primary):
+            candidates.append(primary)
+        for mount in self._mounts():
+            if _inside(real, mount["path"]):
+                candidates.append(mount["path"])
+        if not candidates:
+            return primary
+        return max(candidates, key=len)
 
     def _deny(self, vpath: str, detail: str, need: str = "") -> int:
         _audit("deny", self.ctx, vpath, detail, ok=False)
@@ -358,6 +389,20 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return self._deny(vpath, "操作系统拒绝读取该目录", "读")
         except OSError:
             return paramiko.SFTP_FAILURE
+        # 1.9.15（#33）：根目录里补上挂载点，客户端看到的是统一的一棵树
+        present = {attr.filename for attr in out if getattr(attr, "filename", "")}
+        for mount in mounts.children(vpath, self._mounts()):
+            if mount["name"] in present:
+                continue
+            attr = paramiko.SFTPAttributes()
+            attr.filename = mount["name"]
+            try:
+                st = os.stat(mount["path"])
+                attr.from_stat(st)
+            except OSError:
+                attr.st_mode = 0o040755
+            attr.filename = mount["name"]
+            out.append(attr)
         self.touch()
         return out
 
@@ -424,7 +469,7 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return self._deny(vpath, "账号组空间配额已满", "写")
         if write_intent:
             # 1.9.6：磁盘真的满了再写会把文件写坏、数据库也写不进去，直接拒绝
-            allowed, why = diskguard.check_write(self._root())
+            allowed, why = diskguard.check_write(self._target_root(real))
             if not allowed:
                 return self._deny(vpath, why, "写")
 
@@ -480,6 +525,8 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return self._deny(path, str(exc), "删")
         if not has_perm(self.perms, PERM_DELETE):
             return self._deny(vpath, "无删除权限", "删")
+        if self._is_mount_point(vpath):
+            return self._deny(vpath, "这是额外授权目录的挂载点，请在管理台解除挂载", "删")
         if int(self.ctx.get("deny_delete") or 0):
             self._note_destructive("删除", vpath)
             return self._deny(vpath, "账号策略禁止删除文件", "删")
@@ -518,6 +565,8 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return self._deny(oldpath, str(exc), "写+删")
         if not (has_perm(self.perms, PERM_WRITE) and has_perm(self.perms, PERM_DELETE)):
             return self._deny(vold, "重命名需要同时具备写、删权限", "写+删")
+        if self._is_mount_point(vold) or self._is_mount_point(vnew):
+            return self._deny(vold, "额外授权目录的挂载点不能重命名，请在管理台调整", "写+删")
         if int(self.ctx.get("deny_delete") or 0):
             self._note_destructive("重命名", vold)
             return self._deny(vold, "账号策略禁止删除/重命名（重命名会移除原文件）", "删")
@@ -739,6 +788,8 @@ class SSHServer(paramiko.ServerInterface):
             # 1.9.7：按账号配置的上传/下载限速（KB/s，0 不限）
             "upload_kbps": int(user.get("upload_kbps") or 0),
             "download_kbps": int(user.get("download_kbps") or 0),
+            # 1.9.15（审查意见 #33）：账号的额外授权目录，挂在 /<挂载名>
+            "mounts": mounts.as_mounts(mounts.list_for_user(int(user.get("id") or 0))),
         }
         self.app.guard.record_success(ip, username)
         db.touch_login(username)

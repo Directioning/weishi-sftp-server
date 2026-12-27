@@ -61,6 +61,11 @@ db.save_perm_template("仅上传归档", perm_mode="custom", permissions=1,
                       max_sessions=1, upload_kbps=2048, download_kbps=0,
                       note="服务端归档：只开 SFTP，上行限 1 MB/s，不允许覆盖同名文件")
 
+# 1.9.15：演示「一个账号访问多个目录」（纯演示目录，路径最终会替换成产品默认安装路径）
+root_extra = TMP / "SFTP" / "工程图纸"
+root_extra.mkdir(parents=True, exist_ok=True)
+(root_extra / "2026").mkdir(parents=True, exist_ok=True)
+db.add_user_root(1, "工程图纸", str(root_extra))
 # 1.9.12：演示流量统计（近 30 天，数值固定，页面显示才稳定；纯演示数据）
 import random as _random  # noqa: E402
 
@@ -272,7 +277,7 @@ for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "se
                    ("/logs", "logs"), ("/users", "users"), ("/templates", "templates"),
                    ("/backup", "backup"), ("/admins", "admins"), ("/traffic", "traffic"),
                    ("/health", "health"), ("/pending", "pending"),
-                   ("/diagnostics", "diagnostics")]:
+                   ("/diagnostics", "diagnostics"), ("/users/1/edit", "user-edit")]:
     grab(path, name)
 
 # 1.9.14：给「未完成上传」页塞两条演示记录（一条残留文件仍在、一条已被删掉）
@@ -332,5 +337,15 @@ _only_sessions = (
 (OUT / "health-sessions.html").write_text(
     _html_health.replace("</head>", _only_sessions), encoding="utf-8")
 print("saved health-sessions")
+
+# 1.9.15：只留「额外授权目录」这张卡，供说明书与 README 做局部截图
+_html_edit = (OUT / "user-edit.html").read_text(encoding="utf-8")
+_only_roots = (
+    '<style>main .card:not(#user-roots), main .page-head{ display: none !important; }'
+    ' body{padding:0 !important;} main{padding:0 !important;}</style></head>'
+)
+(OUT / "user-mounts.html").write_text(
+    _html_edit.replace("</head>", _only_roots), encoding="utf-8")
+print("saved user-mounts")
 
 print("临时数据目录：", TMP)

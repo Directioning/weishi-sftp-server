@@ -210,6 +210,18 @@ CREATE TABLE IF NOT EXISTS pending_uploads (
     state       TEXT    NOT NULL DEFAULT 'running'  -- running / broken
 );
 CREATE INDEX IF NOT EXISTS idx_pending_state ON pending_uploads(state, id DESC);
+
+-- 1.9.15（审查意见 #33）：一个账号可映射多个授权目录。主目录仍是账号组根目录（挂在 /），
+-- 这里登记的是额外目录，各自挂到 /<name>，客户端看到一棵统一的树。
+CREATE TABLE IF NOT EXISTS user_roots (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name        TEXT    NOT NULL,              -- 挂载名，即 /<name>
+    path        TEXT    NOT NULL,              -- 真实目录绝对路径
+    created_at  TEXT    NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_roots_user ON user_roots(user_id, name);
+CREATE INDEX IF NOT EXISTS idx_user_roots_user_id ON user_roots(user_id);
 """
 
 
@@ -1882,3 +1894,45 @@ def pending_stats() -> dict[str, int]:
         out[str(row["state"])] = int(row["n"])
     out["total"] = sum(v for k, v in out.items() if k != "total")
     return out
+
+# ---------------------------------------------------------------- 额外授权目录（1.9.15 / #33）
+def list_user_roots(user_id: int) -> list[dict[str, Any]]:
+    """账号挂载的额外目录，按挂载名排序。"""
+    if not user_id:
+        return []
+    with connect() as con:
+        rows = con.execute("SELECT * FROM user_roots WHERE user_id=? ORDER BY name",
+                           (int(user_id),)).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_user_root(root_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM user_roots WHERE id=?", (int(root_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def add_user_root(user_id: int, name: str, path: str) -> int:
+    with connect() as con:
+        cur = con.execute(
+            "INSERT INTO user_roots (user_id, name, path, created_at) VALUES (?, ?, ?, ?)",
+            (int(user_id), str(name), str(path), now_str()))
+    return int(cur.lastrowid)
+
+
+def update_user_root(root_id: int, name: str, path: str) -> None:
+    with connect() as con:
+        con.execute("UPDATE user_roots SET name=?, path=? WHERE id=?",
+                    (str(name), str(path), int(root_id)))
+
+
+def delete_user_root(root_id: int) -> bool:
+    with connect() as con:
+        cur = con.execute("DELETE FROM user_roots WHERE id=?", (int(root_id),))
+    return cur.rowcount > 0
+
+
+def count_user_roots() -> int:
+    with connect() as con:
+        row = con.execute("SELECT COUNT(*) AS n FROM user_roots").fetchone()
+    return int(row["n"] if row else 0)

@@ -28,8 +28,8 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from . import database as db
 from . import firewall
 from . import alerts
-from . import (accounts, autobackup, diagnostics, diskguard, geo, health, limits, pending,
-               policy, protection, transfers)
+from . import (accounts, autobackup, diagnostics, diskguard, geo, health, limits,
+               mounts, pending, policy, protection, transfers)
 from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
@@ -951,6 +951,49 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         return render_template("user_form.html", user=None, groups=db.list_groups(),
                                active="users")
 
+    def _user_roots(user):
+        """1.9.15（#33）：账号的额外授权目录，附带「目录是否还在」。"""
+        if not user:
+            return []
+        out = []
+        for row in mounts.list_for_user(int(user.get("id") or 0)):
+            item = dict(row)
+            item["available"] = os.path.isdir(str(row.get("path") or ""))
+            out.append(item)
+        return out
+
+    @app.route("/users/<int:user_id>/roots/add", methods=["POST"])
+    @login_required
+    def user_root_add(user_id):
+        user = db.get_user(user_id)
+        if not user:
+            flash("账号不存在。", "error")
+            return redirect(url_for("users"))
+        group = db.get_group(int(user.get("group_id") or 0)) if user.get("group_id") else None
+        primary = str((group or {}).get("root_dir") or "")
+        name = request.form.get("mount_name") or ""
+        path = request.form.get("mount_path") or ""
+        ok, message = mounts.reserve(user_id, name, path, primary)
+        db.audit("user_root_add", username=session["admin"],
+                 path=str(user.get("username") or ""),
+                 detail="额外授权目录 %s → %s：%s" % (name, path, message), success=ok)
+        flash(message, "ok" if ok else "error")
+        return redirect(url_for("user_edit", user_id=user_id))
+
+    @app.route("/users/<int:user_id>/roots/<int:root_id>/delete", methods=["POST"])
+    @login_required
+    def user_root_delete(user_id, root_id):
+        row = db.get_user_root(root_id)
+        if not row or int(row.get("user_id") or 0) != int(user_id):
+            flash("挂载记录不存在。", "error")
+            return redirect(url_for("user_edit", user_id=user_id))
+        db.delete_user_root(root_id)
+        db.audit("user_root_delete", username=session["admin"],
+                 path=str(row.get("name") or ""),
+                 detail="解除挂载 %s（%s），目录与文件均保留" % (row.get("name"), row.get("path")))
+        flash("已解除挂载，目录与文件都保留在原处。", "ok")
+        return redirect(url_for("user_edit", user_id=user_id))
+
     @app.route("/users/<int:user_id>/edit")
     @login_required
     def user_edit(user_id: int):
@@ -969,7 +1012,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             pass
         traffic = limits.user_summary(str(user["username"]))
         return render_template("user_form.html", user=user, groups=db.list_groups(), active="users",
-                               templates=db.list_perm_templates(), traffic=traffic)
+                               templates=db.list_perm_templates(), traffic=traffic,
+                               user_roots=_user_roots(user))
 
     @app.route("/users/save", methods=["POST"])
     @login_required

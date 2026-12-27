@@ -25,7 +25,7 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import accounts, diskguard, geo, limits, netlog, pending, policy, protection, storage, transfers
+from . import accounts, diskguard, geo, limits, mounts, netlog, pending, policy, protection, storage, transfers
 from .config import DATA_DIR
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
@@ -245,6 +245,57 @@ class _VirtualFS(AbstractedFS):
         except Exception:
             return "/"
 
+    # -------------------------------------------------- 额外授权目录（1.9.15 / #33）
+    def _mounts(self) -> list[dict]:
+        return self.ctx.get("mounts") or []
+
+    def _mount_point(self, real: str) -> dict | None:
+        target = os.path.normcase(os.path.normpath(real))
+        for mount in self._mounts():
+            if target == os.path.normcase(os.path.normpath(mount["path"])):
+                return mount
+        return None
+
+    def _target_root(self, real: str) -> str:
+        target = os.path.normcase(os.path.normpath(real))
+        candidates = []
+        root = os.path.normcase(os.path.normpath(self.root))
+        if target == root or target.startswith(root + os.sep):
+            candidates.append(self.root)
+        for mount in self._mounts():
+            base = os.path.normpath(mount["path"])
+            key = os.path.normcase(base)
+            if target == key or target.startswith(key + os.sep):
+                candidates.append(base)
+        if not candidates:
+            return self.root
+        return max(candidates, key=len)
+
+    def ftp2fs(self, ftppath):
+        """虚拟路径 → 真实路径：`/` 走账号组根目录，`/<挂载名>/...` 走挂载目录。"""
+        try:
+            norm = self.ftpnorm(ftppath)
+        except Exception:  # noqa: BLE001
+            return super().ftp2fs(ftppath)
+        mount, rest = mounts.split(norm, self._mounts())
+        if mount is None:
+            return super().ftp2fs(ftppath)
+        base = os.path.normpath(mount["path"])
+        rel = rest.strip("/")
+        return os.path.normpath(os.path.join(base, rel)) if rel else base
+
+    def fs2ftp(self, fspath):
+        real = os.path.normpath(fspath if self._isabs(fspath) else os.path.join(self.root, fspath))
+        target = os.path.normcase(real)
+        for mount in self._mounts():
+            base = os.path.normpath(mount["path"])
+            if target == os.path.normcase(base):
+                return "/" + mount["name"]
+            if target.startswith(os.path.normcase(base) + os.sep):
+                rel = real[len(base):].replace(os.sep, "/")
+                return "/" + mount["name"] + rel
+        return super().fs2ftp(fspath)
+
     def _quota_full(self, pending: int = 0) -> bool:
         # 1.9.4：与 SFTP 共用 app/storage 的用量缓存，不再各算一套
         # 1.9.8：改用三态判定，扫描未完成时按保守口径处理（与 SFTP 结论一致）
@@ -260,7 +311,12 @@ class _VirtualFS(AbstractedFS):
     # -------------------------------------------------- 目录
     def listdir(self, path):
         self._need(PERM_READ, self._vpath(path), "读取")
-        return os.listdir(path)
+        names = os.listdir(path)
+        if os.path.normcase(os.path.normpath(path)) == os.path.normcase(os.path.normpath(self.root)):
+            for mount in self._mounts():
+                if mount["name"] not in names:
+                    names.append(mount["name"])
+        return names
 
     def chdir(self, path):
         self._need(PERM_READ, self._vpath(path), "读取")
@@ -278,6 +334,9 @@ class _VirtualFS(AbstractedFS):
     def rmdir(self, path):
         vpath = self._vpath(path)
         self._need(PERM_DELETE, vpath, "删除")
+        if self._mount_point(path):
+            _audit("deny", self.ctx, vpath, "挂载点不可删除", ok=False)
+            raise FilesystemError("这是额外授权目录的挂载点，请在管理台解除挂载")
         if int(self.ctx.get("deny_delete") or 0):
             _audit("deny", self.ctx, vpath, "账号禁止删除", ok=False)
             raise FilesystemError("该账号禁止删除")
@@ -303,7 +362,7 @@ class _VirtualFS(AbstractedFS):
             if self._quota_full():
                 raise FilesystemError("账号组存储配额已满")
             # 1.9.6：磁盘剩余空间低于保护阈值时拒绝写入
-            allowed, why = diskguard.check_write(self.root)
+            allowed, why = diskguard.check_write(self._target_root(filename))
             if not allowed:
                 _audit("deny", self.ctx, vpath, why, ok=False)
                 raise FilesystemError(why)
@@ -338,6 +397,9 @@ class _VirtualFS(AbstractedFS):
     def remove(self, path):
         vpath = self._vpath(path)
         self._need(PERM_DELETE, vpath, "删除")
+        if self._mount_point(path):
+            _audit("deny", self.ctx, vpath, "挂载点不可删除", ok=False)
+            raise FilesystemError("这是额外授权目录的挂载点，请在管理台解除挂载")
         if int(self.ctx.get("deny_delete") or 0):
             _audit("deny", self.ctx, vpath, "账号禁止删除", ok=False)
             raise FilesystemError("该账号禁止删除")
@@ -351,6 +413,9 @@ class _VirtualFS(AbstractedFS):
         vpath = self._vpath(src)
         self._need(PERM_DELETE, vpath, "删除")
         self._need(PERM_WRITE, vpath, "写入")
+        if self._mount_point(src) or self._mount_point(dst):
+            _audit("deny", self.ctx, vpath, "挂载点不可重命名", ok=False)
+            raise FilesystemError("额外授权目录的挂载点不能重命名")
         if int(self.ctx.get("deny_rename") or 0):
             _audit("deny", self.ctx, vpath, "账号禁止重命名", ok=False)
             raise FilesystemError("该账号禁止重命名")
@@ -635,6 +700,8 @@ class _Authorizer:
             # 1.9.7：按账号配置的上传/下载限速（KB/s，0 不限）
             "upload_kbps": int(user.get("upload_kbps") or 0),
             "download_kbps": int(user.get("download_kbps") or 0),
+            # 1.9.15（审查意见 #33）：账号的额外授权目录，挂在 /<挂载名>
+            "mounts": mounts.as_mounts(mounts.list_for_user(int(user.get("id") or 0))),
         }
         app.guard.record_success(ip, username)
         return True

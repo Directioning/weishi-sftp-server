@@ -218,6 +218,74 @@
     </form>
   </div>
 </section>
+{% if user %}
+<section class="card" id="user-roots" style="margin-top:18px">
+  <div class="card-head">
+    <h2>额外授权目录（1.9.15）</h2>
+    <span class="badge badge-full">挂在 /&lt;挂载名&gt;</span>
+  </div>
+  <div class="hint" style="margin-bottom:10px">
+    该账号登录后看到的是「账号组根目录 + 下列目录」组成的一棵树：组根目录仍挂 <code>/</code>，
+    这里每一行挂到 <code>/挂载名</code>。配额仍只统计账号组根目录；磁盘空间保护按实际写入的那块盘判断。
+    挂载点本身不能在客户端删除或改名，只能在下面解除挂载。
+  </div>
+  {% if user_roots %}
+  <table class="table">
+    <thead>
+      <tr>
+        <th style="width:170px">挂载名（虚拟路径）</th>
+        <th>真实目录</th>
+        <th style="width:110px">状态</th>
+        <th style="width:110px">操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in user_roots %}
+      <tr>
+        <td><code>/{{ row.name }}</code></td>
+        <td><code>{{ row.path }}</code></td>
+        <td>
+          {% if row.available %}<span class="badge badge-on">可访问</span>
+          {% else %}<span class="badge badge-warn">目录不存在</span>{% endif %}
+        </td>
+        <td>
+          <form method="post" action="{{ url_for('user_root_delete', user_id=user.id, root_id=row.id) }}"
+                data-confirm="解除挂载 /{{ row.name }}？目录和里面的文件都不会被删除。">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <button class="btn btn-ghost btn-sm" type="submit">解除挂载</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="hint">还没有额外授权目录，该账号只能访问所属账号组的根目录。</div>
+  {% endif %}
+
+  <form method="post" action="{{ url_for('user_root_add', user_id=user.id) }}" style="margin-top:12px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      <div class="field">
+        <label for="mount_name">挂载名</label>
+        <input id="mount_name" name="mount_name" type="text" maxlength="32"
+               placeholder="例如：财务共享" required>
+        <div class="hint">客户端看到的目录名，最长 32 字符，不能含 <code>\ / : * ? " &lt; &gt; |</code>。</div>
+      </div>
+      <div class="field">
+        <label for="mount_path">真实目录（服务器本地绝对路径）</label>
+        <input id="mount_path" name="mount_path" type="text" maxlength="260"
+               placeholder="例如：D:\共享\财务" required>
+        <div class="hint">目录必须已存在；不支持 UNC 网络路径与相对路径。</div>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">添加挂载</button>
+    </div>
+  </form>
+</section>
+{% endif %}
+
 {% endblock %}
 {% block scripts %}
 <script>
