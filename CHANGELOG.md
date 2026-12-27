@@ -1,5 +1,40 @@
 # 更新日志
 
+## 2.0.2（2026-12-27）
+
+3.12 打包链迁移：**exe 改由 Python 3.12 构建**，打包从「人肉四步」收成一条命令，3.8 保留为 legacy。
+对应 ROADMAP 2.0.2（此前被评估为「要换一整套依赖 pin、单独排期」的那一项）。
+
+### 依赖口径
+- 新增 `requirements-312.txt`：3.12 口径全部精确锁定（`pyinstaller 6.22.3`、`pywin32 312`、`cryptography 51.0.1`、
+  `paramiko 5.1.0`、`flask 3.1.3`、`pyftpdlib 2.2.0`、`waitress 3.0.2` 等），每个都在 3.12.10 + Windows x64 实测装过、跑过全量测试；
+- `requirements.txt` 原样保留，继续给 3.8 legacy 打包与老环境用（`cryptography 41`、`pywin32 306`、`pyinstaller 5.13.2`
+  这些没有 cp312 轮子，所以不能混用）。
+
+### 一条命令打包
+- 新增 `tools/build_exe.py`：默认找 3.12（`tools/py312/python.exe`，或当前解释器正好是 3.12），`--legacy` 走 3.8，
+  `--python` 指定解释器，`--no-installer` 只出 exe；
+- 先做环境预检：解释器里没有 PyInstaller 就直接告诉你要装哪份 requirements（3.12 / 3.8 两套命令），不再跑到一半才炸；
+  缺 Inno Setup 时给明确跳过提示；
+- 步骤固定为 PyInstaller（`build.spec`）→ `sign_build.py`（无证书明确跳过，不算失败）→ `write_build_info.py` →
+  `ISCC installer.iss`，结束时打印 exe 与安装包的大小和 SHA-256，可直接粘进说明书；
+- 实际产物：exe 19,904,887 字节（3.12.10 构建）、安装包 58,027,723 字节，`build_info.json` 的 `python` 字段如实为 `3.12.10`；
+  3.12 版 exe 已用 `--version` 与 `--init-only` 在干净数据目录实测通过。
+
+### CI 与安装验证
+- `.github/workflows/ci.yml` 补上 2.0.1 / 2.0.2 的用例步骤（2.0.1 的用例此前漏挂，属本次自查发现）；
+- `.github/workflows/install-check.yml` 改用 Python 3.12 + `requirements-312.txt`，与发布包口径一致。
+
+### 回归与文档
+- 新增 `tests/test_202_packaging.py`（46 项）：依赖锁定与关键版本、构建脚本行为与退出码、`build.spec` 在 PyInstaller 6 下的兼容性、
+  CI 与安装验证口径、README / CHANGELOG 说法一致；
+- 全量回归脚本数 36 → 37 个、合计 1,755 项，Python 3.8 与 3.12 两个运行时全绿；
+- README「构建安装包」改为一条命令 + legacy 说明；说明书新增 5.4.22 一节讲两套包怎么选。
+
+### 升级注意
+- 覆盖安装即可，行为与 2.0.1 一致（本版只改打包链与依赖口径，运行时逻辑未变）；
+- exe 体积从 13.2 MB 增至 19.9 MB（3.12 运行时与依赖更大），安装包 58.0 MB；
+- 老系统（Windows Server 2012 R2）继续用 `--legacy` 打的 3.8 包，功能相同。
 ## 2.0.1（2026-12-27）
 
 限速与并发治理：**限速从「按连接」改成「按账号 / 按账号组共享一份配额」**，**并发满了先排队等空位**，不再一上来就拒绝。

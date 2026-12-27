@@ -171,3 +171,11 @@ jobs:
       # 2.0.0 新增：构建信息 build_info.json、代码签名接入（无证书跳过）、管理台版本卡片
       - name: Build info, signing & version card (2.0.0)
         run: python tests/test_200_buildinfo.py
+
+      # 2.0.1 新增：限速与并发治理（令牌桶 / 组共享池 / 并发排队）
+      - name: Throttling & admission queue (2.0.1)
+        run: python tests/test_201_throttle.py
+
+      # 2.0.2 新增：3.12 打包链（依赖口径、构建脚本、spec 兼容、CI/安装验证口径）
+      - name: Python 3.12 packaging chain (2.0.2)
+        run: python tests/test_202_packaging.py
