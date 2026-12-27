@@ -1,0 +1,205 @@
+{% extends "base.html" %}
+{% block title %}安装与升级{% endblock %}
+{% block crumb %}安装与升级{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>安装与升级</h1>
+    <div class="sub">升级前先看「会保留什么」和预检结论，动手前留一份快照；升级后跑一次五项自检。页面打开时实时预检，不写库、不改配置。</div>
+  </div>
+  <div class="actions">
+    <a class="btn btn-ghost" href="{{ url_for('upgrade_page') }}">重新预检</a>
+    <a class="btn btn-ghost" href="{{ url_for('backup_page') if not is_auditor else url_for('health_page') }}">数据备份</a>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <div class="stat">
+    <div class="label">当前程序版本</div>
+    <div class="value">{{ plan.current_version }}</div>
+    <span class="muted">{{ '打包版' if plan.frozen else '源码运行' }}{% if plan.build_time %} · 构建于 {{ plan.build_time }}{% endif %}</span>
+  </div>
+  <div class="stat">
+    <div class="label">预检结论</div>
+    <div class="value">{{ preflight.overall_text }}</div>
+    <span class="muted">{{ preflight.checked_at }}</span>
+  </div>
+  <div class="stat">
+    <div class="label">预检异常项</div>
+    <div class="value">{{ preflight.counts.bad }}</div>
+    <span class="muted">注意 {{ preflight.counts.warn }} · 未知 {{ preflight.counts.unknown }}</span>
+  </div>
+  <div class="stat">
+    <div class="label">升级后自检</div>
+    <div class="value">{{ self_check.overall_text }}</div>
+    <span class="muted">异常 {{ self_check.counts.bad }} 项</span>
+  </div>
+  <div class="stat">
+    <div class="label">可用快照</div>
+    <div class="value">{{ plan.snapshots|length }}</div>
+    <span class="muted">保留最近 {{ plan.keep }} 份</span>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>升级会保留什么</h2>
+    <span class="hint">数据目录 {{ plan.data_dir }}</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th style="width:220px">内容</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for row in plan.preserved %}
+        <tr><td>{{ row.name }}</td><td>{{ row.detail }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>四步流程</h2>
+    <span class="hint">就地覆盖安装，不卸载、不重建数据</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th style="width:220px">步骤</th><th>做什么与注意点</th></tr></thead>
+      <tbody>
+      {% for step in plan.steps %}
+        <tr><td><strong>{{ step.title }}</strong></td><td class="muted">{{ step.detail }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% for group, items in preflight.groups.items() %}
+<section class="card">
+  <div class="card-head">
+    <h2>预检 · {{ group }}</h2>
+    <span class="hint">{{ items|length }} 项</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th style="width:220px">检查项</th><th style="width:96px">状态</th><th style="width:220px">结果</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for it in items %}
+        <tr>
+          <td>{{ it.name }}</td>
+          <td>
+            {% if it.status == 'ok' %}<span class="badge badge-on">{{ it.status_text }}</span>
+            {% elif it.status == 'warn' %}<span class="badge badge-warn">{{ it.status_text }}</span>
+            {% elif it.status == 'bad' %}<span class="badge badge-off">{{ it.status_text }}</span>
+            {% else %}<span class="badge">{{ it.status_text }}</span>{% endif %}
+          </td>
+          <td class="mono">{{ it.value }}</td>
+          <td class="muted">{{ it.hint }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+
+<section class="card">
+  <div class="card-head">
+    <h2>升级前快照</h2>
+    <span class="hint">设置 + 版本元信息{% if plan.frozen %} + 当前 exe{% endif %}</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('upgrade_snapshot') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>标签 <input type="text" name="label" value="manual" maxlength="24" size="10"></label>
+      <button class="btn" type="submit">创建快照</button>
+      <span class="muted">建议在运行新版安装包之前点一次；同一天多次创建会自动加序号，不会覆盖。</span>
+    </form>
+    {% if plan.snapshots %}
+    <table class="table">
+      <thead><tr><th>快照</th><th style="width:96px">版本</th><th style="width:150px">创建时间</th><th style="width:110px">设置项</th><th style="width:110px">程序文件</th><th style="width:120px">操作</th></tr></thead>
+      <tbody>
+      {% for snap in plan.snapshots %}
+        <tr>
+          <td class="mono">{{ snap.name }}</td>
+          <td>{{ snap.version }}</td>
+          <td>{{ snap.created_at }}</td>
+          <td>{{ snap.settings_count }}</td>
+          <td>{% if snap.has_exe %}<span class="badge badge-on">已保留</span>{% else %}<span class="badge">无</span>{% endif %}</td>
+          <td>
+            <form method="post" action="{{ url_for('upgrade_rollback') }}" onsubmit="return confirm('按快照 {{ snap.name }} 回滚设置？账号与审计数据不受影响。');">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <input type="hidden" name="snapshot" value="{{ snap.name }}">
+              <button class="btn btn-sm btn-ghost" type="submit">回滚到此快照</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">还没有快照。升级前建议先点一次「创建快照」，出问题能一键把设置改回来。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>升级后自检</h2>
+    <span class="hint">{{ self_check.checked_at }} · 五项</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('upgrade_selfcheck') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn" type="submit">立即自检</button>
+      <span class="muted">覆盖：结构版本、主机密钥、端口占用、服务状态、审计写入。</span>
+    </form>
+    <table class="table">
+      <thead><tr><th style="width:220px">检查项</th><th style="width:96px">状态</th><th style="width:260px">结果</th><th>处理建议</th></tr></thead>
+      <tbody>
+      {% for it in self_check.items %}
+        <tr>
+          <td>{{ it.name }}</td>
+          <td>
+            {% if it.status == 'ok' %}<span class="badge badge-on">{{ it.status_text }}</span>
+            {% elif it.status == 'warn' %}<span class="badge badge-warn">{{ it.status_text }}</span>
+            {% elif it.status == 'bad' %}<span class="badge badge-off">{{ it.status_text }}</span>
+            {% else %}<span class="badge">{{ it.status_text }}</span>{% endif %}
+          </td>
+          <td class="mono">{{ it.value }}</td>
+          <td class="muted">{{ it.hint }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>升级台账</h2>
+    <span class="hint">最近 {{ journal_rows|length }} 条</span>
+  </div>
+  <div class="card-body">
+    {% if journal_rows %}
+    <table class="table">
+      <thead><tr><th style="width:170px">时间</th><th style="width:140px">动作</th><th style="width:90px">版本</th><th style="width:200px">快照</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for row in journal_rows %}
+        <tr>
+          <td>{{ row.ts }}</td>
+          <td>{{ row.action }}</td>
+          <td>{{ row.version }}</td>
+          <td class="mono">{{ row.snapshot or '—' }}</td>
+          <td class="{{ '' if row.ok else 'text-warn' }}">{{ row.detail }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">还没有升级动作记录。创建快照、回滚与自检都会在这里留一行。</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

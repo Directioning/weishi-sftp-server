@@ -1,5 +1,5 @@
 {
-  "count": 105,
+  "count": 109,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -615,6 +615,34 @@
       "rule": "/traffic",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "endpoint": "upgrade_page",
+      "rule": "/upgrade",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "upgrade_rollback",
+      "rule": "/upgrade/rollback",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "upgrade_selfcheck",
+      "rule": "/upgrade/selfcheck",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "upgrade_snapshot",
+      "rule": "/upgrade/snapshot",
+      "methods": [
+        "POST"
       ]
     },
     {
