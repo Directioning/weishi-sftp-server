@@ -9,9 +9,22 @@ on:
 
 jobs:
   test:
-    name: Windows / Python 3.8
-    runs-on: windows-2022
-    timeout-minutes: 20
+    # 1.9.21（审查意见 #64）：从「单点 Python 3.8」扩成 Python × Windows 组合矩阵，
+    # 覆盖 3.8（最低支持线）/ 3.11（过渡）/ 3.13（最新），以及 windows-2022 与最新镜像。
+    # fail-fast: false —— 一条挂了不影响其他组合继续跑，便于一次看清哪些组合真有问题。
+    name: Windows ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2022
+            python: "3.8"
+          - os: windows-2022
+            python: "3.11"
+          - os: windows-latest
+            python: "3.13"
     env:
       # 测试脚本输出中文；runner 默认控制台代码页不是 UTF-8，必须显式指定
       PYTHONIOENCODING: utf-8
@@ -20,16 +33,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python 3.8
+      - name: Set up Python ${{ matrix.python }}
         uses: actions/setup-python@v5
         with:
-          python-version: "3.8"
+          python-version: ${{ matrix.python }}
           cache: pip
 
       - name: Install dependencies
+        # 3.13 上个别固定版本可能没有 wheel，先按 requirements 装，失败再退回不锁版本
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          if ($LASTEXITCODE -ne 0) {
+            pip install flask paramiko pyftpdlib werkzeug waitress openpyxl pywin32 bcrypt cryptography pyopenssl
+          }
 
       - name: Compile check
         run: python -m compileall -q app tests
@@ -144,77 +161,6 @@ jobs:
       - name: Recovery & DB schema migration (59)
         run: python tests/test_1920_recovery_migrate.py
 
-  # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
-  compat313:
-    name: Windows / Python 3.13 compat
-    runs-on: windows-2022
-    timeout-minutes: 25
-    continue-on-error: true
-    env:
-      PYTHONIOENCODING: utf-8
-      PYTHONUTF8: "1"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Install dependencies (unpinned, 3.13 wheels)
-        run: |
-          python -m pip install --upgrade pip
-          pip install flask paramiko pyftpdlib werkzeug waitress openpyxl pywin32 bcrypt cryptography pyopenssl
-      - name: Run full suite
-        run: |
-          python -c "import app.web, app.sftp_server, app.ftp_server, app.alerts; print('imports ok')"
-          python tests/test_169_features.py
-          python tests/test_1910_health.py
-          python tests/test_1911_batch.py
-          python tests/test_1912_traffic.py
-          python tests/test_1913_health.py
-          python tests/test_1914_pending_diag.py
-          python tests/test_1915_mounts.py
-          python tests/test_1916_exts_resume_migrate.py
-          python tests/test_1917_ui.py
-          python tests/test_1918_web_split.py
-          python tests/test_1919_split_service.py
-          python tests/test_1920_recovery_migrate.py
-          python tests/test_197_users.py
-          python tests/test_199_versions.py
-          python tests/test_admin_backup.py
-          python tests/test_audit_reliability.py
-          python tests/test_backup_protection.py
-          python tests/test_branding.py
-          python tests/test_firewall_args.py
-          python tests/test_ftp.py
-          python tests/test_geo_allow_ui.py
-          python tests/test_geo.py
-          python tests/test_log_clear.py
-          python tests/test_logs_streaming.py
-          python tests/test_migration_168.py
-          python tests/test_protocol_switch.py
-          python tests/test_publickey_login.py
-          python tests/test_reliability_198.py
-          python tests/test_security_bans.py
-          python tests/test_security_hardening.py
-          python tests/test_stability_196.py
-          python tests/test_storage_quota.py
-          python tests/test_version_isolation.py
-
-  package:
-    name: Build exe
-    runs-on: windows-2022
-    needs: test
-    if: github.event_name == 'workflow_dispatch'
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.8"
-      - run: |
-          pip install -r requirements.txt
-          pip install pyinstaller==5.13.2
-          python -m PyInstaller --noconfirm build.spec
-      - uses: actions/upload-artifact@v4
-        with:
-          name: WeishiFTP-exe
-          path: dist/WeishiFTP.exe
-
+      # 1.9.21 新增：发版自动化 / 安装验证 / 性能基线 / CI 矩阵自检
+      - name: Release automation, install-verify, benchmark & CI matrix (63)
+        run: python tests/test_1921_infra.py

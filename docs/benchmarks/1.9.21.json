@@ -1,0 +1,9 @@
+{
+  "sftp_up_mbps": 88.79,
+  "sftp_down_mbps": 7.16,
+  "ftp_up_mbps": 640.0,
+  "ftp_down_mbps": 335.56,
+  "version": "1.9.21",
+  "payload_mb": 32,
+  "loopback": true
+}

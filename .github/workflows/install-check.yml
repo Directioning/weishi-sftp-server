@@ -1,0 +1,85 @@
+name: Install check
+
+# 1.9.21（审查意见 #65 / #69）：
+# 在干净的 windows runner 上，用**已发布的安装包**走一遍真实用户路径：
+# 静默安装 → 校验版本 → 覆盖安装（升级）→ 校验数据仍在 → 卸载 → 校验用户数据保留。
+# 顺带跑一次传输性能基准，把结果留成 artifact 供横向对比（不设门槛，避免跨机器噪声误报）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 要验证的发布标签（如 v1.9.21）
+        required: true
+        default: v1.9.21
+      version:
+        description: 对应的版本号（如 1.9.21）
+        required: true
+        default: 1.9.21
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  install-verify:
+    name: Install / upgrade / uninstall on clean runner
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve tag and version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = "${{ github.event.inputs.tag }}"
+          if (-not $tag) { $tag = "${{ github.ref_name }}" }
+          $ver = "${{ github.event.inputs.version }}"
+          if (-not $ver) { $ver = $tag.TrimStart('v') }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "tag=$tag version=$ver"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Download released installer
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $ver = "${{ steps.meta.outputs.version }}"
+          $url = "https://github.com/${{ github.repository }}/releases/download/$tag/WeishiFTP-Setup-$ver.exe"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Write-Host "downloading $url"
+          curl.exe -L --fail --retry 3 -o "dist/WeishiFTP-Setup-$ver.exe" $url
+          Get-Item "dist/WeishiFTP-Setup-$ver.exe" | Select-Object Name, Length
+
+      - name: Install / upgrade / uninstall verification
+        shell: pwsh
+        run: |
+          python tools/verify_install.py --setup "dist/WeishiFTP-Setup-${{ steps.meta.outputs.version }}.exe"
+
+      - name: Transfer benchmark (informational)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          python tools/bench_transfer.py --no-write
+
+      - name: Upload benchmark note
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-check-logs
+          path: |
+            docs/benchmarks/*.json
+          if-no-files-found: ignore
