@@ -229,7 +229,7 @@ class SFTPHandle(paramiko.SFTPHandle):
                     from . import protection
                     protection.scan_upload_async(self.local_path, self.vpath, self.interface.ctx)
                 except Exception:
-                    pass
+                    log.debug("sftp_server.py:231 except Exception:", exc_info=True)
         elif self.bytes_read:
             _audit("download", self.interface.ctx, self.vpath,
                    f"读取 {self.bytes_read} 字节")
@@ -385,6 +385,7 @@ class SFTPInterface(paramiko.SFTPServerInterface):
                         attr.filename = entry.name
                         out.append(attr)
                     except OSError:
+                        log.debug("sftp_server.py:387 except OSError:", exc_info=True)
                         continue
         except PermissionError:
             return self._deny(vpath, "操作系统拒绝读取该目录", "读")
@@ -838,7 +839,7 @@ class SSHServer(paramiko.ServerInterface):
             try:
                 threading.Timer(0.3, self.transport.close).start()
             except Exception:
-                pass
+                log.debug("sftp_server.py:840 except Exception:", exc_info=True)
 
     def check_auth_publickey(self, username: str, key) -> int:
         app = self.app
@@ -952,7 +953,7 @@ class _TCPHandler(socketserver.BaseRequestHandler):
             try:
                 self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             except OSError:
-                pass
+                log.debug("sftp_server.py:954 except OSError:", exc_info=True)
             transport = paramiko.Transport(self.request)
             transport.local_version = "SSH-2.0-OpenSSH_9.6"
             transport.add_server_key(app.host_key)
@@ -961,7 +962,7 @@ class _TCPHandler(socketserver.BaseRequestHandler):
             try:
                 transport.set_keepalive(30)
             except Exception:
-                pass
+                log.debug("sftp_server.py:963 except Exception:", exc_info=True)
             ssh = SSHServer(app, transport, ip, max_channels=app.max_channels_per_conn)
             transport.start_server(server=ssh)
             self.request.settimeout(None)
@@ -985,7 +986,7 @@ class _TCPHandler(socketserver.BaseRequestHandler):
                 if transport is not None:
                     transport.close()
             except Exception:
-                pass
+                log.debug("sftp_server.py:987 except Exception:", exc_info=True)
 
 
 class _ThreadingTCPServer(socketserver.ThreadingTCPServer):
@@ -1002,7 +1003,7 @@ class _ThreadingTCPServer(socketserver.ThreadingTCPServer):
             try:
                 request.close()
             except OSError:
-                pass
+                log.debug("sftp_server.py:1004 except OSError:", exc_info=True)
             log.warning("TCP 线程已达上限，拒绝连接 ip=%s", client_address[0])
             return
         try:
@@ -1075,7 +1076,7 @@ class SFTPServerApp:
         try:
             os.chmod(HOST_KEY_PATH, 0o600)
         except Exception:
-            pass
+            log.debug("sftp_server.py:1077 except Exception:", exc_info=True)
         log.info("已生成新的 3072 位 RSA 主机密钥")
 
     def fingerprint(self) -> str:
@@ -1128,7 +1129,7 @@ class SFTPServerApp:
                 try:
                     sess.transport.close()
                 except Exception:
-                    pass
+                    log.debug("sftp_server.py:1130 except Exception:", exc_info=True)
                 limits.unregister(sess.sid)
             self.sessions.clear()
             if server:
@@ -1236,7 +1237,7 @@ class SFTPServerApp:
                     try:
                         sess.transport.close()
                     except Exception:
-                        pass
+                        log.debug("sftp_server.py:1238 except Exception:", exc_info=True)
                     self.remove_session(sess.sid)
 
     def kick_user(self, username: str) -> int:
@@ -1246,7 +1247,7 @@ class SFTPServerApp:
                 try:
                     sess.transport.close()
                 except Exception:
-                    pass
+                    log.debug("sftp_server.py:1248 except Exception:", exc_info=True)
                 self.remove_session(sess.sid)
                 n += 1
         return n
@@ -1258,7 +1259,7 @@ class SFTPServerApp:
         try:
             sess.transport.close()
         except Exception:
-            pass
+            log.debug("sftp_server.py:1260 except Exception:", exc_info=True)
         self.remove_session(sid, reason="管理员强制下线")
         db.audit("session_kick", username=sess.username, ip=sess.ip,
                  detail=f"管理员按会话强制下线 sid={sid}")

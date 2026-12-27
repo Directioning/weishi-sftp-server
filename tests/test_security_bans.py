@@ -265,7 +265,7 @@ def check_dashboard_monitor():
 
     groups = client.get("/groups").get_data(as_text=True)
     assert "disk-space" in groups and "/ 共" in groups and name in groups
-    import app.web as webmod
+    import app.web.routes.groups as webmod  # 1.9.18 起路由按业务拆包
     original_volume = webmod.volume_info
     webmod.volume_info = lambda path: {
         "drive": "C:", "total": 100 * 1024 ** 3, "used": 91 * 1024 ** 3,

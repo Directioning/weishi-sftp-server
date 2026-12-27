@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import logging
 import bisect
 import ipaddress
 import threading
@@ -19,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 
 from .config import DATA_DIR, RESOURCE_DIR
+
+log = logging.getLogger("geo")
 
 # 内置列表可能出现在两个位置：源码运行时 app/data，打包后 data（见 build.spec）
 _CN_CANDIDATES = (
@@ -61,9 +64,10 @@ def _read_cidr_file(path: Path) -> list:
                     else:
                         nets.append(ipaddress.ip_network(line, strict=False))
                 except ValueError:
+                    log.debug("geo.py:63 except ValueError:", exc_info=True)
                     continue
     except OSError:
-        pass
+        log.debug("geo.py:65 except OSError:", exc_info=True)
     return nets
 
 
@@ -251,6 +255,7 @@ def add_entry(entry: str, note: str = "") -> dict:
                            count=len(existing_nets))
                 return out
         except (TypeError, ValueError):
+            log.debug("geo.py:253 except (TypeError, ValueError):", exc_info=True)
             continue
     text = read_extra_text()
     if text and not text.endswith("\n"):
@@ -279,6 +284,7 @@ def _match_line(nets, addr) -> str:
             if addr in net:
                 return str(net)
         except TypeError:
+            log.debug("geo.py:281 except TypeError:", exc_info=True)
             continue
     return ""
 

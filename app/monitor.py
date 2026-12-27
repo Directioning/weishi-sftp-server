@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import logging
 import ctypes
 import os
 import shutil
@@ -16,6 +17,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from . import database as db
+
+log = logging.getLogger("monitor")
 
 GIB = 1024 ** 3
 MIB = 1024 ** 2
@@ -269,7 +272,7 @@ class SystemMetrics:
             try:
                 self.sample()
             except Exception:
-                pass
+                log.debug("monitor.py:271 except Exception:", exc_info=True)
             time.sleep(interval)
 
 
@@ -319,7 +322,7 @@ class StorageSampler:
             try:
                 self.sample()
             except Exception:
-                pass
+                log.debug("monitor.py:321 except Exception:", exc_info=True)
             time.sleep(60)
 
 
@@ -488,6 +491,6 @@ def start_samples() -> None:
     try:
         STORAGE.sample(force=True)
     except Exception:
-        pass
+        log.debug("monitor.py:490 except Exception:", exc_info=True)
     METRICS.start()
     STORAGE.start()

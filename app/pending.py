@@ -195,7 +195,7 @@ def stats() -> dict[str, Any]:
             try:
                 disk += os.path.getsize(local)
             except OSError:
-                pass
+                log.debug("pending.py:197 except OSError:", exc_info=True)
     except Exception:  # noqa: BLE001
         log.debug("统计残留文件大小失败", exc_info=True)
     out["exists"] = exists

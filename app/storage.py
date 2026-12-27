@@ -12,9 +12,12 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
+
+log = logging.getLogger("storage")
 
 # 缓存有效期：写入后会被 invalidate() 主动失效，这个值只影响“别处改动了目录”的情况
 FRESH_SECONDS = 30.0
@@ -37,6 +40,7 @@ def _scan(root: str, budget: float = 0.0) -> tuple[int, bool]:
                 try:
                     total += os.path.getsize(os.path.join(current, name))
                 except OSError:
+                    log.debug("storage.py:39 except OSError:", exc_info=True)
                     continue
             if deadline is not None and time.perf_counter() > deadline:
                 return total, False

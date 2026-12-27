@@ -35,7 +35,7 @@ def _probe(path: Path) -> int:
             if target.exists():
                 return int(shutil.disk_usage(str(target)).free)
         except OSError:
-            pass
+            log.debug("diskguard.py:37 except OSError:", exc_info=True)
         if target.parent == target:
             break
         target = target.parent

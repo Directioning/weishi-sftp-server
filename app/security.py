@@ -260,6 +260,7 @@ def ip_allowed(allowlist: str, ip: str) -> bool:
         try:
             net = ipaddress.ip_network(item, strict=False)
         except ValueError:
+            log.debug("security.py:262 except ValueError:", exc_info=True)
             continue
         if addr in net:
             return True
@@ -420,7 +421,7 @@ class LoginGuard:
         try:
             db.delete_security_ban(self._scope, ip)
         except Exception:
-            pass
+            log.debug("security.py:422 except Exception:", exc_info=True)
         threading.Thread(target=self._firewall_unblock, args=(ip,), name="fw-unblock",
                          daemon=True).start()
         db.audit("permanent_release", username=created_by, ip=ip, detail="从永久封禁池解封")
@@ -522,7 +523,7 @@ class LoginGuard:
             if db.get_setting("ban_escalate", "1") != "1":
                 return base, False
         except Exception:
-            pass
+            log.debug("security.py:524 except Exception:", exc_info=True)
         if strikes <= 1:
             return base, False
         if strikes == 2:
@@ -586,7 +587,7 @@ class LoginGuard:
                 from . import database as db
                 db.audit("firewall_check", ip=ip, detail=f"异常：{exc}", success=False)
             except Exception:
-                pass
+                log.debug("security.py:588 except Exception:", exc_info=True)
 
     def _firewall_unblock(self, ip: str) -> None:
         if self._scope != "sftp":
@@ -690,7 +691,7 @@ class LoginGuard:
             from . import database as db
             db.delete_security_ban(self._scope, ip)
         except Exception:
-            pass
+            log.debug("security.py:692 except Exception:", exc_info=True)
 
     def reset_ip(self, ip: str) -> None:
         with self._lock:
@@ -702,7 +703,7 @@ class LoginGuard:
             from . import database as db
             db.delete_security_ban(self._scope, ip)
         except Exception:
-            pass
+            log.debug("security.py:704 except Exception:", exc_info=True)
         threading.Thread(target=self._firewall_unblock, args=(ip,),
                          name="fw-unblock", daemon=True).start()
 
@@ -736,7 +737,7 @@ class LoginGuard:
             from . import database as db
             db.clear_security_bans(self._scope)
         except Exception:
-            pass
+            log.debug("security.py:738 except Exception:", exc_info=True)
         for ip in set(ips) | set(auto_permanent):
             threading.Thread(target=self._firewall_unblock, args=(ip,),
                              name="fw-unblock", daemon=True).start()

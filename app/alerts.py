@@ -89,7 +89,7 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
                 return
             _last_sent[key] = now
     except Exception:
-        pass
+        log.debug("alerts.py:91 except Exception:", exc_info=True)
     _ensure_thread()
     try:
         _queue.put_nowait({"event": event, "username": username, "ip": ip, "detail": detail,

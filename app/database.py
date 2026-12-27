@@ -660,7 +660,7 @@ def _audit_secret() -> bytes:
             if SECRET_KEY_PATH.exists():
                 _AUDIT_SECRET_CACHE = SECRET_KEY_PATH.read_bytes()
         except OSError:
-            pass
+            log.debug("database.py:662 except OSError:", exc_info=True)
         if not _AUDIT_SECRET_CACHE:
             _AUDIT_SECRET_CACHE = b"weishi-audit-fallback"
     return _AUDIT_SECRET_CACHE
@@ -797,7 +797,7 @@ def _spill_audit(record: dict[str, Any]) -> bool:
                 log.error("审计应急文件超过 %s 字节，已轮转（保留 %s 代）",
                           _AUDIT_SPILL_MAX_BYTES, _AUDIT_SPILL_KEEP)
         except OSError:
-            pass
+            log.debug("database.py:799 except OSError:", exc_info=True)
         with open(_AUDIT_SPILL_PATH, "a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, ensure_ascii=False) + "\n")
         return True
@@ -835,6 +835,7 @@ def recover_spilled_audit(limit: int = 20000) -> int:
                     try:
                         records.append(json.loads(line))
                     except ValueError:
+                        log.debug("database.py:837 except ValueError:", exc_info=True)
                         continue
                     if len(records) >= limit:
                         break
@@ -845,7 +846,7 @@ def recover_spilled_audit(limit: int = 20000) -> int:
             try:
                 path.unlink()
             except OSError:
-                pass
+                log.debug("database.py:847 except OSError:", exc_info=True)
             continue
         written = 0
         try:
@@ -953,6 +954,7 @@ def _compact_spill(remove_uids: set[str]) -> None:
                     try:
                         record = json.loads(text)
                     except ValueError:
+                        log.debug("database.py:955 except ValueError:", exc_info=True)
                         continue
                     if str(record.get("uid") or "") in remove_uids:
                         continue
@@ -985,6 +987,7 @@ def audit_health() -> dict[str, Any]:
         try:
             size = path.stat().st_size
         except OSError:
+            log.debug("database.py:987 except OSError:", exc_info=True)
             continue
         if size > 0:
             spill_files.append({"path": str(path), "size": size})
@@ -1043,7 +1046,7 @@ def audit(event: str, username: str = "", ip: str = "", path: str = "",
         from . import alerts
         alerts.notify_event(event, username=username, ip=ip, detail=detail, success=success)
     except Exception:
-        pass
+        log.debug("database.py:1045 except Exception:", exc_info=True)
 
 
 def verify_audit_chain(limit: int = 0) -> dict[str, Any]:
@@ -1182,7 +1185,7 @@ def drain_audit_to_disk() -> int:
             try:
                 _audit_queue.task_done()
             except ValueError:
-                pass
+                log.debug("database.py:1184 except ValueError:", exc_info=True)
     if count or failed:
         log.warning("关停时审计队列未清空：成功落盘 %s 条、失败 %s 条（%s）",
                     count, failed, _AUDIT_SPILL_PATH)
@@ -1464,7 +1467,7 @@ def clear_audit_logs() -> int:
             with connect() as con:
                 con.execute("VACUUM")
         except sqlite3.Error:
-            pass
+            log.debug("database.py:1466 except sqlite3.Error:", exc_info=True)
     return int(total)
 
 
@@ -1833,7 +1836,7 @@ def pending_progress(pending_id: int, bytes_done: int) -> None:
             con.execute("UPDATE pending_uploads SET bytes_done=?, updated_at=? WHERE id=?",
                         (int(bytes_done), now_str(), int(pending_id)))
     except sqlite3.Error:
-        pass
+        log.debug("database.py:1835 except sqlite3.Error:", exc_info=True)
 
 
 def pending_finish(pending_id: int, ok: bool, bytes_done: int = 0) -> None:
@@ -1849,7 +1852,7 @@ def pending_finish(pending_id: int, ok: bool, bytes_done: int = 0) -> None:
                             "updated_at=? WHERE id=?",
                             (int(bytes_done or 0), now_str(), int(pending_id)))
     except sqlite3.Error:
-        pass
+        log.debug("database.py:1851 except sqlite3.Error:", exc_info=True)
 
 
 def pending_mark_running_broken() -> int:

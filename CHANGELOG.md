@@ -1,5 +1,40 @@
 # 更新日志
 
+## 1.9.18（2026-12-27）
+
+工程可维护性版本：管理台 Web 层拆成包、异常与日志统一收口。对应 1.9.3 审查意见里的 #58（`web.py` 拆分）与 #61（统一异常处理与日志规范）。
+本版用户可感知的变化只有一个——出问题时能看到更清楚的原因；其余是给后面几版（1.9.19 拆分 `sftp_server.py`、1.9.20 故障恢复、2.0.0 迁移 3.12）铺路。
+
+### 统一异常处理（#61）
+- 新增业务异常家族 `AppError`，以及 `ValidationError`（400）、`PermissionDeniedError`（403）、`NotFoundError`（404）、`ConflictError`（409），在应用层用 `@app.errorhandler(AppError)` 统一捕获：
+  - 接口请求（路径 `/api/` 或 `Accept: application/json`）返回 `{"ok": false, "error": {"code", "message", "detail"}}`，前端提示条直接显示 `message`；
+  - 页面请求在原页面弹出提示条并回跳到合理位置，不再整页变成 JSON 或空白错误页；
+  - 未预料的内部错误统一 500 页面并显示错误编号（同时 `log.exception` 写全堆栈），报障时报这串编号即可定位。
+
+### 日志规范（#61）
+- 全仓 **70 处** `except: pass / continue` 的静默忽略改为 `log.debug(..., exc_info=True)` 后继续执行：默认 INFO 级别下不增加噪音，排查时把级别调到 DEBUG 就能看到「哪一步失败、栈在哪」。
+- 触发点均带定位信息（`文件:行 except 语句`），方便直接跳源码。
+- 新增 `app/errlog.py` 作为统一入口（`swallow()`），后续新代码不再手写静默 except。
+
+### Web 层拆分（#58）
+- 原 `app/web.py`（3,148 行、86 条路由）拆为 `app/web/` 包：
+  - `factory.py`：应用装配、请求钩子、错误处理与错误页、路由注册；
+  - `helpers.py`：原模块级公共辅助函数（参数清洗、分页、容量判断、审计辅助等）；
+  - `routes/`：`dashboard` / `auth` / `users` / `groups` / `files` / `logs` / `security` / `settings` / `ops` / `api` 十个模块，各自 `build(app, ctx)` 注册自己的路由。
+- 机械拆分，函数体逐字保留；路由表 `rule / endpoint / methods` 与 1.9.17 快照逐条比对**完全一致**（87 条含 static），对外 URL 无任何变化。
+- `from app.web import create_app` 等原有导入方式保持可用（包 `__init__.py` 重新导出）。
+
+### 测试与防线
+- 新增 `tests/test_1918_web_split.py`（65 项）：1.9.17 路由表快照比对（`tests/data/urlmap_1917.json`）、单文件行数上限、静默 except 全仓扫描（含 `app/web/` 包）、AppError 四类错误码行为（JSON 结构、状态码、`to_dict` 字段）。
+- 新增 `tools/dump_urlmap.py`：导出当前路由表，供后续重构（1.9.19 拆 `sftp_server.py`）继续做等价性比对。
+- 全量回归脚本数 30 → **31 个**，合计 **1376 项**，Python 3.8 与 3.13 双运行时全绿。
+- CI 主矩阵与 3.13 兼容任务都加了 `test_1918_web_split.py` 一步。
+
+### 升级注意
+- 配置项、数据库结构、SFTP / FTP 协议行为、界面功能**均无变化**，覆盖安装即可，无需迁移，客户端无感知。
+- 二次开发若 `import app.web` 后访问内部函数，原有名字保留；`app.web` 由模块变为包，属内部结构变化。
+- 排查细节问题时可将日志级别调为 DEBUG，查看原先被静默忽略的异常记录。
+
 ## 1.9.17 · 2026-12-27
 
 ### 新增：管理台手机 / 平板布局（审查意见 #51）

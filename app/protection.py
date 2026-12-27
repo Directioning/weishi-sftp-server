@@ -93,6 +93,7 @@ def purge_recycle() -> int:
                 db.delete_recycle_item(int(item["id"]))
                 removed += 1
         except Exception:
+            log.debug("protection.py:95 except Exception:", exc_info=True)
             continue
     return removed
 
@@ -213,7 +214,7 @@ def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
             try:
                 old.unlink()
             except OSError:
-                pass
+                log.debug("protection.py:215 except OSError:", exc_info=True)
         if dropped:
             try:
                 db.prune_version_snapshots(dropped)
@@ -226,7 +227,7 @@ def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
                 if part.stat().st_mtime < cutoff:
                     part.unlink()
             except OSError:
-                pass
+                log.debug("protection.py:228 except OSError:", exc_info=True)
         return True
     except Exception as exc:
         strict = db.get_setting("version_strict", "0") == "1"

@@ -38,6 +38,7 @@ def list_backups() -> list[dict[str, Any]]:
         try:
             stat = path.stat()
         except OSError:
+            log.debug("autobackup.py:40 except OSError:", exc_info=True)
             continue
         items.append({"name": path.name, "path": str(path), "size": stat.st_size,
                       "mtime": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S")})

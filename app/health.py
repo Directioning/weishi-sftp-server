@@ -52,6 +52,7 @@ def _run_text(args: list[str], timeout: float = 8.0) -> str:
         try:
             return raw.decode(enc)
         except (LookupError, UnicodeDecodeError):
+            log.debug("health.py:54 except (LookupError, UnicodeDecodeError):", exc_info=True)
             continue
     return raw.decode("utf-8", "replace")
 
@@ -74,6 +75,7 @@ def _netstat_listen() -> dict[int, list[tuple[str, int]]]:
                     port = int(port_text)
                     pid = int(parts[4])
                 except ValueError:
+                    log.debug("health.py:76 except ValueError:", exc_info=True)
                     continue
                 result.setdefault(port, []).append((addr.strip("[]"), pid))
         else:
@@ -85,6 +87,7 @@ def _netstat_listen() -> dict[int, list[tuple[str, int]]]:
                 try:
                     port = int(port_text)
                 except ValueError:
+                    log.debug("health.py:87 except ValueError:", exc_info=True)
                     continue
                 pid = 0
                 if "pid=" in line:

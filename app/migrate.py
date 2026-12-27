@@ -62,6 +62,7 @@ def scan(root: str) -> dict[str, Any]:
             try:
                 st = os.lstat(path)
             except OSError:
+                log.debug("migrate.py:64 except OSError:", exc_info=True)
                 continue
             if os.path.islink(path):
                 continue

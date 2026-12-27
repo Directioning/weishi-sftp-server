@@ -1,0 +1,20 @@
+# -*- coding: utf-8 -*-
+"""管理台路由分组（1.9.18 由 app/web.py 拆分，审查意见 #58）。
+
+每个子模块提供 `build(app, ctx)`：把路由注册到 Flask app 上，
+endpoint 名沿用拆分前的函数名，因此模板里的 url_for 与既有测试都不需要改。
+"""
+from __future__ import annotations
+
+
+def route(app, rule, **options):
+    """替代原来的 @app.route：用函数名做 endpoint，注册后原样返回函数。"""
+    def deco(func):
+        app.add_url_rule(rule, func.__name__, func, **options)
+        return func
+    return deco
+
+
+from . import auth, dashboard, ops, security, api, settings, groups, users, logs, files  # noqa: E402
+
+MODULES = [auth, dashboard, ops, security, api, settings, groups, users, logs, files]

@@ -134,6 +134,9 @@ jobs:
       # 1.9.17 新增：管理台可用性（响应式 / 表格工具 / 筛选预设 / 快速搜索 / 配置说明 / 提示条）
       - name: Admin UI usability (93)
         run: python tests/test_1917_ui.py
+      # 1.9.18 新增：Web 层拆分等价性（路由表快照）与异常/日志规范
+      - name: Web package split, error & log conventions (65)
+        run: python tests/test_1918_web_split.py
 
   # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
   compat313:
@@ -165,6 +168,7 @@ jobs:
           python tests/test_1915_mounts.py
           python tests/test_1916_exts_resume_migrate.py
           python tests/test_1917_ui.py
+          python tests/test_1918_web_split.py
           python tests/test_197_users.py
           python tests/test_199_versions.py
           python tests/test_admin_backup.py

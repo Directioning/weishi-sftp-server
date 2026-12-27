@@ -85,7 +85,7 @@ def _db_counts() -> dict[str, int]:
         finally:
             con.close()
     except sqlite3.Error:
-        pass
+        log.debug("backup.py:87 except sqlite3.Error:", exc_info=True)
     return counts
 
 
@@ -107,7 +107,7 @@ def _snapshot_db_bytes() -> bytes:
         try:
             os.unlink(tmp.name)
         except OSError:
-            pass
+            log.debug("backup.py:109 except OSError:", exc_info=True)
     return data
 
 
@@ -178,7 +178,7 @@ def create_backup() -> tuple[bytes, dict[str, Any]]:
              "sha256": _sha256_bytes(blob), "counts": manifest["counts"]},
             ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError:
-        pass
+        log.debug("backup.py:180 except OSError:", exc_info=True)
     return blob, manifest
 
 
@@ -316,7 +316,7 @@ def apply_pending_restore() -> dict[str, Any] | None:
             LAST_RESTORE.write_text(json.dumps(result, ensure_ascii=False, indent=2),
                                     encoding="utf-8")
         except OSError:
-            pass
+            log.debug("backup.py:318 except OSError:", exc_info=True)
         PENDING_ZIP.replace(PENDING_ZIP.with_name("payload.failed.zip"))
         return result
     shutil.rmtree(PENDING_DIR, ignore_errors=True)

@@ -78,7 +78,7 @@ def ensure_certificate() -> tuple[str, str]:
     try:
         os.chmod(KEY_PATH, 0o600)
     except Exception:
-        pass
+        log.debug("ftp_server.py:80 except Exception:", exc_info=True)
     return str(CERT_PATH), str(KEY_PATH)
 
 
@@ -454,7 +454,7 @@ class _DTPLimitMixin:
                 if name:
                     os.remove(name)
             except OSError:
-                pass
+                log.debug("ftp_server.py:456 except OSError:", exc_info=True)
             self._resp = None
             try:
                 self.cmd_channel.respond("552 Exceeded storage allocation.", logfun=logger.info)
@@ -507,7 +507,7 @@ class _HandlerMixin:
                 try:
                     self.close()
                 except Exception:
-                    pass
+                    log.debug("ftp_server.py:509 except Exception:", exc_info=True)
                 return
         netlog.note("connect", self.remote_ip, net_cfg["log_connect"], "FTP 连接建立")
 
@@ -584,7 +584,7 @@ class _HandlerMixin:
             try:
                 os.remove(file)
             except OSError:
-                pass
+                log.debug("ftp_server.py:586 except OSError:", exc_info=True)
             _audit("upload", self.session_ctx, vpath,
                    "FTP 上传超过单文件上限，已丢弃", ok=False)
             return
@@ -600,7 +600,7 @@ class _HandlerMixin:
             try:
                 os.remove(file)
             except OSError:
-                pass
+                log.debug("ftp_server.py:602 except OSError:", exc_info=True)
 
 
 class _TLSHandler(_HandlerMixin, TLS_FTPHandler):

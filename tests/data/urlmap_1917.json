@@ -1,0 +1,708 @@
+{
+ "count": 87,
+ "rules": [
+  {
+   "rule": "/",
+   "endpoint": "dashboard",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/account/password",
+   "endpoint": "change_password",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/account/profile",
+   "endpoint": "account_profile",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/account/totp",
+   "endpoint": "account_totp",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/admins",
+   "endpoint": "admins_page",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/admins/<int:admin_id>/delete",
+   "endpoint": "admins_delete",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/admins/<int:admin_id>/password",
+   "endpoint": "admins_reset_password",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/admins/<int:admin_id>/role",
+   "endpoint": "admins_role",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/admins/create",
+   "endpoint": "admins_create",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/api/browse",
+   "endpoint": "browse_api",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/api/browse/mkdir",
+   "endpoint": "browse_mkdir_api",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/api/quick-search",
+   "endpoint": "api_quick_search",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/api/status",
+   "endpoint": "api_status",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/api/storage/history",
+   "endpoint": "api_storage_history",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/api/system/stats",
+   "endpoint": "api_system_stats",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/api/transfers",
+   "endpoint": "api_transfers",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/backup",
+   "endpoint": "backup_page",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/backup/cancel",
+   "endpoint": "backup_cancel",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/backup/create",
+   "endpoint": "backup_create",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/backup/restore",
+   "endpoint": "backup_restore",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/browse",
+   "endpoint": "browse",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/browse/mkdir",
+   "endpoint": "browse_mkdir",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/diagnostics",
+   "endpoint": "diagnostics_page",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/diagnostics/export",
+   "endpoint": "diagnostics_export",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/files/hash",
+   "endpoint": "file_hash",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/groups",
+   "endpoint": "groups",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/groups/<int:group_id>/delete",
+   "endpoint": "group_delete",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/groups/<int:group_id>/edit",
+   "endpoint": "group_edit",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/groups/<int:group_id>/migrate",
+   "endpoint": "group_migrate",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/groups/new",
+   "endpoint": "group_new",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/groups/save",
+   "endpoint": "group_save",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/health",
+   "endpoint": "health_page",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/healthz",
+   "endpoint": "healthz",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/help",
+   "endpoint": "help_page",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/login",
+   "endpoint": "login",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logout",
+   "endpoint": "logout",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs",
+   "endpoint": "logs",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs/archive",
+   "endpoint": "logs_archive",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs/archive/status",
+   "endpoint": "logs_archive_status",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs/clear",
+   "endpoint": "logs_clear",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs/export.csv",
+   "endpoint": "logs_export",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs/geo-allow",
+   "endpoint": "logs_geo_allow",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs/prune",
+   "endpoint": "logs_prune",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/logs/verify",
+   "endpoint": "logs_verify",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/maintenance/run",
+   "endpoint": "maintenance_run",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/pending",
+   "endpoint": "pending_page",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/pending/<int:pending_id>/delete",
+   "endpoint": "pending_delete_file",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/pending/<int:pending_id>/dismiss",
+   "endpoint": "pending_dismiss",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/pending/cleanup",
+   "endpoint": "pending_cleanup_now",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/recycle",
+   "endpoint": "recycle",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/recycle/delete",
+   "endpoint": "recycle_delete",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/recycle/restore",
+   "endpoint": "recycle_restore",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/security/bans",
+   "endpoint": "security_bans",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/security/bans/release",
+   "endpoint": "security_bans_release",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/security/permanent/add",
+   "endpoint": "security_permanent_add",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/security/permanent/release",
+   "endpoint": "security_permanent_release",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/security/session/kick",
+   "endpoint": "security_session_kick",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/server/<action>",
+   "endpoint": "server_control",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/server/ftp/<action>",
+   "endpoint": "ftp_control",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/settings",
+   "endpoint": "settings",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/settings/geo-allow",
+   "endpoint": "settings_geo_allow",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/settings/lan-access",
+   "endpoint": "settings_lan_access",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/settings/regenerate-hostkey",
+   "endpoint": "regenerate_hostkey",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/settings/test-alert",
+   "endpoint": "settings_test_alert",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/static/<path:filename>",
+   "endpoint": "static",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/templates",
+   "endpoint": "templates",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/templates/<int:template_id>/delete",
+   "endpoint": "template_delete",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/templates/save",
+   "endpoint": "template_save",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/traffic",
+   "endpoint": "traffic",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users",
+   "endpoint": "users",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/<int:user_id>/apply_template",
+   "endpoint": "user_apply_template",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/<int:user_id>/delete",
+   "endpoint": "user_delete",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/<int:user_id>/edit",
+   "endpoint": "user_edit",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/<int:user_id>/kick",
+   "endpoint": "user_kick",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/<int:user_id>/roots/<int:root_id>/delete",
+   "endpoint": "user_root_delete",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/<int:user_id>/roots/add",
+   "endpoint": "user_root_add",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/batch",
+   "endpoint": "users_batch",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/export.csv",
+   "endpoint": "users_export",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/import",
+   "endpoint": "users_import",
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/new",
+   "endpoint": "user_new",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/save",
+   "endpoint": "user_save",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/temp",
+   "endpoint": "user_temp",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/users/template.csv",
+   "endpoint": "users_template",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/versions",
+   "endpoint": "versions",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/versions/<int:snap_id>/delete",
+   "endpoint": "version_delete",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/versions/<int:snap_id>/download",
+   "endpoint": "version_download",
+   "methods": [
+    "GET"
+   ],
+   "defaults": []
+  },
+  {
+   "rule": "/versions/<int:snap_id>/restore",
+   "endpoint": "version_restore",
+   "methods": [
+    "POST"
+   ],
+   "defaults": []
+  }
+ ]
+}

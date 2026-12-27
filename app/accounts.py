@@ -9,11 +9,14 @@
 """
 from __future__ import annotations
 
+import logging
 import secrets
 import string
 from datetime import datetime, timedelta
 
 from . import database as db
+
+log = logging.getLogger("accounts")
 
 EXPIRE_FORMAT = "%Y-%m-%d %H:%M:%S"
 PRESETS = (1, 7, 30, 90)
@@ -36,6 +39,7 @@ def normalize_expires(text: str) -> tuple[str, str]:
         try:
             parsed = datetime.strptime(text, fmt)
         except ValueError:
+            log.debug("accounts.py:38 except ValueError:", exc_info=True)
             continue
         return parsed.strftime(EXPIRE_FORMAT), ""
     return "", "有效期格式不正确，请填 2026-12-31 或 2026-12-31 18:00 这样的日期时间。"

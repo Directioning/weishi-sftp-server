@@ -70,7 +70,7 @@ def write_admin_password(password: str, note: str = "", username: str = "admin",
     try:
         os.chmod(ADMIN_PASSWORD_FILE, 0o600)
     except Exception:
-        pass
+        log.debug("runtime.py:72 except Exception:", exc_info=True)
     return ADMIN_PASSWORD_FILE
 
 
@@ -105,7 +105,7 @@ def ensure_web_certificate() -> tuple[str, str]:
     try:
         os.chmod(key_path, 0o600)
     except Exception:
-        pass
+        log.debug("runtime.py:107 except Exception:", exc_info=True)
     return str(cert_path), str(key_path)
 
 
@@ -309,12 +309,12 @@ class Runtime:
                 else:
                     server.close()
             except Exception:
-                pass
+                log.debug("runtime.py:311 except Exception:", exc_info=True)
             try:
                 if hasattr(server, "server_close"):
                     server.server_close()
             except Exception:
-                pass
+                log.debug("runtime.py:316 except Exception:", exc_info=True)
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=3)
 
@@ -420,6 +420,6 @@ class Runtime:
             while not stop_event.is_set():
                 stop_event.wait(1)
         except KeyboardInterrupt:
-            pass
+            log.debug("runtime.py:422 except KeyboardInterrupt:", exc_info=True)
         finally:
             self.shutdown()
