@@ -56,7 +56,7 @@ AUDITOR_SELF_ENDPOINTS = {"login", "logout", "change_password",
                           "account_profile", "account_totp"}
 # 只读审计员允许访问的查看类页面
 AUDITOR_READ_PAGES = {"dashboard", "logs", "logs_export", "security_bans", "help_page", "templates",
-                      "static"}
+                      "static", "reports_page", "reports_download", "observe_page", "health_page"}
 SESSION_IDLE_SECONDS = 4 * 60 * 60
 ADMIN_PASSWORD_MIN_LEN = 12
 # 账号不存在时也执行一次等成本校验，降低通过响应时间枚举账号的风险
@@ -392,6 +392,32 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             "date_from": _clean_date(request.args.get("date_from")),
             "date_to": _clean_date(request.args.get("date_to")),
         }
+
+    def _filter_text(filters: dict[str, Any]) -> str:
+        """2.0.13：把检索条件压成一行人能读的摘要，写进 audit_query 留痕。"""
+        parts = []
+        for key, label in (("event", "事件"), ("username", "账号"), ("ip", "来源IP"),
+                           ("path", "路径"), ("date_from", "起"), ("date_to", "止")):
+            value = filters.get(key)
+            if value:
+                parts.append("%s=%s" % (label, value))
+        if filters.get("only_failed"):
+            parts.append("只看失败")
+        return "、".join(parts) if parts else "无筛选（全部）"
+
+    def _note_query(kind: str, filters: dict[str, Any], rows: int, started: float,
+                    extra: str = "") -> None:
+        """2.0.13：谁在什么时候查 / 导出了什么、命中多少、花了多久，本身也要留痕。"""
+        elapsed_ms = max(0, int((time.time() - started) * 1000))
+        detail = "%s：%s，命中 %d 条，耗时 %d ms" % (kind, _filter_text(filters), rows,
+                                                   elapsed_ms)
+        if extra:
+            detail += "，" + extra
+        try:
+            db.audit("audit_query", username=session.get("admin", ""), ip=_client_ip(),
+                     detail=detail[:400])
+        except Exception:  # noqa: BLE001 - 留痕失败不能影响检索本身
+            log.debug("写审计检索留痕失败", exc_info=True)
 
     ARCHIVE_HEADER = ["时间", "事件", "账号", "来源IP", "路径", "详情", "结果", "行哈希"]
     archive_state: dict[str, Any] = {"state": "idle"}

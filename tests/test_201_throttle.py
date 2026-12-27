@@ -235,7 +235,7 @@ def case_schema():
           any(r[1] == "max_kbps" and str(r[4]) == "0" for r in default))
     con.close()
 
-    check("结构版本已升到 3（2.0.9 batch_jobs）", dbmigrate.SCHEMA_VERSION == 3,
+    check("结构版本已升到 4（2.0.13 审计索引）", dbmigrate.SCHEMA_VERSION == 4,
           dbmigrate.SCHEMA_VERSION)
     steps = {v: name for v, name, _fn in dbmigrate.STEPS}
     check("迁移步骤里登记了第 2 步", 2 in steps and "max_kbps" in steps[2], steps.get(2))

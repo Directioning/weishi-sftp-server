@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 import logging
+import time
 
 from flask import (Response, abort, current_app, flash, g, jsonify, redirect,
                    render_template, request, send_file, send_from_directory, session,
@@ -28,11 +29,15 @@ def build(app, ctx):
     def logs():
         """1.9.5：改为按 id 游标翻页，百万级日志深翻页不再随页码变慢。"""
         filters = _log_filters()
+        started = time.time()
         before_id = max(0, _form_int("before_id", 0, request.args))
         after_id = max(0, _form_int("after_id", 0, request.args))
         items, has_more = db.list_logs_cursor(limit=PAGE_SIZE, before_id=before_id,
                                               after_id=after_id, **filters)
         total = db.count_logs(**filters)
+        # 2.0.13：审计检索留痕（条件摘要 + 命中条数 + 耗时）
+        _note_query("检索审计日志", filters, total, started,
+                    "本页 %d 条" % len(items))
         return render_template("logs.html", logs=items, total=total, has_more=has_more,
                                has_newer=after_id > 0,
                                newest_id=(int(items[0]["id"]) if items else 0),
@@ -46,7 +51,12 @@ def build(app, ctx):
     def logs_export():
         """1.9.5：按筛选条件流式导出全部记录（原实现只导前 5000 条）。"""
         filters = _log_filters()
+        started = time.time()
+        # 2.0.13：导出同样留痕（导出多少条比看多少条更该记）。
+        # 命中条数按「留痕这一行之前」的数算，与响应头 X-Audit-Rows 同口径；
+        # 流式导出本身随后会多带上这一条留痕行，属预期。
         total = db.count_logs(**filters)
+        _note_query("导出审计日志", filters, total, started, "格式 CSV")
 
         def _stream():
             buf = io.StringIO()

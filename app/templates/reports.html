@@ -112,7 +112,7 @@
           <td class="mono">{{ d.name }}</td>
           <td>{{ (d.attempts or [])|join(' + ') or '-' }}</td>
           <td>{{ '成功' if d.ok else '失败' }}</td>
-          <td class="subtle">{{ (d.errors or [])|join('；')[:200] or '-' }}</td>
+          <td class="subtle">{{ ((d.errors or [])|join('；'))[:200] or '-' }}</td>
         </tr>
         {% endfor %}
       </tbody>

@@ -62,6 +62,13 @@ def build(app, ctx):
         target = folder / f"{name}.{fmt}"
         if not target.exists():
             abort(404)
+        # 2.0.13：报表下载也留痕（下载了哪份、多大），与检索 / 导出同一口径
+        try:
+            db.audit("audit_query", username=session.get("admin", ""), ip=_client_ip(),
+                     detail=("下载报表：%s.%s，%d 字节"
+                             % (name, fmt, int(target.stat().st_size)))[:400])
+        except Exception:  # noqa: BLE001 - 留痕失败不影响下载
+            log.debug("写报表下载留痕失败", exc_info=True)
         return send_file(str(target), as_attachment=True, download_name=target.name)
 
     @_route(app, "/reports/delete", methods=["POST"])

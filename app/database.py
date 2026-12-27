@@ -184,6 +184,9 @@ CREATE TABLE IF NOT EXISTS perm_templates (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
+-- 2.0.13：按账号 / 事件各自的复合索引，百万行量级下「账号 + 时间」「事件 + 时间」两路筛选不再全表扫
+CREATE INDEX IF NOT EXISTS idx_audit_user_ts ON audit_logs(username, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_action_ts ON audit_logs(event, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_version_path ON version_snapshots(group_id, vpath, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_perm_template_name ON perm_templates(name);
 -- 1.9.12：按账号按天累计的上下行流量。只存日粒度，月/年靠区间查询汇总，
