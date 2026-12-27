@@ -24,7 +24,7 @@
     <form method="post" action="{{ url_for('user_apply_template', user_id=user.id) }}" class="toolbar"
           data-confirm="用所选模板覆盖本账号的权限与策略？账号名、密码、所属组、公钥不会变。">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-      <select name="template_id" style="width:260px">
+      <select name="template_id" aria-label="按权限模板快速填充" style="width:260px">
         {% for t in templates %}
         <option value="{{ t.id }}">{{ t.name }}</option>
         {% endfor %}
@@ -233,10 +233,10 @@
   <table class="table">
     <thead>
       <tr>
-        <th style="width:170px">挂载名（虚拟路径）</th>
-        <th>真实目录</th>
-        <th style="width:110px">状态</th>
-        <th style="width:110px">操作</th>
+        <th style="width:170px" scope="col">挂载名（虚拟路径）</th>
+        <th scope="col">真实目录</th>
+        <th style="width:110px" scope="col">状态</th>
+        <th style="width:110px" scope="col">操作</th>
       </tr>
     </thead>
     <tbody>

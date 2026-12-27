@@ -65,7 +65,7 @@
     {% if items %}
     <table class="table">
       <thead>
-        <tr><th>报表</th><th>文件</th><th>大小</th><th>生成时间</th><th>操作</th></tr>
+        <tr><th scope="col">报表</th><th scope="col">文件</th><th scope="col">大小</th><th scope="col">生成时间</th><th scope="col">操作</th></tr>
       </thead>
       <tbody>
         {% for item in items %}
@@ -104,7 +104,7 @@
   <div class="card-body">
     {% if deliveries %}
     <table class="table">
-      <thead><tr><th>时间</th><th>报表</th><th>通道</th><th>结果</th><th>说明</th></tr></thead>
+      <thead><tr><th scope="col">时间</th><th scope="col">报表</th><th scope="col">通道</th><th scope="col">结果</th><th scope="col">说明</th></tr></thead>
       <tbody>
         {% for d in deliveries %}
         <tr>

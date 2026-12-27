@@ -7,7 +7,7 @@
   <table class="table" data-table-tools="bans-1">
     <thead>
       <tr>
-        <th>来源 IP</th><th>触发账号</th><th>失败次数</th><th>封禁次数</th><th>封禁时间</th><th>剩余时长</th><th>解封时间</th><th>操作</th>
+        <th scope="col">来源 IP</th><th scope="col">触发账号</th><th scope="col">失败次数</th><th scope="col">封禁次数</th><th scope="col">封禁时间</th><th scope="col">剩余时长</th><th scope="col">解封时间</th><th scope="col">操作</th>
       </tr>
     </thead>
     <tbody>
@@ -43,7 +43,7 @@
   <table class="table" data-table-tools="bans-2">
     <thead>
       <tr>
-        <th>账号</th><th>来源 IP</th><th>失败次数</th><th>锁定时间</th><th>剩余时长</th><th>解锁时间</th><th>操作</th>
+        <th scope="col">账号</th><th scope="col">来源 IP</th><th scope="col">失败次数</th><th scope="col">锁定时间</th><th scope="col">剩余时长</th><th scope="col">解锁时间</th><th scope="col">操作</th>
       </tr>
     </thead>
     <tbody>
@@ -164,13 +164,13 @@
     </div>
     <form method="post" action="{{ url_for('security_permanent_add') }}" class="inline-form" style="margin:12px 0">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-      <input name="ip" type="text" placeholder="要永久封禁的 IP，如 203.0.113.10" required style="min-width:260px">
-      <input name="reason" type="text" placeholder="原因（可选）" maxlength="200" style="min-width:220px">
+      <input name="ip" aria-label="要永久封禁的 IP" type="text" placeholder="要永久封禁的 IP，如 203.0.113.10" required style="min-width:260px">
+      <input name="reason" aria-label="封禁原因" type="text" placeholder="原因（可选）" maxlength="200" style="min-width:220px">
       <button class="btn btn-danger" type="submit" data-confirm="确认把该 IP 加入永久封禁池？">加入永久池</button>
     </form>
     {% if permanent_bans %}
     <table class="table" data-table-tools="bans-3">
-      <thead><tr><th>IP</th><th>原因</th><th>来源 / 操作人</th><th>加入时间</th><th>操作</th></tr></thead>
+      <thead><tr><th scope="col">IP</th><th scope="col">原因</th><th scope="col">来源 / 操作人</th><th scope="col">加入时间</th><th scope="col">操作</th></tr></thead>
       <tbody>
       {% for item in permanent_bans %}
         <tr>

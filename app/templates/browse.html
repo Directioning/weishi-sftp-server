@@ -22,7 +22,7 @@
   <div class="card-body">
     <form method="get" action="{{ url_for('browse') }}" class="browse-bar" data-browse-nav>
       {% if pick %}<input type="hidden" name="pick" value="1">{% endif %}
-      <input type="text" name="path" value="{{ current }}" placeholder="输入绝对路径，例如 D:\SFTP" style="flex:1">
+      <input type="text" name="path" aria-label="输入绝对路径" value="{{ current }}" placeholder="输入绝对路径，例如 D:\SFTP" style="flex:1">
       <button class="btn" type="submit">前往</button>
       {% if parent %}<a class="btn" href="{{ url_for('browse', path=parent, pick='1' if pick else '') }}">上一级</a>{% endif %}
       {% if pick and current %}
@@ -36,7 +36,7 @@
         <input type="hidden" name="path" value="{{ current }}">
         {% if pick %}<input type="hidden" name="pick" value="1">{% endif %}
         <span class="newbar-label">新建文件夹</span>
-        <input type="text" name="name" required maxlength="80"
+        <input type="text" name="name" aria-label="新文件夹名称" required maxlength="80"
                placeholder="例如：财务组、项目资料" style="flex:1;max-width:340px">
         <button class="btn" type="submit">新建</button>
         <span class="hint">在 {{ current }} 下创建</span>

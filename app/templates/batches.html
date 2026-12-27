@@ -21,7 +21,7 @@
   <div class="card-body tight">
     {% if items %}
     <table class="table" data-table-tools="batches-1">
-      <thead><tr><th>批次号</th><th>操作</th><th>操作人</th><th>命中 / 改动 / 失败</th><th>状态</th><th>时间</th></tr></thead>
+      <thead><tr><th scope="col">批次号</th><th scope="col">操作</th><th scope="col">操作人</th><th scope="col">命中 / 改动 / 失败</th><th scope="col">状态</th><th scope="col">时间</th></tr></thead>
       <tbody>
       {% for b in items %}
         <tr>

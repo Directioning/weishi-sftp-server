@@ -311,7 +311,7 @@ textarea{min-height:76px;resize:vertical}
   --brand:#4353e8;
   --brand-dark:#3340c9;
   --brand-soft:#edf0ff;
-  --green:#07936b;
+  --green:#0a8666;
   --green-soft:#e8f8f2;
   --red:#d92d20;
   --red-soft:#fef0ef;
@@ -1185,3 +1185,26 @@ html[data-theme="dark"] .effect-conn{background:#18294d;color:#9dbaff}
 .grid-cards .stat-value { font-size: 20px; font-weight: 600; line-height: 1.25; }
 #build-info .card-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 #build-info .card-head h2 { margin: 0; }
+
+/* ===== 2.0.18 可及性：跳到主内容、读屏专用文本、滚动表格焦点 ===== */
+.skip-link{
+  position:absolute;left:-9999px;top:0;z-index:9999;
+  padding:10px 16px;border-radius:0 0 10px 0;
+  background:var(--brand);color:#fff;font-size:13px;font-weight:600;text-decoration:none;
+}
+.skip-link:focus,.skip-link:focus-visible{
+  left:0;top:0;outline:3px solid #fff;outline-offset:-3px;
+}
+.sr-only{
+  position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+  overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;
+}
+/* 键盘用户靠焦点看清当前在哪：链接、可滚动表格容器 */
+a:focus-visible{outline:3px solid rgba(67,83,232,.35);outline-offset:2px;border-radius:4px}
+.table-scroll:focus-visible,.card-body.tight:focus-visible{
+  outline:3px solid rgba(67,83,232,.35);outline-offset:2px;border-radius:8px;
+}
+main:focus{outline:none}
+@media (prefers-reduced-motion:reduce){
+  *{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
+}

@@ -45,7 +45,7 @@
   <div class="card-body">
     {% if info.expiring %}
     <table class="table">
-      <thead><tr><th>账号</th><th>账号组</th><th>到期时间</th><th>剩余</th><th>提醒状态</th><th>操作</th></tr></thead>
+      <thead><tr><th scope="col">账号</th><th scope="col">账号组</th><th scope="col">到期时间</th><th scope="col">剩余</th><th scope="col">提醒状态</th><th scope="col">操作</th></tr></thead>
       <tbody>
       {% for u in info.expiring %}
         <tr>
@@ -86,7 +86,7 @@
       <button class="btn btn-sm btn-danger" type="submit">一键停用全部空置账号</button>
     </form>
     <table class="table">
-      <thead><tr><th>账号</th><th>账号组</th><th>最近活动</th><th>空置天数</th><th>到期时间</th><th>操作</th></tr></thead>
+      <thead><tr><th scope="col">账号</th><th scope="col">账号组</th><th scope="col">最近活动</th><th scope="col">空置天数</th><th scope="col">到期时间</th><th scope="col">操作</th></tr></thead>
       <tbody>
       {% for u in info.idle %}
         <tr>
@@ -120,7 +120,7 @@
   <div class="card-body">
     {% if info.disabled %}
     <table class="table">
-      <thead><tr><th>账号</th><th>账号组</th><th>停用原因</th><th>到期时间</th><th>最近登录</th><th>操作</th></tr></thead>
+      <thead><tr><th scope="col">账号</th><th scope="col">账号组</th><th scope="col">停用原因</th><th scope="col">到期时间</th><th scope="col">最近登录</th><th scope="col">操作</th></tr></thead>
       <tbody>
       {% for u in info.disabled %}
         <tr>

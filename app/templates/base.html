@@ -22,6 +22,7 @@
 </head>
 <body>
 {% block body %}
+<a class="skip-link" href="#main">跳到主要内容</a>
 <div class="layout">
   <aside class="sidebar">
     <div class="brand">
@@ -146,7 +147,7 @@
     </div>
   </aside>
 
-  <main class="main">
+  <main class="main" id="main" tabindex="-1">
     <div class="nav-backdrop" id="navBackdrop" hidden></div>
     <header class="topbar">
       <button type="button" class="nav-toggle" id="navToggle" aria-label="打开导航" aria-expanded="false">☰</button>
@@ -216,6 +217,7 @@
 <script src="{{ url_for('static', filename='filter-presets.js') }}?v={{ APP_VERSION }}"></script>
 <script src="{{ url_for('static', filename='quick-search.js') }}?v={{ APP_VERSION }}"></script>
 <script src="{{ url_for('static', filename='folder-picker.js') }}?v={{ APP_VERSION }}"></script>
+<script src="{{ url_for('static', filename='a11y.js') }}?v={{ APP_VERSION }}"></script>
 <script>
   /* 1.9.17（#51）：窄屏把侧栏收成抽屉，点汉堡开、点遮罩或 Esc 关。 */
   (function () {

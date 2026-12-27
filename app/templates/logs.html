@@ -42,7 +42,7 @@
       <label class="hint" style="display:flex;align-items:center;gap:6px">结束
         <input type="date" name="date_to" value="{{ date_to or '' }}" title="归档结束日期（留空=最新）" style="width:150px">
       </label>
-      <input type="number" name="part_rows" value="0" min="0" step="100" title="每个分卷行数，0=不分卷"
+      <input type="number" name="part_rows" aria-label="每个分卷行数（0 不分卷）" value="0" min="0" step="100" title="每个分卷行数，0=不分卷"
              style="width:110px" placeholder="分卷行数">
       <button class="btn btn-sm" type="submit">开始归档</button>
       <span class="hint">日期留空=不限范围；分卷行数 0=不分卷；不会删除在线记录</span>
@@ -53,17 +53,17 @@
 <section class="card">
   <div class="card-head">
     <form method="get" action="{{ url_for('logs') }}" class="toolbar" data-filter-preset="logs">
-      <select name="event" style="width:170px">
+      <select name="event" aria-label="按事件类型筛选" style="width:170px">
         <option value="">全部事件</option>
         {% for value, label in [('login','登录成功'),('login_denied','登录失败'),('upload','上传'),('download','下载'),('delete','删除文件'),('rmdir','删除目录'),('mkdir','新建目录'),('rename','重命名'),('deny','权限拒绝'),('ip_ban','IP 封禁'),('geo_block','地域拒绝'),('geo_block_summary','地域拒绝汇总'),('account_lock','账号锁定'),('version_backup_fail','旧版本备份失败'),('security_release','解除封禁'),('timeout','空闲断开'),('server_start','服务启动'),('server_stop','服务停止'),('admin_login','管理台登录'),('admin_logout','管理台退出'),('admin_password','管理员改密'),('settings_update','修改设置'),('user_create','新建账号'),('user_update','更新账号'),('user_delete','删除账号'),('group_create','新建账号组'),('import','批量导入'),('export','导出账号')] %}
           <option value="{{ value }}" {{ 'selected' if event == value }}>{{ label }}</option>
         {% endfor %}
       </select>
-      <input type="text" name="username" value="{{ username }}" placeholder="账号过滤" style="width:150px">
-      <input type="text" name="ip" value="{{ ip or '' }}" placeholder="来源 IP（支持前缀）" style="width:160px">
-      <input type="text" name="path" value="{{ path or '' }}" placeholder="路径或详情关键字" style="width:190px">
-      <input type="date" name="date_from" value="{{ date_from or '' }}" title="起始日期" style="width:150px">
-      <input type="date" name="date_to" value="{{ date_to or '' }}" title="结束日期" style="width:150px">
+      <input type="text" name="username" aria-label="账号过滤" value="{{ username }}" placeholder="账号过滤" style="width:150px">
+      <input type="text" name="ip" aria-label="来源 IP 过滤" value="{{ ip or '' }}" placeholder="来源 IP（支持前缀）" style="width:160px">
+      <input type="text" name="path" aria-label="路径或详情关键字" value="{{ path or '' }}" placeholder="路径或详情关键字" style="width:190px">
+      <input type="date" name="date_from" aria-label="起始日期" value="{{ date_from or '' }}" title="起始日期" style="width:150px">
+      <input type="date" name="date_to" aria-label="结束日期" value="{{ date_to or '' }}" title="结束日期" style="width:150px">
       <label class="check" style="font-size:12.5px">
         <input type="checkbox" name="failed" value="1" {{ 'checked' if only_failed }}> 仅看失败
       </label>
@@ -75,7 +75,7 @@
   <div class="card-body tight">
     {% if logs %}
     <table class="table" data-table-tools="logs-1">
-      <thead><tr><th style="width:150px">时间</th><th style="width:110px">事件</th><th>账号</th><th>来源 IP</th><th>路径</th><th>详情</th><th style="width:70px">结果</th>{% if not is_auditor %}<th style="width:120px">来源白名单</th>{% endif %}</tr></thead>
+      <thead><tr><th style="width:150px" scope="col">时间</th><th style="width:110px" scope="col">事件</th><th scope="col">账号</th><th scope="col">来源 IP</th><th scope="col">路径</th><th scope="col">详情</th><th style="width:70px" scope="col">结果</th>{% if not is_auditor %}<th style="width:120px" scope="col">来源白名单</th>{% endif %}</tr></thead>
       <tbody>
       {% for item in logs %}
         <tr>

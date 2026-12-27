@@ -50,7 +50,7 @@
   </div>
   <div class="card-body">
     <table class="table" data-table-tools="health-1">
-      <thead><tr><th style="width:220px">检查项</th><th style="width:110px">状态</th><th>结果</th><th>说明</th></tr></thead>
+      <thead><tr><th style="width:220px" scope="col">检查项</th><th style="width:110px" scope="col">状态</th><th scope="col">结果</th><th scope="col">说明</th></tr></thead>
       <tbody>
       {% for it in items %}
         <tr>
@@ -79,8 +79,8 @@
   <div class="card-body">
     {% if sessions %}
     <table class="table" data-table-tools="health-2">
-      <thead><tr><th style="width:150px">账号</th><th style="width:90px">协议</th><th style="width:150px">来源 IP</th>
-        <th style="width:150px">已连接时长</th><th style="width:110px">空闲</th><th>上传 / 下载</th></tr></thead>
+      <thead><tr><th style="width:150px" scope="col">账号</th><th style="width:90px" scope="col">协议</th><th style="width:150px" scope="col">来源 IP</th>
+        <th style="width:150px" scope="col">已连接时长</th><th style="width:110px" scope="col">空闲</th><th scope="col">上传 / 下载</th></tr></thead>
       <tbody>
       {% for s in sessions %}
         <tr>

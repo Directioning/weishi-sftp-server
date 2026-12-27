@@ -25,7 +25,7 @@
       FTP 服务随 Windows 服务自动启动；在总览页点“停止 FTP”后会记住关闭状态，下次启动服务不再自动拉起，需要时再点“启动 FTP”。
     </div>
     <table class="table">
-      <thead><tr><th>账号类型</th><th>升级后默认协议</th><th>能否手动开 FTP</th><th>说明</th></tr></thead>
+      <thead><tr><th scope="col">账号类型</th><th scope="col">升级后默认协议</th><th scope="col">能否手动开 FTP</th><th scope="col">说明</th></tr></thead>
       <tbody>
         <tr><td>1.7.0 之前创建的老账号</td><td>仅 SFTP</td><td>可以</td><td>升级不改变现有登录方式；需要 FTP 时在账号编辑页勾选「FTP」</td></tr>
         <tr><td>1.7.0 新建账号</td><td>默认仅勾 SFTP</td><td>可以</td><td>可同时勾选 SFTP + FTP，也可只勾 FTP</td></tr>
@@ -57,7 +57,7 @@
       自动加入的记录来源标记为“自动封禁”，原因写明第几次触发和累计失败次数。
     </div>
     <table class="table">
-      <thead><tr><th>触发封禁次数</th><th>封禁时长</th><th>是否进入永久池</th><th>解封方式</th></tr></thead>
+      <thead><tr><th scope="col">触发封禁次数</th><th scope="col">封禁时长</th><th scope="col">是否进入永久池</th><th scope="col">解封方式</th></tr></thead>
       <tbody>
         <tr><td>第 1 次</td><td>初始时长（默认 15 分钟）</td><td>否</td><td>到期自动解封，或“全部解除 IP”</td></tr>
         <tr><td>第 2 次</td><td>1 小时</td><td>否</td><td>到期自动解封，或“全部解除 IP”</td></tr>
@@ -128,7 +128,7 @@
   <div class="card-body">
     <p>本产品有两处「白名单」，作用完全不同的两道门，<b>都要过</b>，互相不能替代。</p>
     <table class="table">
-      <thead><tr><th>对比项</th><th>账号级「并发 / IP 白名单」</th><th>服务级「来源白名单 geo_allow.txt」</th></tr></thead>
+      <thead><tr><th scope="col">对比项</th><th scope="col">账号级「并发 / IP 白名单」</th><th scope="col">服务级「来源白名单 geo_allow.txt」</th></tr></thead>
       <tbody>
         <tr><td>入口</td><td>账号管理 → 编辑账号</td><td>系统设置 → 页面底部</td></tr>
         <tr><td>作用范围</td><td>仅这一个账号</td><td>所有账号、SFTP 与 FTP 全部协议</td></tr>
@@ -162,7 +162,7 @@
   </div>
   <div class="card-body">
     <table class="table">
-      <thead><tr><th>要做什么</th><th>入口</th></tr></thead>
+      <thead><tr><th scope="col">要做什么</th><th scope="col">入口</th></tr></thead>
       <tbody>
         <tr><td>查看/解封 IP、账号</td><td>安全封禁</td></tr>
         <tr><td>手动加入或解封永久 IP</td><td>安全封禁 → 永久封禁 IP 池</td></tr>

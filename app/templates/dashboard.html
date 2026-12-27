@@ -291,9 +291,9 @@
     {% endif %}
     <table class="table" id="transfer-table">
       <thead>
-        <tr><th style="width:150px">账号 / 来源</th><th style="width:70px">协议</th>
-            <th>文件</th><th style="width:180px">进度</th><th style="width:150px">速度</th>
-            <th style="width:130px">预计剩余</th></tr>
+        <tr><th style="width:150px" scope="col">账号 / 来源</th><th style="width:70px" scope="col">协议</th>
+            <th scope="col">文件</th><th style="width:180px" scope="col">进度</th><th style="width:150px" scope="col">速度</th>
+            <th style="width:130px" scope="col">预计剩余</th></tr>
       </thead>
       <tbody>
       {% for t in stats.transfers %}
@@ -345,7 +345,7 @@
       <br>磁盘保护阈值 <b>{{ stats.min_free_mb }}</b> MB；目录 <span class="mono">{{ stats.auto_backup_dir }}</span>。
     </div>
     <table class="table">
-      <thead><tr><th style="width:170px">任务</th><th style="width:160px">上次运行</th><th>结果</th></tr></thead>
+      <thead><tr><th style="width:170px" scope="col">任务</th><th style="width:160px" scope="col">上次运行</th><th scope="col">结果</th></tr></thead>
       <tbody>
       {% for name, item in (stats.maintenance.tasks or {}).items() %}
         <tr>
@@ -377,7 +377,7 @@
     <div class="card-body tight">
       {% if logs %}
       <table class="table">
-        <thead><tr><th>时间</th><th>事件</th><th>账号</th><th>来源 IP</th><th>结果</th></tr></thead>
+        <thead><tr><th scope="col">时间</th><th scope="col">事件</th><th scope="col">账号</th><th scope="col">来源 IP</th><th scope="col">结果</th></tr></thead>
         <tbody>
         {% for item in logs %}
           <tr>
@@ -510,7 +510,7 @@
   </div>
   {% if THROTTLE_INFO.sched.top %}
   <table class="table" style="margin-top:12px">
-    <thead><tr><th>池</th><th>限速</th><th>排队</th><th>生效次数</th><th>放行量</th></tr></thead>
+    <thead><tr><th scope="col">池</th><th scope="col">限速</th><th scope="col">排队</th><th scope="col">生效次数</th><th scope="col">放行量</th></tr></thead>
     <tbody>
     {% for p in THROTTLE_INFO.sched.top %}
       <tr>

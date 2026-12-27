@@ -15,7 +15,7 @@
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <div class="field">
         <label>当前登录名</label>
-        <input type="text" value="{{ admin.username }}" disabled>
+        <input type="text" value="{{ admin.username }}" disabled aria-label="当前登录名">
       </div>
       <div class="field">
         <label for="username">新登录名</label>

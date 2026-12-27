@@ -59,8 +59,8 @@
         <div class="field">
           <label>并发区间</label>
           <div class="row">
-            <input name="max_sessions_from" type="number" min="0" value="{{ filters.max_sessions_from or '' }}" placeholder="下限">
-            <input name="max_sessions_to" type="number" min="0" value="{{ filters.max_sessions_to or '' }}" placeholder="上限">
+            <input name="max_sessions_from" aria-label="并发下限" type="number" min="0" value="{{ filters.max_sessions_from or '' }}" placeholder="下限">
+            <input name="max_sessions_to" aria-label="并发上限" type="number" min="0" value="{{ filters.max_sessions_to or '' }}" placeholder="上限">
           </div>
           <div class="hint">0 / 空表示不限；上限只匹配「设了并发」的账号。</div>
         </div>
@@ -87,7 +87,7 @@
   <div class="card-body tight">
     {% if plan.items %}
     <table class="table">
-      <thead><tr><th>账号</th><th>账号组</th><th>将被改动</th></tr></thead>
+      <thead><tr><th scope="col">账号</th><th scope="col">账号组</th><th scope="col">将被改动</th></tr></thead>
       <tbody>
       {% for item in plan.items %}
         <tr>

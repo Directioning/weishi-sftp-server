@@ -42,12 +42,12 @@
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
         <input type="hidden" name="action" value="enable">
         <div class="field">
-          <label for="password">当前密码</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" required>
+          <label for="password_enable">当前密码</label>
+          <input id="password_enable" name="password" type="password" autocomplete="current-password" required>
         </div>
         <div class="field">
-          <label for="code">6 位动态码</label>
-          <input id="code" name="code" type="text" inputmode="numeric" maxlength="6" required>
+          <label for="code_enable">6 位动态码</label>
+          <input id="code_enable" name="code" type="text" inputmode="numeric" maxlength="6" required>
         </div>
         <div class="form-actions">
           <button class="btn btn-primary" type="submit">启用双因素</button>

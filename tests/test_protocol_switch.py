@@ -162,7 +162,7 @@ def main() -> int:
 
     # 账号页渲染双协议徽标
     page = client.get("/users").data.decode("utf-8", "ignore")
-    check("账号列表新增协议列", "<th>协议</th>" in page)
+    check("账号列表新增协议列", 'scope="col">协议</th>' in page or "<th>协议</th>" in page)
     check("列表显示 SFTP+FTP 徽标", "SFTP" in page and "FTP" in page)
 
     print("-" * 70)

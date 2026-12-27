@@ -15,7 +15,7 @@
     </div>
     <table class="table" data-table-tools="admins-1">
       <thead>
-        <tr><th>账号</th><th>显示名</th><th>角色</th><th>双因素</th><th>最近登录</th><th>操作</th></tr>
+        <tr><th scope="col">账号</th><th scope="col">显示名</th><th scope="col">角色</th><th scope="col">双因素</th><th scope="col">最近登录</th><th scope="col">操作</th></tr>
       </thead>
       <tbody>
         {% for a in admins %}
@@ -25,7 +25,7 @@
           <td>
             <form method="post" action="{{ url_for('admins_role', admin_id=a.id) }}" class="inline-form">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-              <select name="role" onchange="this.form.submit()">
+              <select name="role" aria-label="按角色筛选" onchange="this.form.submit()">
                 <option value="owner" {{ 'selected' if a.role == 'owner' }}>拥有者</option>
                 <option value="auditor" {{ 'selected' if a.role == 'auditor' }}>只读审计员</option>
               </select>
@@ -37,7 +37,7 @@
             <form method="post" action="{{ url_for('admins_reset_password', admin_id=a.id) }}"
                   class="inline-form" data-confirm="重置 {{ a.username }} 的密码？其旧会话会立即失效。">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
-              <input name="password" type="password" placeholder="新密码（≥12 位）" autocomplete="new-password" required>
+              <input name="password" type="password" aria-label="新密码（≥12 位）" placeholder="新密码（≥12 位）" autocomplete="new-password" required>
               <button class="btn btn-sm" type="submit">重置密码</button>
             </form>
             {% if a.username != session.admin %}

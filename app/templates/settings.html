@@ -699,7 +699,7 @@
     <div class="table-scroll">
       <table class="table settings-ref" data-table-tools="settings-reference">
         <thead>
-          <tr><th style="width:150px">配置项</th><th>说明</th><th style="width:170px">推荐值</th><th style="width:150px">生效方式</th></tr>
+          <tr><th style="width:150px" scope="col">配置项</th><th scope="col">说明</th><th style="width:170px" scope="col">推荐值</th><th style="width:150px" scope="col">生效方式</th></tr>
         </thead>
         <tbody>
         {% for group_name, items in settings_meta.grouped() %}
@@ -746,7 +746,7 @@
       {% if maintenance.last_error %}<br><b style="color:#a52020">最近错误：{{ maintenance.last_error }}</b>{% endif %}
     </div>
     <table class="table" style="margin-top:10px">
-      <thead><tr><th style="width:180px">任务</th><th style="width:170px">上次运行</th><th>结果</th><th style="width:90px">耗时</th></tr></thead>
+      <thead><tr><th style="width:180px" scope="col">任务</th><th style="width:170px" scope="col">上次运行</th><th scope="col">结果</th><th style="width:90px" scope="col">耗时</th></tr></thead>
       <tbody>
       {% for name, item in (maintenance.tasks or {}).items() %}
         <tr>
@@ -819,7 +819,7 @@
           <b>{{ {'off':'不限制','cn':'仅允许中国大陆来源','ip':'仅允许白名单 IP'}.get(geo_check.now.mode, geo_check.now.mode) }}</b>）
         </div>
         <table class="table">
-          <thead><tr><th style="width:26%">模式</th><th style="width:12%">结果</th><th>原因</th><th style="width:22%">命中条目</th></tr></thead>
+          <thead><tr><th style="width:26%" scope="col">模式</th><th style="width:12%" scope="col">结果</th><th scope="col">原因</th><th style="width:22%" scope="col">命中条目</th></tr></thead>
           <tbody>
             <tr>
               <td>仅允许中国大陆来源（cn）</td>

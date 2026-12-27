@@ -134,13 +134,13 @@
     </div>
     <div class="folder-pathbar">
       <span class="folder-path-label">文件夹：</span>
-      <input type="text" id="folderPathInput" readonly placeholder="请选择文件夹">
+      <input type="text" id="folderPathInput" aria-label="选中的文件夹路径" readonly placeholder="请选择文件夹">
       <button class="btn btn-sm" type="button" id="folderUpBtn" disabled>上一级</button>
       <button class="btn btn-sm" type="button" id="folderNewBtn" disabled>新建文件夹</button>
     </div>
     <div class="folder-newbar" id="folderNewBar" hidden>
       <span class="folder-new-label">在已选文件夹中新建：</span>
-      <input type="text" id="folderNewName" maxlength="80" placeholder="输入文件夹名称">
+      <input type="text" id="folderNewName" aria-label="新建文件夹名称" maxlength="80" placeholder="输入文件夹名称">
       <button class="btn btn-sm btn-primary" type="button" id="folderCreateBtn">创建</button>
       <button class="btn btn-sm" type="button" id="folderNewCancelBtn">取消</button>
       <span class="folder-new-error" id="folderNewError"></span>

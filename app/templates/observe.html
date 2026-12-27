@@ -13,7 +13,7 @@
   </div>
   <div class="card-body">
     <table class="table">
-      <thead><tr><th>入口</th><th>用途</th><th>说明</th></tr></thead>
+      <thead><tr><th scope="col">入口</th><th scope="col">用途</th><th scope="col">说明</th></tr></thead>
       <tbody>
         <tr>
           <td class="mono">/healthz</td>
@@ -44,7 +44,7 @@
   </div>
   <div class="card-body">
     <table class="table">
-      <thead><tr><th>等级</th><th>含义</th><th>事件</th></tr></thead>
+      <thead><tr><th scope="col">等级</th><th scope="col">含义</th><th scope="col">事件</th></tr></thead>
       <tbody>
         <tr><td><span class="badge badge-bad">P1 紧急</span></td><td>立刻处理，通常意味着有人正在攻击或服务已不可用</td>
           <td>{% for key, level in severity.items() if level == 'P1' %}{{ event_text.get(key, key) }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
@@ -65,7 +65,7 @@
         <label for="minutes" class="subtle">静默</label>
         <input id="minutes" name="minutes" type="number" min="0" max="1440" value="30" style="width:90px">
         <span class="subtle">分钟</span>
-        <input name="reason" type="text" maxlength="100" placeholder="原因（如：计划维护）" style="width:200px">
+        <input name="reason" aria-label="静默原因" type="text" maxlength="100" placeholder="原因（如：计划维护）" style="width:200px">
         <button class="btn" type="submit">应用</button>
       </form>
       <form method="post" action="{{ url_for('observe_silence') }}" class="inline-form">
@@ -88,7 +88,7 @@
   </div>
   <div class="card-body">
     <table class="table">
-      <thead><tr><th>阈值</th><th>当前值</th><th>门限</th><th>等级</th><th>结论</th></tr></thead>
+      <thead><tr><th scope="col">阈值</th><th scope="col">当前值</th><th scope="col">门限</th><th scope="col">等级</th><th scope="col">结论</th></tr></thead>
       <tbody>
         {% for row in threshold_rows %}
         <tr>
@@ -122,7 +122,7 @@
   <div class="card-head"><h2>按账号组看资源占用</h2><span class="badge badge-read">{{ group_stats | length }} 个组</span></div>
   <div class="card-body">
     <table class="table">
-      <thead><tr><th>账号组</th><th>在线会话</th><th>限速拦截累计</th><th>今日上传</th><th>今日下载</th></tr></thead>
+      <thead><tr><th scope="col">账号组</th><th scope="col">在线会话</th><th scope="col">限速拦截累计</th><th scope="col">今日上传</th><th scope="col">今日下载</th></tr></thead>
       <tbody>
         {% for g in group_stats %}
         <tr>
@@ -146,7 +146,7 @@
   <div class="card-head"><h2>未恢复的告警</h2><span class="badge badge-warn">{{ alert_info.active_count }} 条</span></div>
   <div class="card-body">
     <table class="table">
-      <thead><tr><th>等级</th><th>事件</th><th>账号</th><th>来源 IP</th><th>次数</th><th>首次</th><th>详情</th></tr></thead>
+      <thead><tr><th scope="col">等级</th><th scope="col">事件</th><th scope="col">账号</th><th scope="col">来源 IP</th><th scope="col">次数</th><th scope="col">首次</th><th scope="col">详情</th></tr></thead>
       <tbody>
         {% for item in alert_info.active %}
         <tr>
@@ -179,7 +179,7 @@
   <div class="card-body">
     {% if trace_rows %}
     <table class="table">
-      <thead><tr><th>时间</th><th>等级</th><th>事件</th><th>类型</th><th>结果</th><th>通道</th><th>IP</th></tr></thead>
+      <thead><tr><th scope="col">时间</th><th scope="col">等级</th><th scope="col">事件</th><th scope="col">类型</th><th scope="col">结果</th><th scope="col">通道</th><th scope="col">IP</th></tr></thead>
       <tbody>
         {% for row in trace_rows %}
         <tr>
@@ -205,7 +205,7 @@
   <div class="card-body">
     {% if dead_rows %}
     <table class="table">
-      <thead><tr><th>时间</th><th>等级</th><th>事件</th><th>尝试次数</th><th>错误</th></tr></thead>
+      <thead><tr><th scope="col">时间</th><th scope="col">等级</th><th scope="col">事件</th><th scope="col">尝试次数</th><th scope="col">错误</th></tr></thead>
       <tbody>
         {% for row in dead_rows %}
         <tr>

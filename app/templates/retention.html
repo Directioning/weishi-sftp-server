@@ -50,7 +50,7 @@
   <h2>账号组用量与保留天数</h2>
   <table class="table">
     <thead>
-      <tr><th>账号组</th><th>已用</th><th>配额</th><th>占比</th><th>空间状态</th><th>生效保留天数</th><th>组级设置</th></tr>
+      <tr><th scope="col">账号组</th><th scope="col">已用</th><th scope="col">配额</th><th scope="col">占比</th><th scope="col">空间状态</th><th scope="col">生效保留天数</th><th scope="col">组级设置</th></tr>
     </thead>
     <tbody>
       {% for row in summary.groups %}
@@ -86,7 +86,7 @@
 <section class="card">
   <h2>{{ '预演结果（未改动任何文件）' if result.dry_run else '执行结果' }}</h2>
   <table class="table">
-    <thead><tr><th>账号组</th><th>保留天数</th><th>到期文件</th><th>可释放</th><th>已移入回收站</th><th>拦下</th><th>说明</th></tr></thead>
+    <thead><tr><th scope="col">账号组</th><th scope="col">保留天数</th><th scope="col">到期文件</th><th scope="col">可释放</th><th scope="col">已移入回收站</th><th scope="col">拦下</th><th scope="col">说明</th></tr></thead>
     <tbody>
       {% for g in result.groups %}
       <tr>

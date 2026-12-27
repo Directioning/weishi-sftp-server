@@ -9,8 +9,8 @@
   </div>
   <div class="actions">
     <form method="get" action="{{ url_for('traffic') }}" class="inline-form">
-      <input name="q" type="search" value="{{ keyword }}" placeholder="搜索账号">
-      <select name="days" onchange="this.form.submit()">
+      <input name="q" type="search" aria-label="搜索账号" value="{{ keyword }}" placeholder="搜索账号">
+      <select name="days" aria-label="统计区间天数" onchange="this.form.submit()">
         <option value="7" {{ 'selected' if days == 7 }}>近 7 天</option>
         <option value="30" {{ 'selected' if days == 30 }}>近 30 天</option>
         <option value="90" {{ 'selected' if days == 90 }}>近 90 天</option>
@@ -55,7 +55,7 @@
   </div>
   <div class="card-body">
     <table class="table" data-table-tools="traffic-1">
-      <thead><tr><th>日期</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
+      <thead><tr><th scope="col">日期</th><th scope="col">上传</th><th scope="col">下载</th><th scope="col">合计</th></tr></thead>
       <tbody>
       {% for d in series %}
         <tr>
@@ -82,8 +82,8 @@
     {% if rows %}
     <table class="table" data-table-tools="traffic-2">
       <thead>
-        <tr><th>账号</th><th>账号组</th><th>今日上传</th><th>今日下载</th>
-            <th>本月上传</th><th>本月下载</th><th>操作</th></tr>
+        <tr><th scope="col">账号</th><th scope="col">账号组</th><th scope="col">今日上传</th><th scope="col">今日下载</th>
+            <th scope="col">本月上传</th><th scope="col">本月下载</th><th scope="col">操作</th></tr>
       </thead>
       <tbody>
       {% for r in rows %}

@@ -100,7 +100,7 @@
       结论 <span class="badge {{ 'badge-on' if migration.ok and not migration.conflicts else ('badge-off' if not migration.ok else 'badge-warn') }}">
         {{ '可迁移' if (migration.ok and not migration.conflicts) else ('不可迁移' if not migration.ok else '需人工处理') }}</span></p>
     <table>
-      <tr><th style="width:26%">检查项</th><th style="width:10%">结论</th><th>说明</th></tr>
+      <tr><th style="width:26%" scope="col">检查项</th><th style="width:10%" scope="col">结论</th><th scope="col">说明</th></tr>
       {% for c in migration.checks %}
       <tr><td>{{ c.item }}</td>
           <td><span class="badge {{ 'badge-on' if c.status == 'ok' else ('badge-off' if c.status == 'block' else 'badge-warn') }}">
@@ -136,7 +136,7 @@
       结果 <span class="badge {{ 'badge-on' if last_drill.ok else 'badge-off' }}">{{ '通过' if last_drill.ok else '未通过' }}</span> ·
       备份生成于 <span class="mono">{{ last_drill.backup_created_at or '—' }}</span></p>
     <table>
-      <tr><th style="width:30%">检查项</th><th style="width:10%">结论</th><th>说明</th></tr>
+      <tr><th style="width:30%" scope="col">检查项</th><th style="width:10%" scope="col">结论</th><th scope="col">说明</th></tr>
       {% for c in last_drill.checks %}
       <tr><td>{{ c.item }}</td>
           <td><span class="badge {{ 'badge-on' if c.ok else 'badge-off' }}">{{ '通过' if c.ok else '失败' }}</span></td>
