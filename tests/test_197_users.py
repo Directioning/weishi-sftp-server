@@ -336,11 +336,26 @@ dbody2 = client.get("/").get_data(as_text=True)
 check("总览提醒即将到期账号", "soon-user" in dbody2, "soon-user" in dbody2)
 
 # ---------------------------------------------------------------- 协议侧到期拒绝
-import inspect  # noqa: E402
+# 1.9.19 起 SFTP 实现拆到 app/sftp 包，源码检查改为拼接包内全部模块（auth 里的顺序仍然有效）
+from pathlib import Path as _Path  # noqa: E402
+
 from app import ftp_server, sftp_server  # noqa: E402
 
-sftp_src = inspect.getsource(sftp_server)
-ftp_src = inspect.getsource(ftp_server)
+
+def _module_source(mod):
+    # 兼容入口 app/sftp_server.py 现在转发到 app/sftp 包（mod._impl 指向包）
+    impl = getattr(mod, "_impl", mod)
+    path = getattr(impl, "__path__", None)
+    if path:  # 包：按文件名顺序拼接
+        parts = []
+        for item in sorted(_Path(list(path)[0]).glob("*.py")):
+            parts.append(item.read_text(encoding="utf-8"))
+        return "\n".join(parts)
+    return _Path(impl.__file__).read_text(encoding="utf-8")
+
+
+sftp_src = _module_source(sftp_server)
+ftp_src = _module_source(ftp_server)
 check("SFTP 认证检查有效期", "accounts.is_expired(user)" in sftp_src)
 check("FTP 认证检查有效期", "accounts.is_expired(user)" in ftp_src)
 check("SFTP 到期时写拒登审计", "account" not in "" and "login_denied" in sftp_src)

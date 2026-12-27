@@ -28,6 +28,7 @@ from . import database as db
 from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, netlog, pending,
                policy, protection, storage, transfers)
 from .config import DATA_DIR
+from .fileservice import Denied, FileService
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
     verify_password,
@@ -130,9 +131,12 @@ class _TrackedFile:
 
     def __init__(self, fileobj, transfer_id: int, throttle, direction: str,
                  root: str = "", quota_mb: int = 0, username: str = "",
-                 protocol: str = "FTP", vpath: str = "", local_path: str = ""):
+                 protocol: str = "FTP", vpath: str = "", local_path: str = "",
+                 service: "FileService | None" = None):
         self._f = fileobj
         self._tid = transfer_id
+        # 1.9.19（审查意见 #60）：写入过程中的配额判定也走共用服务，与 SFTP 同一实现
+        self._service = service
         # 1.9.14（审查意见 #38）：上传开始登记「未完成上传」，正常结束删行
         self._ok = True
         self._pending_id = 0
@@ -166,9 +170,8 @@ class _TrackedFile:
         return data
 
     def write(self, data):
-        if self._quota_mb > 0 and self._root:
-            info = storage.check_quota(self._root, self._quota_mb, pending_bytes=len(data))
-            if info["over"]:
+        if self._quota_mb > 0 and self._root and self._service is not None:
+            if self._service.quota_exceeded(len(data)):
                 # 让 pyftpdlib 把这次传输按失败结束，而不是默默写超配额
                 self._ok = False
                 raise OSError("账号组存储配额已满（写入时判定）")
@@ -230,6 +233,11 @@ class _VirtualFS(AbstractedFS):
         self.ctx = dict(getattr(cmd_channel, "session_ctx", {}) or {})
 
     @property
+    def fs(self) -> FileService:
+        """共用文件服务（审查意见 #60）：与 SFTP 同一套权限/配额/磁盘/扩展名/回收站判定。"""
+        return FileService(self.ctx)
+
+    @property
     def perms(self) -> int:
         return int(self.ctx.get("perms", 0))
 
@@ -251,26 +259,10 @@ class _VirtualFS(AbstractedFS):
         return self.ctx.get("mounts") or []
 
     def _mount_point(self, real: str) -> dict | None:
-        target = os.path.normcase(os.path.normpath(real))
-        for mount in self._mounts():
-            if target == os.path.normcase(os.path.normpath(mount["path"])):
-                return mount
-        return None
+        return self.fs.mount_point(real)
 
     def _target_root(self, real: str) -> str:
-        target = os.path.normcase(os.path.normpath(real))
-        candidates = []
-        root = os.path.normcase(os.path.normpath(self.root))
-        if target == root or target.startswith(root + os.sep):
-            candidates.append(self.root)
-        for mount in self._mounts():
-            base = os.path.normpath(mount["path"])
-            key = os.path.normcase(base)
-            if target == key or target.startswith(key + os.sep):
-                candidates.append(base)
-        if not candidates:
-            return self.root
-        return max(candidates, key=len)
+        return self.fs.target_root(real)
 
     def ftp2fs(self, ftppath):
         """虚拟路径 → 真实路径：`/` 走账号组根目录，`/<挂载名>/...` 走挂载目录。"""
@@ -300,14 +292,8 @@ class _VirtualFS(AbstractedFS):
     def _quota_full(self, pending: int = 0) -> bool:
         # 1.9.4：与 SFTP 共用 app/storage 的用量缓存，不再各算一套
         # 1.9.8：改用三态判定，扫描未完成时按保守口径处理（与 SFTP 结论一致）
-        quota_mb = int(self.ctx.get("quota_mb") or 0)
-        if quota_mb <= 0:
-            return False
-        info = storage.check_quota(self.root, quota_mb, pending_bytes=pending)
-        if info["state"] == "counting":
-            log.info("配额统计未完成（FTP user=%s root=%s 已知=%s 字节），先用保守判定",
-                     self.ctx.get("username"), self.root, info["used"])
-        return bool(info["over"])
+        # 1.9.19（#60）：判定逻辑本身搬进 app/fileservice，两边只保留一个实现
+        return self.fs.quota_exceeded(pending)
 
     # -------------------------------------------------- 目录
     def listdir(self, path):
@@ -343,7 +329,7 @@ class _VirtualFS(AbstractedFS):
             raise FilesystemError("该账号禁止删除")
         os.rmdir(path)
         _audit("rmdir", self.ctx, vpath, "FTP 删除目录")
-        storage.invalidate(self.root)
+        self.fs.invalidate_usage()
 
     # -------------------------------------------------- 文件
     def open(self, filename, mode):
@@ -352,33 +338,23 @@ class _VirtualFS(AbstractedFS):
         if writing:
             self._need(PERM_WRITE, vpath, "写入")
             resume = ("a" in mode or ("+" in mode and "w" not in mode))
-            if resume and os.path.exists(filename) and pending.has_unfinished(filename):
+            if int(self.ctx.get("deny_overwrite") or 0) and os.path.exists(filename):
+                _audit("deny", self.ctx, vpath, "账号禁止覆盖已有文件", ok=False)
+                raise FilesystemError("该账号禁止覆盖已有文件")
+            # 1.9.19（#60）：迁移中 / 扩展名策略 / 配额 / 磁盘空间，四道关与 SFTP 同一实现
+            try:
+                self.fs.pre_write(filename, vpath)
+            except Denied as exc:
+                _audit("deny", self.ctx, vpath, exc.message, ok=False)
+                raise FilesystemError(exc.message)
+            try:
+                action = self.fs.before_overwrite(filename, vpath, resume=resume)
+            except Exception as exc:  # 1.9.4 严格模式：旧版本没能备份下来就不允许覆盖
+                _audit("deny", self.ctx, vpath, str(exc), ok=False)
+                raise FilesystemError(str(exc))
+            if action == "resume":
                 # 1.9.16（#39）：APPE / REST 续传的半截文件不做版本快照
                 log.info("FTP 续传跳过版本快照 path=%s user=%s", vpath, self.ctx.get("username"))
-            elif "w" in mode and os.path.exists(filename):
-                if int(self.ctx.get("deny_overwrite") or 0):
-                    _audit("deny", self.ctx, vpath, "账号禁止覆盖已有文件", ok=False)
-                    raise FilesystemError("该账号禁止覆盖已有文件")
-                try:
-                    protection.version_snapshot(filename, vpath, self.ctx)
-                except protection.VersionBackupError as exc:
-                    # 1.9.4 严格模式：旧版本没能备份下来，就不允许覆盖
-                    raise FilesystemError(str(exc))
-            if migrate.is_busy(int(self.ctx.get("group_id") or 0)):
-                # 1.9.16（#40）：迁移期间拒绝写入
-                _audit("deny", self.ctx, vpath, "账号组存储目录正在迁移", ok=False)
-                raise FilesystemError("账号组存储目录正在迁移，请稍后重试")
-            ok_ext, why_ext = exts.check_in_ctx(self.ctx, filename)
-            if not ok_ext:
-                _audit("deny", self.ctx, vpath, why_ext, ok=False)
-                raise FilesystemError(why_ext)
-            if self._quota_full():
-                raise FilesystemError("账号组存储配额已满")
-            # 1.9.6：磁盘剩余空间低于保护阈值时拒绝写入
-            allowed, why = diskguard.check_write(self._target_root(filename))
-            if not allowed:
-                _audit("deny", self.ctx, vpath, why, ok=False)
-                raise FilesystemError(why)
         else:
             self._need(PERM_READ, vpath, "读取")
 
@@ -402,7 +378,7 @@ class _VirtualFS(AbstractedFS):
                                 root=self.root if writing else "",
                                 quota_mb=int(ctx.get("quota_mb") or 0) if writing else 0,
                                 username=str(ctx.get("username") or ""), protocol="FTP",
-                                vpath=vpath, local_path=filename)
+                                vpath=vpath, local_path=filename, service=self.fs)
         except Exception:  # noqa: BLE001
             log.debug("登记 FTP 实时传输失败", exc_info=True)
             return handle
@@ -416,11 +392,9 @@ class _VirtualFS(AbstractedFS):
         if int(self.ctx.get("deny_delete") or 0):
             _audit("deny", self.ctx, vpath, "账号禁止删除", ok=False)
             raise FilesystemError("该账号禁止删除")
-        moved = protection.recycle_file(path, vpath, self.ctx, "FTP 删除")
-        if not moved:
-            os.remove(path)
+        moved = self.fs.delete_file(path, vpath, "FTP 删除")
         _audit("delete", self.ctx, vpath, "FTP 删除文件" + ("（已移入回收站）" if moved else ""))
-        storage.invalidate(self.root)
+        self.fs.invalidate_usage()
 
     def rename(self, src, dst):
         vpath = self._vpath(src)

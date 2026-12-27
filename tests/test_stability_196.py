@@ -170,11 +170,20 @@ check("阈值读取走设置项", diskguard.threshold_bytes() == 1024 * 1024,
 # SFTP / FTP 写盘前拦截：把阈值调到 1TB，打开写入应被拒
 db.set_settings({"min_free_mb": str(1024 * 1024)})
 diskguard.reset_for_tests()
-import app.sftp_server as sftp_server  # noqa: E402
+import app.sftp as sftp_pkg  # noqa: E402  1.9.19 起实现在 app/sftp 包内
 import app.ftp_server as ftp_server  # noqa: E402
-check("SFTP 模块已接入磁盘保护", "diskguard.check_write" in
-      Path(sftp_server.__file__).read_text(encoding="utf-8"))
-check("FTP 模块已接入磁盘保护", "diskguard.check_write" in
+import app.fileservice as fileservice  # noqa: E402
+
+
+def _pkg_source(pkg):
+    root = Path(list(pkg.__path__)[0])
+    return "\n".join(p.read_text(encoding="utf-8") for p in sorted(root.glob("*.py")))
+
+
+check("磁盘保护实现在共用文件服务", "diskguard.check_write" in
+      Path(fileservice.__file__).read_text(encoding="utf-8"))
+check("SFTP 已接入共用写前检查", "self.fs.pre_write(" in _pkg_source(sftp_pkg))
+check("FTP 已接入共用写前检查", "self.fs.pre_write(" in
       Path(ftp_server.__file__).read_text(encoding="utf-8"))
 db.set_settings({"min_free_mb": "2048"})
 diskguard.reset_for_tests()
