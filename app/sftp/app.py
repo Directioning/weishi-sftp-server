@@ -168,13 +168,17 @@ class SFTPServerApp:
     # 会话
     def check_admission(self, username: str, group_id: int, user: dict, group: dict
                         ) -> tuple[bool, str]:
-        """1.9.12：账号 / 账号组 / 全站三级并发判定（跨协议共享计数）。"""
+        """1.9.12：账号 / 账号组 / 全站三级并发判定（跨协议共享计数）。
+
+        2.0.1：超额时先排队等空位（admission_wait_seconds，0 表示像以前一样立刻拒绝）。
+        """
         user_limit = int(user.get("max_sessions") or 0) or self.default_max_sessions
         return limits.check_admission(
             username, group_id,
             user_limit=user_limit,
             group_limit=int((group or {}).get("max_sessions") or 0),
             global_limit=self.max_sessions_global,
+            wait_seconds=db.get_int_setting("admission_wait_seconds", 5),
         )
 
     def add_session(self, sess: _Session) -> None:

@@ -26,7 +26,7 @@ from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
 from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, netlog, pending,
-               policy, protection, storage, transfers)
+               policy, protection, sched, storage, transfers)
 from .config import DATA_DIR
 from .fileservice import Denied, FileService
 from .security import (
@@ -374,7 +374,11 @@ class _VirtualFS(AbstractedFS):
                                   ip=str(ctx.get("ip") or ""), protocol="FTP",
                                   path=vpath, direction=direction, total=total,
                                   limit_kbps=limit)
-            return _TrackedFile(handle, tid, transfers.Throttle(limit), direction,
+            # 2.0.1：限速改为共享桶（账号内多连接共用配额，组池优先）
+            throttle = sched.throttle(str(ctx.get("username") or ""),
+                                      int(ctx.get("group_id") or 0), direction,
+                                      limit, int(ctx.get("group_kbps") or 0))
+            return _TrackedFile(handle, tid, throttle, direction,
                                 root=self.root if writing else "",
                                 quota_mb=int(ctx.get("quota_mb") or 0) if writing else 0,
                                 username=str(ctx.get("username") or ""), protocol="FTP",
@@ -687,6 +691,8 @@ class _Authorizer:
             # 1.9.7：按账号配置的上传/下载限速（KB/s，0 不限）
             "upload_kbps": int(user.get("upload_kbps") or 0),
             "download_kbps": int(user.get("download_kbps") or 0),
+            # 2.0.1：账号组带宽共享池（KB/s，0 不限）
+            "group_kbps": int(group.get("max_kbps") or 0),
             # 1.9.15（审查意见 #33）：账号的额外授权目录，挂在 /<挂载名>
             "mounts": mounts.as_mounts(mounts.list_for_user(int(user.get("id") or 0))),
             # 1.9.16（#37）：账号组的上传扩展名白 / 黑名单（空串=不限）
@@ -864,13 +870,17 @@ class FTPServerApp:
     # -------------------------------------------------- 会话
     def check_admission(self, username: str, group_id: int, user: dict, group: dict
                         ) -> tuple[bool, str]:
-        """1.9.12：账号 / 账号组 / 全站三级并发判定（跨协议共享计数）。"""
+        """1.9.12：账号 / 账号组 / 全站三级并发判定（跨协议共享计数）。
+
+        2.0.1：超额时先排队等空位（admission_wait_seconds，0 表示像以前一样立刻拒绝）。
+        """
         user_limit = int(user.get("max_sessions") or 0) or self.default_max_sessions
         return limits.check_admission(
             username, group_id,
             user_limit=user_limit,
             group_limit=int((group or {}).get("max_sessions") or 0),
             global_limit=self.max_sessions_global,
+            wait_seconds=db.get_int_setting("admission_wait_seconds", 5),
         )
 
     def add_session(self, session: _Session) -> None:

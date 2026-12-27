@@ -8,7 +8,7 @@ import time
 
 import paramiko
 
-from .. import pending, storage, transfers
+from .. import pending, sched, storage, transfers
 from .common import _audit
 
 log = logging.getLogger("sftp")
@@ -40,16 +40,20 @@ class SFTPHandle(paramiko.SFTPHandle):
             except Exception:  # noqa: BLE001
                 log.debug("登记配额预留失败", exc_info=True)
         # 1.9.7：实时传输登记与按账号限速（0 表示不限速）
+        # 2.0.1：限速改为共享桶——同一账号的多条连接吃同一份配额，组限速优先
         ctx = interface.ctx if interface is not None else {}
         self.transfer_id = 0
         self._throttle = None
         direction = "upload" if self.writefile is not None else "download"
         limit = int(ctx.get("upload_kbps" if direction == "upload" else "download_kbps") or 0)
+        group_kbps = int(ctx.get("group_kbps") or 0)
         try:
             self.transfer_id = transfers.start(
                 username=str(ctx.get("username") or ""), ip=str(ctx.get("ip") or ""),
                 protocol="SFTP", path=vpath, direction=direction, total=0, limit_kbps=limit)
-            self._throttle = transfers.Throttle(limit)
+            self._throttle = sched.throttle(
+                str(ctx.get("username") or ""), int(ctx.get("group_id") or 0),
+                direction, limit, group_kbps)
         except Exception:  # noqa: BLE001
             log.debug("登记实时传输失败", exc_info=True)
         # 1.9.14（审查意见 #38）：上传开始时登记一条「未完成上传」，

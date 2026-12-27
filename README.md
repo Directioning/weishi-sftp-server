@@ -5,7 +5,7 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.0.0-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.0.1-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Tests" src="https://img.shields.io/badge/tests-1%2C637%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
@@ -14,11 +14,11 @@
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v2.0.0-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v2.0.1-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.12-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（67 页 PDF）](docs/唯识科技SFTP-使用说明书-2.0.0.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（69 页 PDF）](docs/唯识科技SFTP-使用说明书-2.0.1.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -104,6 +104,7 @@
 - **工程化与发布自动化**（1.9.21）：CI 从「windows-2022 + Python 3.8 单点」扩成矩阵（3.8 / 3.11 / 3.13 × windows-2022 / windows-latest，`fail-fast: false`，3.13 依赖装不上时自动退回不锁版本），原 `compat313` job 由矩阵吸收；新增 `tools/verify_install.py` 在干净机器上用已发布的安装包走「静默安装 → 校验版本 → 覆盖安装（升级）→ 校验数据仍在 → 静默卸载 → 校验用户数据保留」，配套 `Install check` workflow 支持按 tag 手动触发；新增 `tools/gen_release.py` 从 `CHANGELOG.md` 生成发布正文、算每个附件的 SHA256 并产出 GNU 风格 `SHA256SUMS.txt`，`--publish` 建或更新 Release 并上传附件（同名附件跳过）；新增 `tools/bench_transfer.py` 在回环上用 32 MB 数据测 SFTP / FTP 上下行吞吐（每方向 3 次取最好值），结果存 `docs/benchmarks/<版本>.json`，与上一版比跌幅超过 25% 标记回归；对应 1.9.3 审查意见 #64 / #65 / #66 / #69
 - **版本与构建可自证**（2.0.0）：打包后在 exe 旁生成 `build_info.json`（版本 / 构建时间 / 构建机 / 打包用的 Python / git 短提交），管理台总览新增「版本与构建」卡片与页脚签名徽标，现场可直接核对「跑的是不是我们发的那份」；新增 `tools/sign_build.py` 接入 Windows SDK `signtool`（pfx 或证书指纹 + SHA-256 + 时间戳，签完 verify 回读签名者），**没有证书时明确跳过并把原因写进 `sign-status.json`**，界面显示「未签名 · 未配置代码签名证书」，不会假装签过；CI 矩阵加入 Python 3.12，README 与说明书改为推荐 3.12（3.8 仍可运行，3.13 已验证）；对应 1.9.3 审查意见 #67
 - **表格工具：自定义列、排序与列宽**（1.9.17）：账号、审计日志、账号组、版本历史等 13 处表格统一提供「列设置」复选框（勾掉不关心的列）、表头三态排序（数值按数字、日期按时间、中文按拼音，不是字符串比较）与拖拽列宽（双击复位），设置存浏览器 `localStorage` 的 `weishi:table:<页面>`，三列以内的表自动隐藏列设置；对应 1.9.3 审查意见 #52
+- **限速与并发治理**（2.0.1）：限速从「按连接」改成「按账号 / 按账号组共享一份配额」——同一账号多开连接不再翻倍，账号组可设 `max_kbps` 作为组的总出口，组内连接按票据轮转接近均分（令牌桶 + 0.5 秒突发额度，短突发不被打断）；并发满时先排队等空位再决定是否拒绝（新设置项 `admission_wait_seconds`，默认 5 秒，0 = 旧的立刻拒绝），超时原因写明等待时长；总览新增「限速与队列」卡片，看得到池数量、在等连接、生效次数与放行量
 - **常用筛选一键复用**（1.9.17）：账号管理与审计日志支持把当前筛选条件存成命名预设（最多 12 条），下次点名字直接重查，单条可删；存在浏览器本地，属「这台电脑这位管理员」的习惯；对应 1.9.3 审查意见 #53
 - **全局快速搜索**（1.9.17）：顶栏搜索框支持 `Ctrl + K` 或 `/` 聚焦，边打边出结果，分账号（含所属组、启用状态、有效期，最多 8 条）、账号组（4 条）与固定页面（4 条）三组，`↑ ↓` 选择、`Enter` 打开、`Esc` 关闭；接口 `/api/quick-search` 带登录校验、关键字截断 48 字符；对应 1.9.3 审查意见 #54
 - **保存设置后说明要不要重启**（1.9.17）：保存系统设置后提示「共修改几项、哪些需重启哪个服务、或全部保存即生效」，需要重启时额外写一条审计；设置页三张卡片标题旁固定标注生效范围（改地址 / 端口需重启本服务等）；对应 1.9.3 审查意见 #55
@@ -206,8 +207,8 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-2.0.0.exe`，右键以管理员身份运行
-   - 1.9.21 起每个 Release 都附带 `SHA256SUMS.txt`，可先核对哈希再安装：`Get-FileHash .\WeishiFTP-Setup-2.0.0.exe -Algorithm SHA256`
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-2.0.1.exe`，右键以管理员身份运行
+   - 1.9.21 起每个 Release 都附带 `SHA256SUMS.txt`，可先核对哈希再安装：`Get-FileHash .\WeishiFTP-Setup-2.0.1.exe -Algorithm SHA256`
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**

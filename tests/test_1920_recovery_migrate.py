@@ -181,11 +181,14 @@ def case_status_and_cli():
         check("库不存在时报告 exists=False", info["exists"] is False, info)
         con = tmp.con()
         try:
+            # 先落到 v1，再升到当前版本：这样每一步都有独立的迁移前备份可回滚
             dbmigrate.upgrade(con, 1, baseline=db._apply_schema)
+            if dbmigrate.SCHEMA_VERSION > 1:
+                dbmigrate.upgrade(con, dbmigrate.SCHEMA_VERSION, baseline=db._apply_schema)
         finally:
             con.close()
         info = dbmigrate.status()
-        check("status 报当前版本", info["current"] == 1, info)
+        check("status 报当前版本", info["current"] == dbmigrate.SCHEMA_VERSION, info)
         check("status 报目标版本", info["target"] == dbmigrate.SCHEMA_VERSION, info)
         check("status 无待执行步骤", info["pending"] == [], info["pending"])
         check("命令行 status 返回 0", dbmigrate.cli(["status"]) == 0)

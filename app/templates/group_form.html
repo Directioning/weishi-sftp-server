@@ -38,6 +38,12 @@
           <div class="hint">组内全部账号（SFTP + FTP）合计允许的在线连接数，0 表示不限。单个账号的上限仍以账号设置为准，两级都要满足。</div>
         </div>
         <div class="field">
+          <label for="group_max_kbps">组带宽上限（KB/s，账号共享池）</label>
+          <input id="group_max_kbps" name="group_max_kbps" type="number" min="0" step="64"
+                 value="{{ group.max_kbps if group else 0 }}">
+          <div class="hint">2.0.1：组内全部账号共享这一份带宽（上传与下载分别计），0 表示只按账号限速。填了组上限后，组内每个连接不再各拿一份速度，而是共用同一配额，人越多单人越慢。</div>
+        </div>
+        <div class="field">
           <label for="root_dir">访问文件夹 <span class="req">*</span></label>
           <div class="input-with-action">
             <input id="root_dir" name="root_dir" type="text" required

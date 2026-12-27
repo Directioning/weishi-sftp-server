@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS groups (
     quota_mb      INTEGER NOT NULL DEFAULT 0,
     description   TEXT NOT NULL DEFAULT '',
     max_sessions  INTEGER NOT NULL DEFAULT 0,
+    -- 2.0.1：账号组带宽共享池（KB/s，0 表示组不额外限速）
+    max_kbps      INTEGER NOT NULL DEFAULT 0,
     -- 1.9.16（#37）：按账号组限制上传扩展名；空串表示不限
     upload_allow_exts TEXT NOT NULL DEFAULT '',
     upload_deny_exts  TEXT NOT NULL DEFAULT '',
@@ -474,14 +476,15 @@ def get_group_by_name(name: str) -> dict[str, Any] | None:
 
 def create_group(name: str, root_dir: str, permissions: int, quota_mb: int, description: str,
                  max_sessions: int = 0, upload_allow_exts: str = "",
-                 upload_deny_exts: str = "") -> int:
+                 upload_deny_exts: str = "", max_kbps: int = 0) -> int:
     with connect() as con:
         cur = con.execute(
             "INSERT INTO groups(name, root_dir, permissions, quota_mb, description, "
-            "max_sessions, upload_allow_exts, upload_deny_exts, created_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?)",
+            "max_sessions, max_kbps, upload_allow_exts, upload_deny_exts, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
             (name, root_dir, permissions, quota_mb, description,
-             max(0, int(max_sessions or 0)), str(upload_allow_exts or "")[:512],
+             max(0, int(max_sessions or 0)), max(0, int(max_kbps or 0)),
+             str(upload_allow_exts or "")[:512],
              str(upload_deny_exts or "")[:512], now_str()),
         )
         return int(cur.lastrowid)
@@ -489,7 +492,7 @@ def create_group(name: str, root_dir: str, permissions: int, quota_mb: int, desc
 
 def update_group(group_id: int, **fields: Any) -> None:
     allowed = {"name", "root_dir", "permissions", "quota_mb", "description", "max_sessions",
-               "upload_allow_exts", "upload_deny_exts"}
+               "max_kbps", "upload_allow_exts", "upload_deny_exts"}
     data = {k: v for k, v in fields.items() if k in allowed}
     if not data:
         return

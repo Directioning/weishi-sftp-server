@@ -30,7 +30,7 @@ from .config import DATA_DIR, DB_PATH
 log = logging.getLogger("dbmigrate")
 
 # 当前代码期望的结构版本。新增结构变更时 +1，并在 STEPS 末尾追加对应步骤。
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 BACKUP_DIR = DATA_DIR / "db_backup"
 HISTORY_TABLE = "db_migrations"
@@ -41,9 +41,20 @@ def _baseline(con: sqlite3.Connection) -> None:
     raise RuntimeError("基线迁移需要由 database.init_db 注入")
 
 
+def _add_group_max_kbps(con: sqlite3.Connection) -> list[str]:
+    """2.0.1：账号组带宽共享池列（KB/s，0 表示组不额外限速）。"""
+    cols = [r[1] for r in con.execute("PRAGMA table_info(groups)").fetchall()]
+    done = []
+    if "max_kbps" not in cols:
+        con.execute("ALTER TABLE groups ADD COLUMN max_kbps INTEGER NOT NULL DEFAULT 0")
+        done.append("groups.max_kbps")
+    return done
+
+
 # (版本号, 说明, 执行函数)；"baseline" 表示由 database 注入的基线结构步骤
 STEPS: list[tuple[int, str, Any]] = [
     (1, "1.9.20 基线结构：建表、历史列补齐、默认设置", "baseline"),
+    (2, "2.0.1 账号组带宽共享池：groups.max_kbps", _add_group_max_kbps),
 ]
 
 

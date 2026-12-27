@@ -52,6 +52,8 @@ def build(app, ctx):
         root_dir = (request.form.get("root_dir") or "").strip().strip('"')
         quota_mb = _form_int("quota_mb", 0)
         group_max_sessions = max(0, _form_int("group_max_sessions", 0))
+        # 2.0.1：账号组带宽共享池（KB/s，0 表示组不额外限速）
+        group_max_kbps = max(0, _form_int("group_max_kbps", 0))
         description = (request.form.get("description") or "").strip()
         # 1.9.16（#37）：上传扩展名白 / 黑名单，规范化后入库
         allow_text, deny_text = exts.split_policy(
@@ -80,7 +82,7 @@ def build(app, ctx):
             errors.append("请至少为账号组选择一项默认权限。")
         if quota_mb < 0:
             errors.append("配额不能为负数。")
-        if group_max_sessions > 1000:
+        if group_max_kbps > 1048576:
             errors.append("组并发上限不能超过 1000（0 表示不限）。")
         existing = db.get_group_by_name(name)
         if existing and int(existing["id"]) != group_id:
@@ -90,7 +92,7 @@ def build(app, ctx):
                 flash(err, "error")
             group = {"id": group_id, "name": name, "root_dir": root_dir,
                      "permissions": perms, "quota_mb": quota_mb, "description": description,
-                     "max_sessions": group_max_sessions,
+                     "max_sessions": group_max_sessions, "max_kbps": group_max_kbps,
                      "upload_allow_exts": allow_raw, "upload_deny_exts": deny_raw}
             return render_template("group_form.html", group=group, active="groups"), 400
 
@@ -98,13 +100,13 @@ def build(app, ctx):
             old = db.get_group(group_id)
             db.update_group(group_id, name=name, root_dir=root_dir, permissions=perms,
                             quota_mb=quota_mb, description=description,
-                            max_sessions=group_max_sessions,
+                            max_sessions=group_max_sessions, max_kbps=group_max_kbps,
                             upload_allow_exts=allow_raw, upload_deny_exts=deny_raw)
             db.audit("group_update", username=session["admin"], detail=f"更新账号组 {name}")
             flash("账号组已更新。", "success")
         else:
             db.create_group(name, root_dir, perms, quota_mb, description,
-                            max_sessions=group_max_sessions,
+                            max_sessions=group_max_sessions, max_kbps=group_max_kbps,
                             upload_allow_exts=allow_raw, upload_deny_exts=deny_raw)
             db.audit("group_create", username=session["admin"], detail=f"新建账号组 {name}")
             flash("账号组已创建。", "success")

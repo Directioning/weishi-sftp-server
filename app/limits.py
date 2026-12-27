@@ -28,6 +28,39 @@ _sess_lock = threading.Lock()
 # sid -> [protocol, username, group_id, created]
 _sessions: dict[str, list] = {}
 
+# 2.0.1：并发排队（准入）的运行期计数，供界面「限速与队列」卡片使用
+_adm_lock = threading.Lock()
+_adm_waiting = 0
+_adm_peak_waiting = 0
+_adm_admitted = 0
+_adm_rejected = 0
+_adm_max_wait = 0.0
+_adm_waiters_by_user: dict[str, int] = {}
+
+
+def _waiters_for(username: str) -> int:
+    with _adm_lock:
+        return int(_adm_waiters_by_user.get(str(username), 0))
+
+
+def admission_stats() -> dict:
+    with _adm_lock:
+        return {
+            "waiting": _adm_waiting,
+            "peak_waiting": _adm_peak_waiting,
+            "admitted": _adm_admitted,
+            "rejected": _adm_rejected,
+            "max_wait_ms": round(_adm_max_wait * 1000.0, 1),
+        }
+
+
+def reset_admission_stats() -> None:
+    global _adm_waiting, _adm_peak_waiting, _adm_admitted, _adm_rejected, _adm_max_wait
+    with _adm_lock:
+        _adm_waiting = _adm_peak_waiting = _adm_admitted = _adm_rejected = 0
+        _adm_max_wait = 0.0
+        _adm_waiters_by_user.clear()
+
 
 def register(sid: str, protocol: str, username: str, group_id: int = 0) -> None:
     """登记一条已通过认证的连接。sid 必须唯一（SFTP 与 FTP 各自生成）。"""
@@ -68,21 +101,67 @@ def counts(username: str = "", group_id: int = 0) -> dict:
 
 
 def check_admission(username: str, group_id: int = 0, user_limit: int = 0,
-                    group_limit: int = 0, global_limit: int = 0) -> tuple[bool, str]:
+                    group_limit: int = 0, global_limit: int = 0,
+                    wait_seconds: float = 0.0) -> tuple[bool, str]:
     """三级并发判定：账号 → 账号组 → 全站，逐级给出具体原因。
 
     0 或负数一律视为「该级不限」，方便只开其中一两级。
+
+    2.0.1：超额时不再立刻拒绝——`wait_seconds > 0` 时先排队等空位，等到了就放行，
+    等不到再拒绝并说明等了多久。两种协议（SFTP / FTP）都走这里，所以行为一致。
     """
-    c = counts(username, group_id)
     user_limit, group_limit, global_limit = int(user_limit or 0), int(group_limit or 0), \
         int(global_limit or 0)
-    if user_limit > 0 and c["user"] >= user_limit:
-        return False, f"该账号并发连接已达上限 {user_limit}"
-    if group_limit > 0 and c["group"] >= group_limit:
-        return False, f"所属账号组并发连接已达上限 {group_limit}"
-    if global_limit > 0 and c["all"] >= global_limit:
-        return False, f"全站并发连接已达上限 {global_limit}"
-    return True, ""
+
+    def _judge() -> tuple[bool, str]:
+        c = counts(username, group_id)
+        if user_limit > 0 and c["user"] >= user_limit:
+            return False, f"该账号并发连接已达上限 {user_limit}"
+        if group_limit > 0 and c["group"] >= group_limit:
+            return False, f"所属账号组并发连接已达上限 {group_limit}"
+        if global_limit > 0 and c["all"] >= global_limit:
+            return False, f"全站并发连接已达上限 {global_limit}"
+        return True, ""
+
+    ok, why = _judge()
+    wait_seconds = float(wait_seconds or 0)
+    if ok or wait_seconds <= 0:
+        return ok, why
+
+    deadline = time.monotonic() + wait_seconds
+    started = time.monotonic()
+    global _adm_waiting, _adm_peak_waiting, _adm_admitted, _adm_rejected, _adm_max_wait
+    with _adm_lock:
+        _adm_waiting += 1
+        if _adm_waiting > _adm_peak_waiting:
+            _adm_peak_waiting = _adm_waiting
+        _adm_waiters_by_user[username] = int(_adm_waiters_by_user.get(username, 0)) + 1
+    try:
+        while time.monotonic() < deadline:
+            # 排队位置：同账号在排的人数 + 自己；预估等待按已等时间与队列长度估
+            position = 1 + _waiters_for(username)
+            time.sleep(min(0.05, max(0.01, position * 0.01)))
+            ok, why = _judge()
+            if ok:
+                waited = time.monotonic() - started
+                with _adm_lock:
+                    _adm_admitted += 1
+                    _adm_max_wait = max(_adm_max_wait, waited)
+                return True, ""
+    finally:
+        with _adm_lock:
+            _adm_waiting = max(0, _adm_waiting - 1)
+            left = int(_adm_waiters_by_user.get(username, 0)) - 1
+            if left > 0:
+                _adm_waiters_by_user[username] = left
+            else:
+                _adm_waiters_by_user.pop(username, None)
+
+    waited = time.monotonic() - started
+    with _adm_lock:
+        _adm_rejected += 1
+        _adm_max_wait = max(_adm_max_wait, waited)
+    return False, f"{why}（已排队 {waited:.1f} 秒仍无空位）"
 
 
 # ---------------------------------------------------------------- 流量统计

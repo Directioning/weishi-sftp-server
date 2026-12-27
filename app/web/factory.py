@@ -35,7 +35,7 @@ from .. import database as db
 from .. import firewall
 from .. import alerts
 from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, limits,
-               migrate, mounts, pending, policy, protection, settings_meta, transfers)
+               migrate, mounts, pending, policy, protection, sched, settings_meta, transfers)
 from ..config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .. import buildinfo as _buildinfo_mod
 from ..monitor import (METRICS, build_storage_history, local_drives, volume_info)
@@ -193,8 +193,16 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
     def _inject_status():
         admin = db.get_admin(session.get("admin", "")) if session.get("admin") else None
         role = (admin or {}).get("role") or "owner"
+        # 2.0.1：总览「限速与队列」卡只看总览页，其他页面不付这份开销
+        throttle_info = {}
+        if request.endpoint == "dashboard":
+            try:
+                throttle_info = {"sched": sched.summary(), "admission": limits.admission_stats()}
+            except Exception:  # noqa: BLE001 - 统计异常不影响页面
+                throttle_info = {}
         return {"server_status": sftp_app.status(), "current_admin": admin, "brand": _brand(),
-                "admin_role": role, "is_auditor": role == "auditor"}
+                "admin_role": role, "is_auditor": role == "auditor",
+                "THROTTLE_INFO": throttle_info}
 
     def login_required(view):
         @wraps(view)

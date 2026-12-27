@@ -147,6 +147,8 @@ class SSHServer(paramiko.ServerInterface):
             # 1.9.7：按账号配置的上传/下载限速（KB/s，0 不限）
             "upload_kbps": int(user.get("upload_kbps") or 0),
             "download_kbps": int(user.get("download_kbps") or 0),
+            # 2.0.1：账号组带宽共享池（KB/s，0 表示组不额外限速）
+            "group_kbps": int(group.get("max_kbps") or 0),
             # 1.9.15（审查意见 #33）：账号的额外授权目录，挂在 /<挂载名>
             "mounts": mounts.as_mounts(mounts.list_for_user(int(user.get("id") or 0))),
             # 1.9.16（#37）：账号组的上传扩展名白 / 黑名单（空串=不限）

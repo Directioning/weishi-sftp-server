@@ -475,6 +475,56 @@
   <p class="muted">构建信息不可用（不影响服务运行）。</p>
   {% endif %}
 </section>
+{# 2.0.1：限速池与并发排队——回答「现在谁在抢带宽、有没有人卡在准入上」 #}
+{% if THROTTLE_INFO %}
+<section class="card" id="throttle-info">
+  <div class="card-head">
+    <h2>限速与队列</h2>
+    <span class="muted">账号组共享池 + 并发排队（重启后计数归零）</span>
+  </div>
+  <div class="grid-cards">
+    <div class="stat">
+      <div class="stat-label">限速池</div>
+      <div class="stat-value">{{ THROTTLE_INFO.sched.pools }}</div>
+      <div class="muted">在等的连接 {{ THROTTLE_INFO.sched.waiting }} 个（峰值 {{ THROTTLE_INFO.sched.peak_waiting }}）</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">限速生效次数</div>
+      <div class="stat-value">{{ THROTTLE_INFO.sched.throttle_hits }}</div>
+      <div class="muted">平均等待 {{ THROTTLE_INFO.sched.avg_wait_ms }} ms</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">累计放行</div>
+      <div class="stat-value">{{ THROTTLE_INFO.sched.granted_mb }} MB</div>
+      <div class="muted">经共享池发出的数据量</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">并发排队</div>
+      <div class="stat-value">{{ THROTTLE_INFO.admission.admitted }} / {{ THROTTLE_INFO.admission.rejected }}</div>
+      <div class="muted">排队后成功 / 排队后仍被拒；最长等待 {{ THROTTLE_INFO.admission.max_wait_ms }} ms</div>
+    </div>
+  </div>
+  {% if THROTTLE_INFO.sched.top %}
+  <table class="table" style="margin-top:12px">
+    <thead><tr><th>池</th><th>限速</th><th>排队</th><th>生效次数</th><th>放行量</th></tr></thead>
+    <tbody>
+    {% for p in THROTTLE_INFO.sched.top %}
+      <tr>
+        <td class="mono">{{ p.name }}</td>
+        <td class="mono">{{ p.rate_kbps }} KB/s</td>
+        <td class="mono">{{ p.waiting }}（峰值 {{ p.peak_waiters }}）</td>
+        <td class="mono">{{ p.throttle_hits }}</td>
+        <td class="mono">{{ (p.granted_bytes / 1048576) | round(2) }} MB</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <p class="muted" style="margin-top:10px">
+    组上限在「账号组 → 编辑」里配置（KB/s，0 表示只按账号限速）；并发已满时的排队时长在「系统设置 → 连接与容量」中调整。
+  </p>
+</section>
+{% endif %}
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='dashboard-live.js') }}?v={{ APP_VERSION }}"></script>
