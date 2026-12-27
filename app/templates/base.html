@@ -86,6 +86,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h9l4 4v14H6z"/><path d="M9 12h6M9 16h4"/></svg>
         诊断包
       </a>
+      <a href="{{ url_for('diagnostics_transfer') }}" class="{{ 'active' if active == 'diagrun' }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h10l4 4v9H4z"/><path d="m8 12 3 3 5-5"/></svg>
+        传输诊断
+      </a>
       <a href="{{ url_for('logs') }}" class="{{ 'active' if active == 'logs' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14a1 1 0 0 1 1 1v15H4V5a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
         审计日志

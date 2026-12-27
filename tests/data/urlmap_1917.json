@@ -1,5 +1,5 @@
 {
-  "count": 117,
+  "count": 118,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -246,6 +246,14 @@
       "endpoint": "diagnostics_export",
       "rule": "/diagnostics/export",
       "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "diagnostics_transfer",
+      "rule": "/diagnostics/transfer",
+      "methods": [
+        "GET",
         "POST"
       ]
     },

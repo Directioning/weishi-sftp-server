@@ -74,6 +74,75 @@ def build(app, ctx):
                                recovery_info=recovery_info)
 
 
+    @_route(app, "/diagnostics/transfer", methods=["GET", "POST"])
+    @login_required
+    def diagnostics_transfer():
+        """2.0.15：传输一键诊断（连接 → 认证 → 列目录 → 上传 → 下载 → 删除）。"""
+        from ... import diagrun as _diagrun
+        denied = _owner_only()
+        if denied:
+            return denied
+        form = {
+            "protocol": "sftp",
+            "host": "127.0.0.1",
+            "port": db.get_int_setting("sftp_port", 22),
+            "username": "",
+            "remote_dir": "/",
+        }
+        result = None
+        if request.method == "POST":
+            form["protocol"] = (request.form.get("protocol") or "sftp").lower()
+            form["host"] = (request.form.get("host") or "127.0.0.1").strip() or "127.0.0.1"
+            default_port = (db.get_int_setting("ftp_port", 21) if form["protocol"] == "ftp"
+                            else db.get_int_setting("sftp_port", 22))
+            try:
+                form["port"] = int(request.form.get("port") or default_port)
+            except (TypeError, ValueError):
+                form["port"] = default_port
+            form["username"] = (request.form.get("username") or "").strip()
+            form["remote_dir"] = (request.form.get("remote_dir") or "/").strip() or "/"
+            password = request.form.get("password") or ""
+            if not form["username"]:
+                flash("请填写要诊断的账号", "err")
+            elif form["protocol"] not in ("sftp", "ftp"):
+                flash("协议只能是 SFTP 或 FTP", "err")
+            else:
+                rows = _diagrun.run_steps(_diagrun.transport_for, form["protocol"],
+                                          form["host"], form["port"], form["username"],
+                                          password, form["remote_dir"])
+                result = _diagrun.summary(rows)
+                result["rows"] = rows
+                db.audit("transfer_diag", username=session["admin"],
+                         detail=("传输诊断 %s://%s@%s:%s 目录 %s → %s"
+                                 % (form["protocol"], form["username"], form["host"],
+                                    form["port"], form["remote_dir"],
+                                    "全部通过" if result["passed"] else result["conclusion"])))
+
+        # 在线会话的慢速归因：用会话时长与字节数估算吞吐，再叠加账号限速值
+        slow_rows = []
+        for item in (sftp_app.online_sessions() + ftp_app.online_sessions()):
+            elapsed = max(1, int(item.get("idle") or 0) + 1)
+            size = max(int(item.get("bytes_in") or 0), int(item.get("bytes_out") or 0))
+            user = {}
+            try:
+                user = db.get_user(item.get("username")) or {}
+            except Exception:  # noqa: BLE001
+                user = {}
+            record = {
+                "limit_kbps": max(int(user.get("upload_kbps") or 0), int(user.get("download_kbps") or 0)),
+                "file_size": size,
+                "write_ms": elapsed * 1000 if item.get("bytes_in") else 0,
+                "read_ms": elapsed * 1000 if item.get("bytes_out") and not item.get("bytes_in") else 0,
+            }
+            slow_rows.append({"session": item, "causes": _diagrun.attribute_slow(record)})
+
+        return render_template("diagrun.html", active="diagnostics", form=form,
+                               result=result, slow_rows=slow_rows,
+                               step_names=_diagrun.STEP_NAMES,
+                               ports=_diagrun.local_ports(),
+                               compat_url="https://github.com/Directioning/weishi-sftp-server/blob/main/docs/COMPATIBILITY.md")
+
+
     @_route(app, "/diagnostics/export", methods=["POST"])
     @login_required
     def diagnostics_export():
