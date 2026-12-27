@@ -1,5 +1,63 @@
 # 更新日志
 
+## 1.9.17 · 2026-12-27
+
+### 新增：管理台手机 / 平板布局（审查意见 #51）
+
+- `app/static/style.css` 追加 1100 / 980 / 860 / 560 / 400 五档断点与 `@media (hover:none)` 触屏适配。
+- `base.html` 增加☰按钮（`#navToggle`）与遮罩（`#navBackdrop`）：860 像素以下侧栏转为覆盖式抽屉，
+  开合切换 `body.nav-open`，`Esc` 关闭、点导航项后自动收起、窗口回到 860 以上自动复位。
+- 窄屏下顶栏吸顶、表单两栏改单列、长表单操作条吸底、宽表格只在表格区域内横向滚动；
+  提示条移到屏幕顶部并按窗口收窄，不再被裁掉右半边。
+
+### 新增：表格工具（审查意见 #52）
+
+- 新增 `app/static/table-tools.js`：列设置复选框面板 + 重置、表头三态排序、`col-resizer` 拖拽列宽（双击复位）。
+- 排序按列类型比较：数值列比数字、日期列比时间、其余按中文 `localeCompare`，避免字符串排序把 10 排到 9 前面。
+- 设置存 `localStorage` 的 `weishi:table:<页面>`；三列以内的表自动隐藏列设置，`data-nosort` 可关闭排序。
+- 已接入账号、账号组、审计日志、版本历史、未完成上传、回收站、流量统计、安全封禁、权限模板、运行体检等 13 处表格。
+
+### 新增：常用筛选条件复用（审查意见 #53）
+
+- 新增 `app/static/filter-presets.js`：在 `form[data-filter-preset]` 后插入预设条，支持命名保存当前筛选（最多 12 条）、
+  点选重查、单条删除，存 `weishi:filters:<页面>`。
+- 已接入账号管理（`users`）与审计日志（`logs`）。
+
+### 新增：全局快速搜索（审查意见 #54）
+
+- 顶栏新增搜索框（`Ctrl + K` 或 `/` 聚焦），前端 `app/static/quick-search.js` 提供 180 毫秒防抖与
+  `↑ ↓ / Enter / Esc` 键盘操作。
+- 新增接口 `GET /api/quick-search`（`login_required`）：关键字截断 48 字符，模糊匹配账号
+  （用户名 / 账号组 / 备注，最多 8 条）、账号组（4 条）与固定页面表（4 条），返回分组结果与跳转地址。
+
+### 新增：保存设置后的生效说明（审查意见 #55）
+
+- 系统设置的 POST 先整理本次实际变更再落库，由 `settings_meta.describe_changes()` 生成中文摘要：
+  「本次共修改 N 项配置。需重启 SFTP 服务：监听端口……」，全部为即时生效时明确写「无需重启任何服务」。
+- 需要重启时以 warning 级别提示并额外写一条审计（含目标服务），事后可追溯重启由哪次修改引起。
+- SFTP / FTP / 管理台三张卡片标题旁增加固定生效徽标（改地址 / 端口需重启本服务等）。
+
+### 新增：配置项说明与推荐值（审查意见 #56）
+
+- 新增 `app/settings_meta.py`：收录全部 **71 项** 配置的 `key / group / label / hint / recommend / effect`，
+  提供 `effect_label`、`get`、`explain`、`grouped`、`changed_keys`、`summarize`、`describe_changes`、
+  `restart_targets`；生效方式分「保存即生效 / 新连接生效 / 需重启 SFTP 服务 / 需重启 FTP 服务 / 需重启管理台」。
+- 设置页底部新增 `#settings-reference` 对照表，按十组渲染，接入表格工具（可搜索键名、可收列）。
+
+### 新增：统一提示条（审查意见 #57）
+
+- 新增 `app/static/toast.js`：success / error / warning / info 四类，自动消失分级
+  （成功 4 秒、说明 5 秒、注意 7 秒、失败不自动消失），`adopt()` 接管服务端渲染的提示，暴露
+  `window.WeishiToast.show / dismiss / normalize`。
+- `base.html` 的提示区改为 `.toast-stack`（`aria-live="polite"`，失败带 `role="alert"`），带关闭按钮与 `data-kind`。
+
+### 测试与打包
+
+- 新增 `tests/test_1917_ui.py`（93 项），覆盖断点样式与抽屉脚本、表格工具脚本与 13 处接入、
+  筛选预设、快速搜索接口（含权限与关键字截断）、保存摘要与重启提示、71 项配置元数据完整性、提示条分级。
+- 全量回归：**30 个脚本 / 1311 项**，Python 3.8 与 3.13 双绿。
+- 升级无需迁移：数据库结构、服务端协议与配置文件格式均无变化。
+
 ## 1.9.16 · 2026-12-27
 
 ### 新增：按账号组限制上传扩展名（审查意见 #37）

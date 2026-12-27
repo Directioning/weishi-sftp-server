@@ -5,20 +5,20 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.16-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.17-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-29%20scripts%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-30%20scripts%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.16-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.17-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（55 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.16.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（59 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.17.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -97,6 +97,13 @@
 - **一个账号访问多个目录：额外授权目录**（1.9.15）：账号不再只能落在一个账号组根目录，可在「账号管理 → 编辑 → 额外授权目录」给同一账号挂若干个外部目录，账号组根目录仍挂 `/`、每个额外目录挂 `/挂载名`，SFTP 与 FTP / FTPS 看到的是同一棵统一的树；挂载名最长 32 字符且同账号内唯一，不能与主目录条目撞名（避免同一虚拟路径有两种解释），挂载点本身不允许客户端删除或重命名（删的是映射、不是数据），只能回管理台解除挂载；配额仍按账号组根目录统计，磁盘低空间保护按「实际写入的那块盘」判断，越界校验仍按各自根目录；对应 1.9.3 审查意见 #33
 - **按账号组限制上传扩展名**（1.9.16）：账号组支持白名单与黑名单两道名单，黑名单优先、无扩展名文件用 `(none)` 表示，逗号 / 分号 / 空格分隔且大小写无关；SFTP 与 FTP / FTPS 在上传开始时统一判定，命中即拒绝并写拒绝审计，只限制写入与覆盖，不限制读取、下载、删除与改名；两道名单都空时行为与升级前一致；对应 1.9.3 审查意见 #37
 - **账号组存储目录迁移与结果校验**（1.9.16）：账号组编辑页可直接把存储目录迁到另一块盘，程序复制后逐文件核对文件数、总字节、大小与修改时间，全部一致才切换账号组；任何一项对不上就删掉目标侧副本并回滚，账号组仍指向原目录；目标与当前目录相同、互为父子、空间不足或目标已有同名内容都会被前置拒绝，迁移期间该组写入被暂停；对应 1.9.3 审查意见 #40
+- **管理台手机 / 平板布局**（1.9.17）：`style.css` 补 1100 / 980 / 860 / 560 / 400 五档断点与 `hover:none` 触屏适配；860 像素以下左侧导航收起为覆盖式抽屉（☰ 开关、`Esc` 关闭、点导航自动收起、拉宽自动复位），顶栏吸顶、表单单列、长表单操作条吸底、宽表格只在表格区域内横向滚动；对应 1.9.3 审查意见 #51
+- **表格工具：自定义列、排序与列宽**（1.9.17）：账号、审计日志、账号组、版本历史等 13 处表格统一提供「列设置」复选框（勾掉不关心的列）、表头三态排序（数值按数字、日期按时间、中文按拼音，不是字符串比较）与拖拽列宽（双击复位），设置存浏览器 `localStorage` 的 `weishi:table:<页面>`，三列以内的表自动隐藏列设置；对应 1.9.3 审查意见 #52
+- **常用筛选一键复用**（1.9.17）：账号管理与审计日志支持把当前筛选条件存成命名预设（最多 12 条），下次点名字直接重查，单条可删；存在浏览器本地，属「这台电脑这位管理员」的习惯；对应 1.9.3 审查意见 #53
+- **全局快速搜索**（1.9.17）：顶栏搜索框支持 `Ctrl + K` 或 `/` 聚焦，边打边出结果，分账号（含所属组、启用状态、有效期，最多 8 条）、账号组（4 条）与固定页面（4 条）三组，`↑ ↓` 选择、`Enter` 打开、`Esc` 关闭；接口 `/api/quick-search` 带登录校验、关键字截断 48 字符；对应 1.9.3 审查意见 #54
+- **保存设置后说明要不要重启**（1.9.17）：保存系统设置后提示「共修改几项、哪些需重启哪个服务、或全部保存即生效」，需要重启时额外写一条审计；设置页三张卡片标题旁固定标注生效范围（改地址 / 端口需重启本服务等）；对应 1.9.3 审查意见 #55
+- **71 项配置说明与推荐值**（1.9.17）：系统设置页底部新增「配置项说明与推荐值」对照表，按十组列出每项的名称与键名、管什么、推荐填什么、生效方式（保存即生效 / 新连接生效 / 需重启 SFTP / FTP / 管理台），支持表格工具的搜索与筛选，不知道填多少时按推荐值起步；对应 1.9.3 审查意见 #56
+- **统一提示条**（1.9.17）：提示改为角落浮层，成功 / 失败 / 注意 / 说明四类各配色与图标，自动消失按级别分级（成功 4 秒、说明 5 秒、注意 7 秒、**失败不消失**），可手动关闭、多条竖向堆叠、支持 `aria-live` 与 `role="alert"`；对应 1.9.3 审查意见 #57
 - **审计可靠写入**（1.9.4）：写库失败不再静默——总览红条显示失败次数、待补写条数与队列积压，同时落盘 `audit_fail.log`，库恢复后自动按顺序补写；后台队列有上限（5000 条），溢出转落盘而不是无限吃内存；关停时先停连接、再清队列，没写完的落盘并计数
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
@@ -177,6 +184,15 @@
 | 账号组扩展名策略与目录迁移（1.9.16） |
 | --- |
 | ![账号组编辑](docs/screenshots/group-edit.png) |
+
+| 配置项说明与推荐值（1.9.17） | 表格工具与常用筛选（1.9.17） |
+| --- | --- |
+| ![配置项说明与推荐值](docs/screenshots/settings-reference.png) | ![表格工具与常用筛选](docs/screenshots/users-list.png) |
+
+| 手机宽度下的管理台（1.9.17） |
+| --- |
+| ![手机宽度下的账号管理](docs/screenshots/users-mobile.png) |
+
 | 数据备份与恢复（1.9.0） | 管理员与角色（1.9.0） |
 | --- | --- |
 | ![数据备份](docs/screenshots/backup.png) | ![管理员](docs/screenshots/admins.png) |
@@ -185,7 +201,7 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.16.exe`，右键以管理员身份运行
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.17.exe`，右键以管理员身份运行
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**
@@ -280,7 +296,7 @@ weishi-sftp-server/
 │   ├── data/cn_ip_list.txt  # 中国大陆 IPv4 段（离线数据）
 │   ├── static/              # 样式与前端脚本
 │   └── templates/           # Jinja2 页面
-├── tests/                   # 1218 项自动化测试（29 个脚本，与 CI 同口径）
+├── tests/                   # 1311 项自动化测试（30 个脚本，与 CI 同口径）
 ├── tools/                   # 打包、品牌替换、服务加固、预览生成
 ├── docs/                    # 使用说明书与截图
 ├── build.spec               # PyInstaller 打包脚本
@@ -438,7 +454,7 @@ python tests\test_branding.py        # 13 项  品牌自定义
 python tests\test_geo.py             # 39 项  地域过滤与连接降噪
 ```
 
-当前基线：**1218 项全部通过**（29 个脚本），且在 Python 3.8 与 3.13 上各跑过一遍完整套件。CI 在 Windows 上以 3.8 跑主矩阵、3.13 跑兼容矩阵（见 `.github/workflows/ci.yml`）。
+当前基线：**1311 项全部通过**（30 个脚本），且在 Python 3.8 与 3.13 上各跑过一遍完整套件。CI 在 Windows 上以 3.8 跑主矩阵、3.13 跑兼容矩阵（见 `.github/workflows/ci.yml`）。
 
 一次跑完并打印统一口径（脚本数 / 合计项数）：
 

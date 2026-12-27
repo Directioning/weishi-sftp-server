@@ -45,9 +45,9 @@
   </div>
 </section>
 
-<section class="card">
+<section class="card users-card">
   <div class="card-head">
-    <form method="get" action="{{ url_for('users') }}" class="toolbar">
+    <form method="get" action="{{ url_for('users') }}" class="toolbar" data-filter-preset="users">
       <input type="text" name="q" value="{{ keyword }}" placeholder="搜索账号名或备注" style="width:240px">
       <button class="btn btn-sm" type="submit">搜索</button>
       {% if keyword %}<a class="btn btn-ghost btn-sm" href="{{ url_for('users') }}">清除</a>{% endif %}
@@ -95,7 +95,7 @@
         <a class="btn btn-ghost btn-sm" href="{{ url_for('templates') }}">管理模板</a>
       </div>
     </form>
-    <table class="table users-table">
+    <table class="table users-table" data-table-tools="users-1">
       <thead>
         <tr><th class="batch-col"><span class="muted">选</span></th><th>账号</th><th>账号组 / 目录</th><th>生效权限</th><th>状态</th><th>有效期 / 限速</th><th>并发 / IP 白名单</th><th>协议</th><th>备份防护</th><th>最近登录</th><th>操作</th></tr>
       </thead>

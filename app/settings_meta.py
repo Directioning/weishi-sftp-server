@@ -1,0 +1,355 @@
+# -*- coding: utf-8 -*-
+"""1.9.17 系统设置元数据（审查意见 #55 / #56）。
+
+把每个配置项的中文说明、推荐值与「改完怎么生效」集中在一处，供三处使用：
+
+1. 设置页底部「配置项说明与推荐值」表格（#56：中文解释 + 推荐值）；
+2. 保存设置后的一条变更摘要（#55：说清哪些立即生效、哪些要重启哪个服务）；
+3. 测试：保证每个可保存字段都有说明，避免以后加字段忘了写文档。
+
+生效方式（effect）：
+- ``live``：写库即生效，下一次判定就用新值；
+- ``sftp``：需重启 SFTP 服务（或在总览页重启）；
+- ``ftp``：需重启 FTP 服务；
+- ``web``：需重启管理台（端口 / 监听地址 / HTTPS）；
+- ``conn``：新连接生效，已建立的会话保持原值。
+"""
+
+EFFECT_LABELS = {
+    "live": "保存即生效",
+    "sftp": "需重启 SFTP 服务",
+    "ftp": "需重启 FTP 服务",
+    "web": "需重启管理台",
+    "conn": "新连接生效",
+}
+
+EFFECT_ORDER = ["live", "conn", "sftp", "ftp", "web"]
+
+# group 名称与 settings.html 里的卡片保持一致，便于对照
+ITEMS = [
+    # ---------------- SFTP 服务 ----------------
+    dict(key="sftp_host", group="SFTP 服务", label="监听地址",
+         hint="SFTP 监听在哪张网卡上。0.0.0.0 表示所有网卡（局域网可访问），127.0.0.1 仅本机可连。",
+         recommend="0.0.0.0", effect="sftp"),
+    dict(key="sftp_port", group="SFTP 服务", label="监听端口",
+         hint="SFTP 对外端口，避开系统自带 SSH 的 22 端口，避免与企业已有 SSH 服务抢端口。",
+         recommend="2222", effect="sftp"),
+
+    # ---------------- FTP / FTPS 服务 ----------------
+    dict(key="ftp_host", group="FTP / FTPS 服务", label="监听地址",
+         hint="FTP 监听网卡。仅内网使用时保持 0.0.0.0 即可，公网访问请在防火墙上做源 IP 白名单。",
+         recommend="0.0.0.0", effect="ftp"),
+    dict(key="ftp_port", group="FTP / FTPS 服务", label="控制端口",
+         hint="FTP 命令通道端口；被运营商封 21 时改成 2121 等高位端口并在防火墙同步放行。",
+         recommend="21", effect="ftp"),
+    dict(key="ftp_passive_start", group="FTP / FTPS 服务", label="被动端口起始",
+         hint="被动模式数据通道的起始端口，必须在防火墙放行同一段 TCP 端口，否则客户端能登录但列不出目录。",
+         recommend="30000", effect="ftp"),
+    dict(key="ftp_passive_end", group="FTP / FTPS 服务", label="被动端口结束",
+         hint="被动端口区间不宜过大（建议不超过 200 个），避免防火墙规则膨胀与端口占用。",
+         recommend="30009", effect="ftp"),
+    dict(key="ftp_masquerade_address", group="FTP / FTPS 服务", label="外网映射地址",
+         hint="经 NAT 映射到公网时填公网 IP 或域名解析地址；留空则用客户端连接地址。填错会导致被动模式连不上。",
+         recommend="留空（内网）", effect="ftp"),
+    dict(key="ftp_max_conn", group="FTP / FTPS 服务", label="连接总数上限",
+         hint="同时存在的 FTP 连接数上限，防止单机被连接数打满。",
+         recommend="200", effect="ftp"),
+    dict(key="ftp_max_conn_per_ip", group="FTP / FTPS 服务", label="单 IP 连接上限",
+         hint="多标签页 / 多线程客户端建议不低于 10；0 表示不限制（不推荐）。",
+         recommend="10", effect="ftp"),
+    dict(key="ftp_plain_enabled", group="FTP / FTPS 服务", label="允许明文 FTP",
+         hint="不勾选时只接受显式 FTPS（AUTH TLS），账号密码与内容全程加密；勾选兼容老旧客户端但明文可被嗅探。",
+         recommend="不勾选（仅 FTPS）", effect="ftp"),
+
+    # ---------------- 防暴力破解 ----------------
+    dict(key="max_auth_tries", group="防暴力破解与连接限制", label="单连接认证尝试次数",
+         hint="同一条 TCP 连接内密码错误达到该次数立即断开，逼迫爆破工具反复重连、显著降速。",
+         recommend="3", effect="live"),
+    dict(key="ban_threshold", group="防暴力破解与连接限制", label="IP 封禁阈值",
+         hint="统计窗口内同一 IP 失败达到该次数即封禁。设太小容易误封记错密码的同事。",
+         recommend="5", effect="live"),
+    dict(key="ban_minutes", group="防暴力破解与连接限制", label="IP 封禁时长",
+         hint="首次封禁时长；开启递增后依次延长到 1 小时、24 小时、7 天、永久。",
+         recommend="15", effect="live"),
+    dict(key="ban_escalate", group="防暴力破解与连接限制", label="递增封禁",
+         hint="同一 IP 反复触发封禁时逐级加长，能挡住长期慢速爆破。",
+         recommend="勾选", effect="live"),
+    dict(key="firewall_auto_block", group="防暴力破解与连接限制", label="同步写 Windows 防火墙",
+         hint="仅对公网来源写 Block 规则，内网与回环地址跳过，避免把自己锁在门外。",
+         recommend="勾选（能改防火墙时）", effect="live"),
+    dict(key="max_preauth_per_ip", group="防暴力破解与连接限制", label="单 IP 未认证并发",
+         hint="SSH 握手前就生效，超过直接断开 TCP，是挡住扫描器最有效的一道闸。",
+         recommend="8", effect="conn"),
+    dict(key="max_preauth_global", group="防暴力破解与连接限制", label="全局未认证并发",
+         hint="整台服务器允许同时握手的连接数，按客户端规模与带宽调整；过小会让人排队。",
+         recommend="64", effect="conn"),
+    dict(key="max_new_conn_per_min", group="防暴力破解与连接限制", label="单 IP 每分钟新连接",
+         hint="正常客户端每分钟新建连接通常个位数；该值主要压制脚本化爆破与连接风暴。",
+         recommend="60", effect="conn"),
+    dict(key="max_channels_per_conn", group="防暴力破解与连接限制", label="单连接通道上限",
+         hint="SFTP 一个连接内可并发的通道数；多线程传输工具会同时开多个通道。",
+         recommend="4", effect="conn"),
+    dict(key="auth_timeout_sec", group="防暴力破解与连接限制", label="认证超时（秒）",
+         hint="握手到认证完成的最长等待；过短会让慢速客户端超时，过长会给扫描器留时间。",
+         recommend="10", effect="conn"),
+    dict(key="max_server_threads", group="防暴力破解与连接限制", label="TCP 线程上限",
+         hint="服务端并发处理线程上限，按 CPU 与连接量调整；过高会带来线程切换开销。",
+         recommend="128", effect="sftp"),
+    dict(key="account_lock_threshold", group="防暴力破解与连接限制", label="账号锁定阈值",
+         hint="同一账号失败次数达到该值即锁定，防定向爆破；按「账号+IP」或「账号」统计可选。",
+         recommend="8", effect="live"),
+    dict(key="account_lock_minutes", group="防暴力破解与连接限制", label="账号锁定时长",
+         hint="锁定时长内该账号任何来源都无法登录，需等自动解锁或在「安全封禁」页手动解除。",
+         recommend="15", effect="live"),
+    dict(key="account_lock_scope", group="防暴力破解与连接限制", label="账号锁定口径",
+         hint="「账号 + IP」只锁定该来源，误伤小；「账号」全来源锁定，安全但更容易被恶意打锁。",
+         recommend="账号 + IP", effect="live"),
+    dict(key="bulk_op_threshold", group="防暴力破解与连接限制", label="批量操作告警阈值",
+         hint="同一账号在统计窗口内删除、改名等操作超过该次数就记一条异常事件并推送告警，用来发现脚本化批量删除。",
+         recommend="50", effect="live"),
+    dict(key="bulk_op_window_sec", group="防暴力破解与连接限制", label="批量操作统计窗口（秒）",
+         hint="统计批量操作的滑动窗口长度；窗口太短抓不到慢速批量，太长容易把正常整理目录误判成异常。",
+         recommend="600", effect="live"),
+
+    # ---------------- 连接与容量 ----------------
+    dict(key="idle_timeout", group="连接与容量", label="空闲超时（秒）",
+         hint="连接空闲超过该时长自动断开，回收会话资源；太短会让挂机传输的客户端频繁重连。",
+         recommend="900", effect="live"),
+    dict(key="max_sessions_per_user", group="连接与容量", label="单账号并发会话",
+         hint="同一账号同时在线会话数上限，防止一个账号被多人共享。",
+         recommend="3", effect="live"),
+    dict(key="max_sessions_global", group="连接与容量", label="全站并发会话",
+         hint="所有账号合计的会话上限，0 表示不限；按服务器内存与带宽设置。",
+         recommend="0（不限）", effect="live"),
+    dict(key="upload_limit_mb", group="连接与容量", label="单文件上传上限（MB）",
+         hint="超过该大小的文件直接拒绝，防止误传大镜像把磁盘塞满。",
+         recommend="10240", effect="live"),
+    dict(key="min_password_len", group="连接与容量", label="最小密码长度",
+         hint="新建或改密时校验；建议不低于 8 位，并配合账号锁定阈值一起用。",
+         recommend="8", effect="live"),
+    dict(key="log_retention_days", group="连接与容量", label="审计日志保留天数",
+         hint="超期日志由维护线程清理；等保场景建议不少于 180 天，需要更久请开启日志归档。",
+         recommend="180", effect="live"),
+    dict(key="log_connect", group="连接与容量", label="连接记录粒度",
+         hint="「汇总」每个会话一条，「全部」记录通道级细节；排查期可临时全开，平时保持汇总避免日志膨胀。",
+         recommend="汇总", effect="live"),
+    dict(key="web_ban_threshold", group="连接与容量", label="管理台 IP 封禁阈值",
+         hint="管理台登录失败达到该次数即封禁该 IP，与 SFTP 的封禁统计相互独立。",
+         recommend="5", effect="live"),
+    dict(key="web_ban_minutes", group="连接与容量", label="管理台 IP 封禁时长",
+         hint="管理台封禁时长（分钟）；被误封时到「安全封禁」页解除。",
+         recommend="10", effect="live"),
+    dict(key="web_account_lock_threshold", group="连接与容量", label="管理台账号锁定阈值",
+         hint="管理台账号失败次数达到该值锁定，防止针对管理员账号的离线猜测。",
+         recommend="5", effect="live"),
+    dict(key="web_account_lock_minutes", group="连接与容量", label="管理台账号锁定时长",
+         hint="锁定时长（分钟）；管理员被锁时需要用另一管理员账号在「安全封禁」页解除。",
+         recommend="10", effect="live"),
+
+    # ---------------- 管理与密钥 ----------------
+    dict(key="web_host", group="管理与密钥", label="管理台监听地址",
+         hint="127.0.0.1 仅本机访问最安全；需局域网访问时改 0.0.0.0 并配合 IP 白名单与防火墙规则。",
+         recommend="127.0.0.1", effect="web"),
+    dict(key="web_port", group="管理与密钥", label="管理台端口",
+         hint="管理台 HTTP/HTTPS 端口，改后地址栏要跟着改；不要与 SFTP / FTP 端口重复。",
+         recommend="8080", effect="web"),
+    dict(key="web_https", group="管理与密钥", label="启用 HTTPS",
+         hint="管理台走 TLS，需要证书；局域网内也建议开启，避免管理员密码明文过网。",
+         recommend="勾选", effect="web"),
+    dict(key="web_allowed_ips", group="管理与密钥", label="管理台 IP 白名单",
+         hint="逗号或换行分隔的 IP / 网段，只有命中白名单的来源能打开管理台。留空表示不限制。",
+         recommend="公司出口网段，如 192.168.1.0/24", effect="web"),
+
+    # ---------------- 安全告警 ----------------
+    dict(key="alert_webhook_url", group="安全告警", label="Webhook 地址",
+         hint="支持企业微信 / 钉钉 / 飞书机器人或自建 HTTP 接口，异常事件推送到该地址。",
+         recommend="运维群机器人地址", effect="live"),
+    dict(key="alert_webhook_secret", group="安全告警", label="Webhook 签名密钥",
+         hint="填了会按密钥对请求体做 HMAC 签名，接收端可据此校验来源。",
+         recommend="留空或随机长串", effect="live"),
+    dict(key="alert_smtp_host", group="安全告警", label="SMTP 服务器",
+         hint="邮件告警的发送服务器；企业邮箱一般要求授权码而非登录密码。",
+         recommend="smtp.exmail.qq.com", effect="live"),
+    dict(key="alert_smtp_port", group="安全告警", label="SMTP 端口",
+         hint="587 走 STARTTLS，465 走 SSL，25 明文（很多服务器已封）。",
+         recommend="587", effect="live"),
+    dict(key="alert_smtp_tls", group="安全告警", label="SMTP 加密方式",
+         hint="与端口配套选择：587 选 STARTTLS、465 选 SSL；两者不匹配会一直连接失败。",
+         recommend="STARTTLS", effect="live"),
+    dict(key="alert_smtp_user", group="安全告警", label="SMTP 账号",
+         hint="发信账号，通常等于发件邮箱地址。",
+         recommend="alert@your-domain.com", effect="live"),
+    dict(key="alert_smtp_password", group="安全告警", label="SMTP 密码 / 授权码",
+         hint="保存后页面不回显；企业邮箱请填客户端授权码。",
+         recommend="邮箱客户端授权码", effect="live"),
+    dict(key="alert_smtp_to", group="安全告警", label="告警收件人",
+         hint="多个收件人用逗号分隔；建议填值班邮箱而不是个人邮箱。",
+         recommend="ops@your-domain.com", effect="live"),
+    dict(key="alert_min_interval", group="安全告警", label="告警抑制间隔（秒）",
+         hint="同类告警在该间隔内只发一次，避免爆破时把邮箱打爆。",
+         recommend="300", effect="live"),
+
+    # ---------------- 回收站 / 版本 / 扫描 ----------------
+    dict(key="recycle_enabled", group="回收站、版本备份与上传扫描", label="启用回收站",
+         hint="删除的文件先移入回收站，误删可恢复；关闭后删除即不可恢复。",
+         recommend="勾选", effect="live"),
+    dict(key="recycle_retention_days", group="回收站、版本备份与上传扫描", label="回收站保留天数",
+         hint="超期由维护线程清理，同时释放磁盘；与「磁盘剩余不足」联动，空间紧张时可缩短。",
+         recommend="30", effect="live"),
+    dict(key="recycle_single_max_mb", group="回收站、版本备份与上传扫描", label="回收站单文件上限（MB）",
+         hint="超过该大小的文件删除时直接删掉不进回收站，避免大文件把回收站撑满。",
+         recommend="2048", effect="live"),
+    dict(key="pending_keep_days", group="回收站、版本备份与上传扫描", label="未完成上传保留天数",
+         hint="断线留下的半截文件与记录保留多久；过短会让慢速续传丢失进度。",
+         recommend="7", effect="live"),
+    dict(key="pending_auto_delete", group="回收站、版本备份与上传扫描", label="到期连残留文件一起删",
+         hint="勾选后清理记录时同步删除磁盘上的半截文件；不勾选只删记录、文件留在原处。",
+         recommend="勾选", effect="live"),
+    dict(key="version_backup", group="回收站、版本备份与上传扫描", label="启用版本备份",
+         hint="覆盖上传前先留旧版本，误覆盖可回滚；与「版本历史」页配套使用。",
+         recommend="勾选", effect="live"),
+    dict(key="version_keep", group="回收站、版本备份与上传扫描", label="版本保留份数",
+         hint="每个文件保留的历史版本数量，超出删最旧；大文件多时适当降低以省磁盘。",
+         recommend="10", effect="live"),
+    dict(key="version_strict", group="回收站、版本备份与上传扫描", label="版本备份失败即拒绝上传",
+         hint="严格模式下备份失败就不允许覆盖，保证「一定能回滚」；磁盘紧张时可能挡住正常上传。",
+         recommend="不勾选（磁盘充足时可勾选）", effect="live"),
+    dict(key="upload_scan", group="回收站、版本备份与上传扫描", label="启用上传扫描",
+         hint="上传完成后检查文件头，识别可执行文件伪装成文档的情况。",
+         recommend="勾选", effect="live"),
+    dict(key="upload_scan_action", group="回收站、版本备份与上传扫描", label="扫描命中后的动作",
+         hint="隔离会移入隔离目录并拒绝保留；仅告警则保留文件但记审计。",
+         recommend="隔离", effect="live"),
+
+    # ---------------- 品牌与外观 ----------------
+    dict(key="brand_product", group="品牌与外观", label="产品名",
+         hint="显示在登录页、侧栏与页面标题；改后不影响目录与账号数据。",
+         recommend="公司内部文件交换平台", effect="live"),
+    dict(key="brand_company", group="品牌与外观", label="公司名",
+         hint="显示在登录页副标题与页脚。",
+         recommend="公司全称", effect="live"),
+    dict(key="brand_tagline", group="品牌与外观", label="标语",
+         hint="一句话说明用途，显示在登录页主标题下方。",
+         recommend="安全、可审计的内网文件交换", effect="live"),
+    dict(key="brand_kicker", group="品牌与外观", label="眉标",
+         hint="登录页顶部的小字标签，例如部门名或系统代号。",
+         recommend="IT 运维中心", effect="live"),
+
+    # ---------------- 来源地域 ----------------
+    dict(key="geo_mode", group="来源地域与连接记录", label="来源地域限制",
+         hint="「关闭」不做地域判断；「仅中国大陆」拒绝境外来源；「仅白名单 IP」只放行 geo_allow.txt 里的地址。",
+         recommend="仅中国大陆（有境外同事时选关闭）", effect="live"),
+    dict(key="geo_log_policy", group="来源地域与连接记录", label="连接记录粒度",
+         hint="记录被拒来源的详细程度；扫描量大时用「汇总」避免日志被刷满。",
+         recommend="汇总", effect="live"),
+
+    # ---------------- 磁盘保护与自动备份 ----------------
+    dict(key="min_free_mb", group="磁盘保护与自动备份", label="磁盘剩余告警阈值（MB）",
+         hint="剩余空间低于该值时在总览与体检页告警，并阻止会让空间继续变小的操作。",
+         recommend="2048", effect="live"),
+    dict(key="auto_backup_enabled", group="磁盘保护与自动备份", label="每日自动备份",
+         hint="按设定时间把数据库、配置与必要密钥打包到备份目录，落盘不下载。",
+         recommend="勾选", effect="live"),
+    dict(key="auto_backup_hour", group="磁盘保护与自动备份", label="执行时刻（0-23）",
+         hint="建议放在业务空档（如凌晨 3 点）；当天只跑一次，服务重启不会重复备份。",
+         recommend="3", effect="live"),
+    dict(key="auto_backup_keep", group="磁盘保护与自动备份", label="保留份数",
+         hint="超出份数自动删除最旧备份；按恢复窗口需要设置，一般 7 份够用。",
+         recommend="7", effect="live"),
+    dict(key="auto_backup_dir", group="磁盘保护与自动备份", label="备份目录",
+         hint="相对数据目录的子目录名；建议放在与数据盘不同的物理盘上，避免整盘故障一起丢。",
+         recommend="backups", effect="live"),
+]
+
+ITEMS_BY_KEY = {item["key"]: item for item in ITEMS}
+GROUPS = []
+for _item in ITEMS:
+    if _item["group"] not in GROUPS:
+        GROUPS.append(_item["group"])
+
+
+def effect_label(effect):
+    """把生效方式翻成页面上的短句。"""
+    return EFFECT_LABELS.get(effect, "保存即生效")
+
+
+def get(key):
+    """取单个字段的元数据；未登记的字段返回 None。"""
+    return ITEMS_BY_KEY.get(key)
+
+
+def explain(key):
+    """单字段的一行说明（设置页提示与文档共用）。"""
+    item = ITEMS_BY_KEY.get(key)
+    if not item:
+        return ""
+    return "%s：%s 推荐值 %s；%s。" % (
+        item["label"], item["hint"], item["recommend"], effect_label(item["effect"]))
+
+
+def grouped():
+    """按卡片分组返回 [(组名, [条目...]), ...]，供模板直接遍历。"""
+    return [(name, [item for item in ITEMS if item["group"] == name]) for name in GROUPS]
+
+
+def changed_keys(old, new):
+    """对比保存前后的值，返回真正发生变化的已登记字段（按 ITEMS 顺序）。"""
+    result = []
+    for item in ITEMS:
+        key = item["key"]
+        if key not in new:
+            continue
+        before = "" if old.get(key) is None else str(old.get(key))
+        after = "" if new.get(key) is None else str(new.get(key))
+        if before != after:
+            result.append(key)
+    return result
+
+
+def summarize(old, new):
+    """把变更整理成 [{effect, label, keys, labels}]，供保存提示使用（#55）。"""
+    changed = changed_keys(old, new)
+    buckets = {}
+    for key in changed:
+        item = ITEMS_BY_KEY[key]
+        buckets.setdefault(item["effect"], []).append(item)
+    out = []
+    for effect in EFFECT_ORDER:
+        if effect in buckets:
+            items = buckets[effect]
+            out.append({
+                "effect": effect,
+                "label": effect_label(effect),
+                "keys": [i["key"] for i in items],
+                "labels": [i["label"] for i in items],
+            })
+    return out
+
+
+def describe_changes(old, new):
+    """生成一句人能读懂的变更摘要；没有变化返回空串。"""
+    summary = summarize(old, new)
+    if not summary:
+        return ""
+    total = sum(len(item["keys"]) for item in summary)
+    parts = []
+    for bucket in summary:
+        names = "、".join(bucket["labels"][:4])
+        if len(bucket["labels"]) > 4:
+            names += " 等 %d 项" % len(bucket["labels"])
+        parts.append("%s：%s" % (bucket["label"], names))
+    head = "本次共修改 %d 项配置。" % total
+    if any(bucket["effect"] != "live" for bucket in summary):
+        tail = "标注「需重启」的项目在对应服务重启后才生效，重启期间该协议的在线连接会断开。"
+    else:
+        tail = "全部为保存即生效，无需重启任何服务。"
+    return head + "；".join(parts) + "。" + tail
+
+
+def restart_targets(old, new):
+    """本次变更涉及的、需要重启的服务集合（去重保序）。"""
+    order = []
+    for bucket in summarize(old, new):
+        if bucket["effect"] in {"sftp", "ftp", "web"} and bucket["effect"] not in order:
+            order.append(bucket["effect"])
+    return order

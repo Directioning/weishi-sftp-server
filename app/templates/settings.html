@@ -16,7 +16,7 @@
   <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
   <div class="settings-split">
     <section class="card">
-      <div class="card-head"><h2>SFTP 服务</h2><span class="badge {{ 'badge-on' if status.running else 'badge-off' }}">{{ '运行中' if status.running else '已停止' }}</span></div>
+      <div class="card-head"><h2>SFTP 服务</h2><span class="badge badge-read">改地址 / 端口需重启本服务</span><span class="badge {{ 'badge-on' if status.running else 'badge-off' }}">{{ '运行中' if status.running else '已停止' }}</span></div>
       <div class="card-body">
         <div class="form-grid one">
           <div class="field">
@@ -37,7 +37,7 @@
     </section>
 
     <section class="card" id="ftp">
-      <div class="card-head"><h2>FTP / FTPS 服务</h2><span class="badge {{ 'badge-on' if ftp.running else 'badge-off' }}">{{ '运行中' if ftp.running else '已停止' }}</span></div>
+      <div class="card-head"><h2>FTP / FTPS 服务</h2><span class="badge badge-read">改端口 / 被动段需重启 FTP</span><span class="badge {{ 'badge-on' if ftp.running else 'badge-off' }}">{{ '运行中' if ftp.running else '已停止' }}</span></div>
       <div class="card-body">
         <div class="form-grid">
           <div class="field">
@@ -218,7 +218,7 @@
     </section>
 
     <section class="card">
-      <div class="card-head"><h2>管理与密钥</h2></div>
+      <div class="card-head"><h2>管理与密钥</h2><span class="badge badge-read">改管理台地址 / 端口会重启管理台</span></div>
       <div class="card-body">
         <div class="form-grid">
           <div class="field">
@@ -522,6 +522,55 @@
     <a class="btn" href="{{ url_for('dashboard') }}">取消</a>
   </div>
 </form>
+
+{# 1.9.17（审查意见 #55 / #56）：配置项的中文解释、推荐值与生效方式集中列在一处。
+   保存设置后还会弹一条摘要，说明这次改动哪些立即生效、哪些要重启哪个服务。 #}
+<section class="card" id="settings-reference" style="margin-top:18px">
+  <div class="card-head">
+    <h2>配置项说明与推荐值</h2>
+    <span class="badge badge-read">1.9.17 · 共 {{ settings_meta.ITEMS|length }} 项</span>
+  </div>
+  <div class="card-body">
+    <div class="hint">
+      表格按上面的卡片分组，逐项写明「做什么用、推荐填多少、改完怎么生效」：
+      <span class="effect-badge effect-live">保存即生效</span> 表示不用重启任何服务；
+      <span class="effect-badge effect-restart">需重启 …服务</span> 表示要等对应服务重启
+      （可在上面直接勾选「保存后立即重启」，或到总览页手动重启，重启会断开该协议的在线连接）；
+      <span class="effect-badge effect-conn">新连接生效</span> 表示已建立的会话保持原值，新连接才用新参数。
+    </div>
+    <div class="table-scroll">
+      <table class="table settings-ref" data-table-tools="settings-reference">
+        <thead>
+          <tr><th style="width:150px">配置项</th><th>说明</th><th style="width:170px">推荐值</th><th style="width:150px">生效方式</th></tr>
+        </thead>
+        <tbody>
+        {% for group_name, items in settings_meta.grouped() %}
+          <tr class="ref-group-row"><td colspan="4" style="background:#f7f8fc;font-weight:600;font-size:12.5px">{{ group_name }}</td></tr>
+          {% for item in items %}
+          <tr>
+            <td>
+              <div>{{ item.label }}</div>
+              <div class="ref-key">{{ item.key }}</div>
+            </td>
+            <td>{{ item.hint }}</td>
+            <td class="ref-recommend">{{ item.recommend }}</td>
+            <td class="ref-effect">
+              {% if item.effect == 'live' %}
+              <span class="effect-badge effect-live">{{ fx(item.effect) }}</span>
+              {% elif item.effect == 'conn' %}
+              <span class="effect-badge effect-conn">{{ fx(item.effect) }}</span>
+              {% else %}
+              <span class="effect-badge effect-restart">{{ fx(item.effect) }}</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
 
 
 <section class="card" id="maintenance" style="margin-top:18px">

@@ -4,7 +4,7 @@
 
 {% macro ip_table(items, scope) %}
   {% if items %}
-  <table class="table">
+  <table class="table" data-table-tools="bans-1">
     <thead>
       <tr>
         <th>来源 IP</th><th>触发账号</th><th>失败次数</th><th>封禁次数</th><th>封禁时间</th><th>剩余时长</th><th>解封时间</th><th>操作</th>
@@ -40,7 +40,7 @@
 
 {% macro account_table(items, scope) %}
   {% if items %}
-  <table class="table">
+  <table class="table" data-table-tools="bans-2">
     <thead>
       <tr>
         <th>账号</th><th>来源 IP</th><th>失败次数</th><th>锁定时间</th><th>剩余时长</th><th>解锁时间</th><th>操作</th>
@@ -169,7 +169,7 @@
       <button class="btn btn-danger" type="submit" data-confirm="确认把该 IP 加入永久封禁池？">加入永久池</button>
     </form>
     {% if permanent_bans %}
-    <table class="table">
+    <table class="table" data-table-tools="bans-3">
       <thead><tr><th>IP</th><th>原因</th><th>来源 / 操作人</th><th>加入时间</th><th>操作</th></tr></thead>
       <tbody>
       {% for item in permanent_bans %}

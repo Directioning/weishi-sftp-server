@@ -30,7 +30,7 @@
   <div class="stat">
     <div class="label">数据库</div>
     <div class="value" style="font-size:16px">
-      {% if db_health.integrity_ok %}正常{% else %}需检查{% endif %}
+      {% if db_health.integrity_ok %}正常{% elif not db_health.integrity_at %}未检查{% else %}需检查{% endif %}
     </div>
     <span class="muted">主库 {{ db_health.size_text or '—' }} · WAL {{ db_health.wal_text or '—' }}</span>
   </div>

@@ -54,7 +54,7 @@
     <span class="hint">上行 / 下行合计，鼠标悬停可看每日数值</span>
   </div>
   <div class="card-body">
-    <table class="table">
+    <table class="table" data-table-tools="traffic-1">
       <thead><tr><th>日期</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
       <tbody>
       {% for d in series %}
@@ -80,7 +80,7 @@
   </div>
   <div class="card-body tight">
     {% if rows %}
-    <table class="table">
+    <table class="table" data-table-tools="traffic-2">
       <thead>
         <tr><th>账号</th><th>账号组</th><th>今日上传</th><th>今日下载</th>
             <th>本月上传</th><th>本月下载</th><th>操作</th></tr>

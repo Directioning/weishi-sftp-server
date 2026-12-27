@@ -361,4 +361,27 @@ _only_migrate = (
     _html_group.replace("</head>", _only_migrate), encoding="utf-8")
 print("saved group-migrate")
 
+# 1.9.17：只留「配置项说明与推荐值」这张表，供说明书做局部截图
+_html_settings = (OUT / "settings.html").read_text(encoding="utf-8")
+_only_ref = (
+    '<style>main .card:not(#settings-reference), main .settings-split, main .page-head,'
+    ' main .form-actions, main form, main .toolbar'
+    '{ display: none !important; }'
+    ' body{padding:0 !important;} main{padding:0 !important;}</style></head>'
+)
+(OUT / "settings-reference.html").write_text(
+    _html_settings.replace("</head>", _only_ref), encoding="utf-8")
+print("saved settings-reference")
+
+# 1.9.17：只留账号列表卡片（表格工具条 + 筛选预设），供说明书做局部截图
+_html_users_all = (OUT / "users.html").read_text(encoding="utf-8")
+_only_users_table = (
+    '<style>main .page-head, main .card:not(.users-card), main #temp-account'
+    '{ display: none !important; }'
+    ' body{padding:0 !important;} main{padding:0 !important;}</style></head>'
+)
+(OUT / "users-list.html").write_text(
+    _html_users_all.replace("</head>", _only_users_table), encoding="utf-8")
+print("saved users-list")
+
 print("临时数据目录：", TMP)

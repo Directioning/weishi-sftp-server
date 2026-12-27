@@ -118,9 +118,16 @@
   </aside>
 
   <main class="main">
+    <div class="nav-backdrop" id="navBackdrop" hidden></div>
     <header class="topbar">
+      <button type="button" class="nav-toggle" id="navToggle" aria-label="打开导航" aria-expanded="false">☰</button>
       <div class="crumb"><span class="crumb-root">管理台</span><span class="crumb-sep">/</span><strong>{% block crumb %}总览{% endblock %}</strong></div>
       <div class="topbar-right">
+        <div class="quick-search">
+          <input type="search" id="quickSearch" data-quick-search autocomplete="off"
+                 placeholder="搜索账号 / 账号组" title="全局账号快速搜索（Ctrl+K 或 / 聚焦）"
+                 aria-label="全局账号快速搜索">
+        </div>
         <span class="status-pill {{ 'on' if server_status.running else 'off' }}" title="{{ server_status.host }}:{{ server_status.port }}" data-server-status>
           <span class="dot"></span>
           <span data-status-label>{{ '运行中' if server_status.running else '已停止' }}</span>
@@ -145,13 +152,27 @@
     </header>
 
     <div class="content">
+      {# 1.9.17（审查意见 #57）：所有操作结果走同一套提示——成功、失败、警告、提示四类，
+         统一外观与消失规则；失败类不自动消失，必须手动关闭。 #}
+      <div class="toast-stack" id="toasts" aria-live="polite">
       {% with messages = get_flashed_messages(with_categories=true) %}
-        {% if messages %}
-          {% for category, message in messages %}
-            <div class="alert alert-{{ 'error' if category == 'error' else 'success' if category == 'success' else 'info' }}">{{ message }}</div>
-          {% endfor %}
-        {% endif %}
+        {% for category, message in messages %}
+          {% set kind = {'ok': 'success', 'success': 'success', 'done': 'success',
+                         'error': 'error', 'danger': 'error', 'fail': 'error',
+                         'warning': 'warning', 'warn': 'warning'}.get(category, 'info') %}
+          <div class="toast toast-{{ kind }} toast-in" data-server="1" data-kind="{{ kind }}"
+               role="{{ 'alert' if kind == 'error' else 'status' }}">
+            <span class="toast-icon" aria-hidden="true">{% if kind == 'success' %}✓{% elif kind == 'error' %}✕{% elif kind == 'warning' %}!{% else %}i{% endif %}</span>
+            <div class="toast-body">
+              <b class="toast-title">{% if kind == 'success' %}成功{% elif kind == 'error' %}失败{% elif kind == 'warning' %}注意{% else %}提示{% endif %}</b>
+              <span class="toast-msg">{{ message }}</span>
+            </div>
+            <button type="button" class="toast-close" aria-label="关闭提示"
+                    onclick="this.parentNode.classList.add('toast-out');var n=this.parentNode;setTimeout(function(){n.remove()},220)">×</button>
+          </div>
+        {% endfor %}
       {% endwith %}
+      </div>
       {% block content %}{% endblock %}
     </div>
     <footer>{{ brand.product }} · 仅限授权用户访问 · 所有文件操作均记录审计日志</footer>
@@ -161,6 +182,41 @@
 {% block scripts %}{% endblock %}
 <script src="{{ url_for('static', filename='app.js') }}?v={{ APP_VERSION }}"></script>
 <script src="{{ url_for('static', filename='theme.js') }}?v={{ APP_VERSION }}"></script>
+<script src="{{ url_for('static', filename='toast.js') }}?v={{ APP_VERSION }}"></script>
+<script src="{{ url_for('static', filename='table-tools.js') }}?v={{ APP_VERSION }}"></script>
+<script src="{{ url_for('static', filename='filter-presets.js') }}?v={{ APP_VERSION }}"></script>
+<script src="{{ url_for('static', filename='quick-search.js') }}?v={{ APP_VERSION }}"></script>
 <script src="{{ url_for('static', filename='folder-picker.js') }}?v={{ APP_VERSION }}"></script>
+<script>
+  /* 1.9.17（#51）：窄屏把侧栏收成抽屉，点汉堡开、点遮罩或 Esc 关。 */
+  (function () {
+    var toggle = document.getElementById("navToggle");
+    var backdrop = document.getElementById("navBackdrop");
+    if (!toggle) return;
+    function open() {
+      document.body.classList.add("nav-open");
+      toggle.setAttribute("aria-expanded", "true");
+      if (backdrop) backdrop.hidden = false;
+    }
+    function close() {
+      document.body.classList.remove("nav-open");
+      toggle.setAttribute("aria-expanded", "false");
+      if (backdrop) backdrop.hidden = true;
+    }
+    toggle.addEventListener("click", function () {
+      if (document.body.classList.contains("nav-open")) close(); else open();
+    });
+    if (backdrop) backdrop.addEventListener("click", close);
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") close();
+    });
+    document.querySelectorAll(".sidebar .nav a").forEach(function (link) {
+      link.addEventListener("click", close);
+    });
+    window.addEventListener("resize", function () {
+      if (window.innerWidth > 860) close();
+    });
+  })();
+</script>
 </body>
 </html>
