@@ -468,3 +468,64 @@ def build(app, ctx):
                          detail=f"导入完成：成功 {result['created'] + result['updated']}，"
                                 f"失败 {len(result['errors'])}")
         return render_template("import_users.html", result=result, active="users")
+
+
+    # ------------------------------------------------------------ 2.0.14 账号生命周期
+    @_route(app, "/accounts/lifecycle")
+    @login_required
+    def accounts_lifecycle():
+        """到期提醒 / 空置清单 / 已停用账号一页看全，可直接停用或恢复。"""
+        info = lifecycle.summary()
+        for item in info["expiring"]:
+            item["expire_text"], item["expire_class"] = accounts.status_text(item)
+        return render_template("lifecycle.html", info=info, active="users")
+
+
+    @_route(app, "/accounts/lifecycle/warn", methods=["POST"])
+    @login_required
+    def accounts_lifecycle_warn():
+        """立即跑一次到期提醒（不等下一轮维护），用于人工确认通道是否可用。"""
+        done = lifecycle.warn_expiring()
+        db.audit("account_expiring", username=session["admin"],
+                 detail="手动触发到期提醒：命中 %d 个账号" % len(done))
+        flash("已提醒 %d 个即将到期账号（窗口 %d 天）。" % (len(done), lifecycle.warn_days()),
+              "ok" if done else "info")
+        return redirect(url_for("accounts_lifecycle"))
+
+
+    @_route(app, "/accounts/lifecycle/<int:user_id>/disable", methods=["POST"])
+    @login_required
+    def accounts_lifecycle_disable(user_id):
+        user = db.get_user(user_id)
+        if not user:
+            flash("账号不存在。", "error")
+            return redirect(url_for("accounts_lifecycle"))
+        lifecycle.disable(user_id, lifecycle.REASON_MANUAL,
+                          actor=session.get("admin", ""))
+        flash("已停用账号 %s（数据保留，可随时恢复）。" % user.get("username"), "ok")
+        return redirect(url_for("accounts_lifecycle"))
+
+
+    @_route(app, "/accounts/lifecycle/idle/disable", methods=["POST"])
+    @login_required
+    def accounts_lifecycle_disable_idle():
+        days = _form_int("days", lifecycle.idle_days())
+        done = lifecycle.disable_idle(days=days, dry_run=False)
+        db.audit("account_disable", username=session["admin"],
+                 detail="批量停用空置账号 %d 个（判定 %d 天）：%s"
+                        % (len(done), days, ", ".join(done[:5]))[:200])
+        flash("已停用 %d 个空置账号（判定 %d 天）。" % (len(done), days),
+              "ok" if done else "info")
+        return redirect(url_for("accounts_lifecycle"))
+
+
+    @_route(app, "/accounts/lifecycle/<int:user_id>/restore", methods=["POST"])
+    @login_required
+    def accounts_lifecycle_restore(user_id):
+        user = db.get_user(user_id)
+        if not user:
+            flash("账号不存在。", "error")
+            return redirect(url_for("accounts_lifecycle"))
+        lifecycle.restore(user_id, actor=session.get("admin", ""))
+        flash("已恢复账号 %s。" % user.get("username"), "ok")
+        return redirect(url_for("accounts_lifecycle"))

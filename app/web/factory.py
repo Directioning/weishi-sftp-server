@@ -34,8 +34,8 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from .. import database as db
 from .. import firewall
 from .. import alerts
-from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, limits,
-               migrate, mounts, pending, policy, protection, report, resume, sched,
+from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, lifecycle,
+               limits, migrate, mounts, pending, policy, protection, report, resume, sched,
                settings_meta, thresholds, transfers)
 from ..config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .. import buildinfo as _buildinfo_mod

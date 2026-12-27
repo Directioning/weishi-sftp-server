@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}账号生命周期{% endblock %}
+{% block crumb %}账号生命周期{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>账号生命周期</h1>
+    <div class="sub">
+      到期前提醒、空置账号盘点、停用与恢复都在这一页；停用只拦登录，数据一律保留。
+      提醒窗口 {{ info.warn_days }} 天，空置判定 {{ info.idle_days }} 天，自动停用空置：{{ '已开启' if info.auto_disable_idle else '未开启' }}。
+    </div>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>生命周期概览</h2>
+    <span class="hint">账号停用原因按「到期 / 空置 / 手动」区分，交接时直接看这里</span>
+  </div>
+  <div class="card-body">
+    <div class="stat-grid">
+      <div class="stat"><div class="label">即将到期</div><div class="value">{{ info.counts.expiring }}</div><div class="hint">窗口 {{ info.warn_days }} 天</div></div>
+      <div class="stat"><div class="label">空置账号</div><div class="value">{{ info.counts.idle }}</div><div class="hint">判定 {{ info.idle_days }} 天</div></div>
+      <div class="stat"><div class="label">已停用</div><div class="value">{{ info.counts.disabled }}</div><div class="hint">全部可恢复</div></div>
+      <div class="stat"><div class="label">按原因</div>
+        <div class="value" style="font-size:16px">到期 {{ info.counts.disabled_expire }} / 空置 {{ info.counts.disabled_idle }} / 手动 {{ info.counts.disabled_manual }}</div>
+        <div class="hint">停用原因留痕</div>
+      </div>
+    </div>
+    <div class="table-actions" style="margin-top:14px">
+      <form method="post" action="{{ url_for('accounts_lifecycle_warn') }}" class="inline-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <button class="btn btn-sm" type="submit">立即检查并提醒</button>
+      </form>
+      <span class="hint">不等下一轮维护，马上跑一次到期提醒，用来确认告警通道（邮件 / Webhook）是否真的能收到。</span>
+    </div>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>即将到期</h2>
+    <span class="hint">已提醒过的账号也会列在这里，方便复查</span>
+  </div>
+  <div class="card-body">
+    {% if info.expiring %}
+    <table class="table">
+      <thead><tr><th>账号</th><th>账号组</th><th>到期时间</th><th>剩余</th><th>提醒状态</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for u in info.expiring %}
+        <tr>
+          <td><b>{{ u.username }}</b></td>
+          <td>{{ u.group_name or '—' }}</td>
+          <td class="mono nowrap">{{ (u.expires_at or '')[:16] }}</td>
+          <td><span class="badge {{ u.expire_class }}">{{ u.expire_text }}</span></td>
+          <td>{{ '已提醒' if u.expire_warned_at else '待提醒' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('accounts_lifecycle_disable', user_id=u.id) }}" class="inline-form"
+                  data-confirm="立即停用账号「{{ u.username }}」？到期前主动停用，数据保留、可恢复。">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="btn btn-sm" type="submit">提前停用</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>没有即将到期的账号</strong>窗口内（{{ info.warn_days }} 天）没有需要提醒的账号。</div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>空置账号</h2>
+    <span class="hint">按「最后登录 + 审计里最后一次活动」判断</span>
+  </div>
+  <div class="card-body">
+    {% if info.idle %}
+    <form method="post" action="{{ url_for('accounts_lifecycle_disable_idle') }}" class="inline-form"
+          data-confirm="批量停用下列 {{ info.idle|length }} 个空置账号？数据保留、可随时恢复。"
+          style="margin-bottom:12px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="days" value="{{ info.idle_days }}">
+      <button class="btn btn-sm btn-danger" type="submit">一键停用全部空置账号</button>
+    </form>
+    <table class="table">
+      <thead><tr><th>账号</th><th>账号组</th><th>最近活动</th><th>空置天数</th><th>到期时间</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for u in info.idle %}
+        <tr>
+          <td><b>{{ u.username }}</b></td>
+          <td>{{ u.group_name or '—' }}</td>
+          <td class="mono nowrap">{{ u.last_seen }}</td>
+          <td>{{ u.idle_days }}</td>
+          <td class="mono nowrap">{{ (u.expires_at or '')[:16] or '永久' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('accounts_lifecycle_disable', user_id=u.id) }}" class="inline-form"
+                  data-confirm="停用账号「{{ u.username }}」？数据保留、可恢复。">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="btn btn-sm" type="submit">停用</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>没有空置账号</strong>{{ info.idle_days }} 天内所有启用账号都有活动记录。</div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>已停用账号</h2>
+    <span class="hint">停用不删数据，恢复后账号与目录原样可用</span>
+  </div>
+  <div class="card-body">
+    {% if info.disabled %}
+    <table class="table">
+      <thead><tr><th>账号</th><th>账号组</th><th>停用原因</th><th>到期时间</th><th>最近登录</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for u in info.disabled %}
+        <tr>
+          <td><b>{{ u.username }}</b></td>
+          <td>{{ u.group_name or '—' }}</td>
+          <td>{{ u.reason_text }}</td>
+          <td class="mono nowrap">{{ (u.expires_at or '')[:16] or '永久' }}</td>
+          <td class="mono nowrap">{{ (u.last_login or '')[:16] or '从未登录' }}</td>
+          <td>
+            <form method="post" action="{{ url_for('accounts_lifecycle_restore', user_id=u.id) }}" class="inline-form"
+                  data-confirm="恢复账号「{{ u.username }}」？恢复后可立即登录，到期时间不做改动。">
+              <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+              <button class="btn btn-sm" type="submit">恢复</button>
+            </form>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>没有被停用的账号</strong>到期或空置账号被停用后会出现在这里。</div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>怎么做才不会误伤</h2></div>
+  <div class="card-body">
+    <ul class="hint" style="margin:0;padding-left:18px">
+      <li>先把「到期前提醒天数」调成「业务方实际能处理续期的天数」，默认 7 天；提醒只发一次，续期后重新计时。</li>
+      <li>空置天数默认 90 天，低于业务周期（例如季度对账）就会把正常账号列成空置，先改设置再看清单。</li>
+      <li>「维护任务自动停用空置账号」默认关闭，只在页面上给建议；确认清单准确后再打开。</li>
+      <li>停用只挡登录，不改目录、不删文件；恢复后立刻可用，审计里能看到「停用 → 恢复」的完整链路。</li>
+    </ul>
+  </div>
+</section>
+{% endblock %}

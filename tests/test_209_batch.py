@@ -8,7 +8,7 @@
 4. 批次记录：一条批次 + 一条审计，命中 / 改动 / 失败数对得上；
 5. 回滚：按快照还原，回滚后不可重复回滚；缺失账号计为失败；
 6. 批次明细 CSV 导出；
-7. 数据库结构：batch_jobs 表存在，SCHEMA_VERSION 已升到 4（2.0.13 起含审计索引）；
+7. 数据库结构：batch_jobs 表存在，SCHEMA_VERSION 已升到 5（2.0.14 起含生命周期列）；
 8. 路由与页面接线。
 """
 import json
@@ -192,7 +192,7 @@ def case_audit():
 
 def case_schema():
     print("\n[5] 结构版本")
-    check("SCHEMA_VERSION 已升到 4（2.0.13 审计索引）", dbmigrate.SCHEMA_VERSION == 4,
+    check("SCHEMA_VERSION 已升到 5（2.0.14 生命周期列）", dbmigrate.SCHEMA_VERSION == 5,
       dbmigrate.SCHEMA_VERSION)
     hist = dbmigrate.applied_history()
     versions = [h["version"] for h in hist]

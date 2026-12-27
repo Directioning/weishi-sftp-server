@@ -58,6 +58,9 @@ CREATE TABLE IF NOT EXISTS users (
     download_kbps INTEGER NOT NULL DEFAULT 0,         -- 1.9.7 下载限速 KB/s，0 不限
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL,
+    -- 2.0.14 生命周期：到期提醒只发一次；停用原因供页面按原因分组
+    expire_warned_at  TEXT NOT NULL DEFAULT '',
+    disabled_reason   TEXT NOT NULL DEFAULT '',
     last_login    TEXT
 );
 
@@ -318,6 +321,9 @@ def _apply_schema(con: sqlite3.Connection) -> None:
         ("expires_at", "TEXT NOT NULL DEFAULT ''"),
         ("upload_kbps", "INTEGER NOT NULL DEFAULT 0"),
         ("download_kbps", "INTEGER NOT NULL DEFAULT 0"),
+        # 2.0.14 生命周期：到期提醒标记与停用原因
+        ("expire_warned_at", "TEXT NOT NULL DEFAULT ''"),
+        ("disabled_reason", "TEXT NOT NULL DEFAULT ''"),
     ):
         if col not in user_cols:
             con.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
@@ -608,7 +614,8 @@ def update_user(user_id: int, **fields: Any) -> None:
     allowed = {"group_id", "password_hash", "perm_mode", "permissions", "enabled",
                "ip_allowlist", "max_sessions", "deny_delete", "deny_rename",
                "deny_overwrite", "pubkey_only", "allow_sftp", "allow_ftp", "note",
-               "expires_at", "upload_kbps", "download_kbps"}
+               "expires_at", "upload_kbps", "download_kbps",
+               "expire_warned_at", "disabled_reason"}
     data = {k: v for k, v in fields.items() if k in allowed}
     data["updated_at"] = now_str()
     cols = ", ".join(f"{k}=?" for k in data)

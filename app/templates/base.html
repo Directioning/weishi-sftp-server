@@ -48,6 +48,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.5c2.8-.3 4.5 1.4 4.5 4"/></svg>
         账号管理
       </a>
+      <a href="{{ url_for('accounts_lifecycle') }}" class="{{ 'active' if active == 'lifecycle' }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>
+        账号生命周期
+      </a>
       <a href="{{ url_for('users_import') }}" class="{{ 'active' if active == 'import' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
         批量导入

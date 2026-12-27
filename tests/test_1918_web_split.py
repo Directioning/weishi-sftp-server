@@ -142,8 +142,8 @@ def main():
     # 2.0.6 +4（/metrics 与可观测性页的三个入口）、2.0.9 +6（批量套用预览 / 执行、
     # 批次列表 / 详情 / 回滚 / 明细 CSV）、2.0.10 +4（升级页、快照、回滚、自检）
     # → 111 条（/healthz 沿用原 endpoint 做了升级；2.0.11 加 /observe/thresholds、/observe/rota；
-    # 2.0.12 加 /pending/resume/reconcile）
-    ok("#58 路由总数与基线一致（111）", len(live) == 111 and len(expected) == 111,
+    # 2.0.12 加 /pending/resume/reconcile；2.0.14 加 /accounts/lifecycle 与四个生命周期动作）
+    ok("#58 路由总数与基线一致（116）", len(live) == 116 and len(expected) == 116,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

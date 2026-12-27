@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.0.13"
+APP_VERSION = "2.0.14"
 
 
 def _base_dir() -> Path:
@@ -164,6 +164,10 @@ DEFAULT_SETTINGS = {
     "pending_keep_days": "7",
     "pending_auto_delete": "0",
     "resume_ttl_hours": "72",
+    # 2.0.14 账号生命周期：到期前提醒天数 / 空置判定天数 / 是否自动停用空置账号
+    "expire_warn_days": "7",
+    "idle_days": "90",
+    "lifecycle_auto_disable_idle": "0",
     "upload_scan": "0",
     "upload_scan_action": "quarantine",
     "log_archive_dir": "archive",

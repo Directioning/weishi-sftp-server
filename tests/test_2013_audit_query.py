@@ -102,7 +102,7 @@ def main():
     db.create_admin("auditor1", hash_password("AuditPass12345"), "只读审计", "auditor")
 
     # ================= 结构版本与索引 =================
-    ok("结构版本升到 4（2.0.13 审计索引）", dbmigrate.SCHEMA_VERSION == 4,
+    ok("结构版本升到 4 之后（2.0.14 已到 5）", dbmigrate.SCHEMA_VERSION >= 4,
        dbmigrate.SCHEMA_VERSION)
     steps = {v: name for v, name, _fn in dbmigrate.STEPS}
     ok("迁移步骤登记了第 4 步", 4 in steps and "索引" in steps[4], steps.get(4))

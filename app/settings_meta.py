@@ -264,6 +264,18 @@ ITEMS = [
          hint="断点续传的会话与残片按小时对账，超过该时长即视为过期（1~720 小时）；"
               "短于网络中断后的常见重试间隔会让续传失效。",
          recommend="72", effect="live"),
+    dict(key="expire_warn_days", group="账号生命周期", label="到期前提醒天数",
+         hint="账号进入「还有 N 天到期」区间时发一次 P3 提醒（站内 + 已配置邮件 / Webhook），"
+              "同一账号只提醒一次；到期当天由维护任务自动停用，数据保留、可恢复。",
+         recommend="7", effect="live"),
+    dict(key="idle_days", group="账号生命周期", label="空置判定天数",
+         hint="按「最后登录 + 审计里最后一次活动」判断，超过该天数没动静的启用账号会进入空置清单；"
+              "只在月底使用的账号建议把天数调大。",
+         recommend="90", effect="live"),
+    dict(key="lifecycle_auto_disable_idle", group="账号生命周期", label="自动停用空置账号",
+         hint="默认关闭，只在页面上列出建议。开启后每轮维护会把空置账号停用并写审计「原因：空置」，"
+              "请先把空置天数调到明显大于业务周期。",
+         recommend="不勾选", effect="live"),
     dict(key="version_backup", group="回收站、版本备份与上传扫描", label="启用版本备份",
          hint="覆盖上传前先留旧版本，误覆盖可回滚；与「版本历史」页配套使用。",
          recommend="勾选", effect="live"),

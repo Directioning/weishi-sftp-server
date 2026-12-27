@@ -227,8 +227,9 @@ class Runtime:
 
         def expire_accounts() -> str:
             # 1.9.7：到期账号自动禁用，避免「已到期但还显示启用」的状态漂移
-            from . import accounts
-            done = accounts.expire_now()
+            # 2.0.14：停用时补一条原因（到期），生命周期页按原因分组
+            from . import lifecycle
+            done = lifecycle.expire_and_disable()
             return f"禁用 {len(done)} 个到期账号：{', '.join(done[:5])}" if done else "无到期账号"
 
         def check_disk() -> str:
@@ -309,8 +310,33 @@ class Runtime:
             note += "，已投递" if delivered.get("ok") else "，投递未完成"
             return note
 
+        def warn_expiring_accounts() -> str:
+            # 2.0.14：到期前 N 天提醒一次（站内告警 + 已配邮件 / Webhook），同一账号只提醒一次
+            from . import lifecycle
+            done = lifecycle.warn_expiring()
+            if not done:
+                return f"无即将到期账号（提醒窗口 {lifecycle.warn_days()} 天）"
+            return ("提醒 %d 个即将到期账号（窗口 %d 天）：%s"
+                    % (len(done), lifecycle.warn_days(), ", ".join(done[:5])))
+
+        def idle_accounts_watch() -> str:
+            # 2.0.14：空置账号盘点；默认只在结果里报告，不自动停用
+            from . import lifecycle
+            names = lifecycle.idle_accounts()
+            if not names:
+                return f"无空置账号（判定 {lifecycle.idle_days()} 天）"
+            if lifecycle.auto_disable_idle():
+                done = lifecycle.disable_idle(dry_run=False)
+                return ("自动停用 %d 个空置账号（判定 %d 天）：%s"
+                        % (len(done), lifecycle.idle_days(), ", ".join(done[:5])))
+            return ("发现 %d 个空置账号（判定 %d 天，未自动停用）：%s"
+                    % (len(names), lifecycle.idle_days(),
+                       ", ".join([u["username"] for u in names[:5]])))
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
+                ("warn_expiring", warn_expiring_accounts),
+                ("idle_watch", idle_accounts_watch),
                 ("check_disk", check_disk), ("recover_audit", recover_audit),
                 ("db_integrity", db_integrity), ("audit_watch", audit_watch),
                 ("cleanup_pending", cleanup_pending), ("resume_reconcile", resume_reconcile),

@@ -514,6 +514,39 @@
       </div>
     </section>
 
+    <section class="card" id="lifecycle" style="margin-top:18px">
+      <div class="card-head"><h2>账号生命周期</h2><span class="badge badge-read">2.0.14</span></div>
+      <div class="card-body">
+        <div class="form-grid">
+          <div class="field">
+            <label for="expire_warn_days">到期前提醒天数</label>
+            <input id="expire_warn_days" name="expire_warn_days" type="number" min="1" max="90" value="{{ s.expire_warn_days }}">
+            <div class="hint">
+              账号进入「还有 N 天到期」区间时，后台维护任务发一条 P3 提醒（站内告警 + 已配置的邮件 / Webhook），
+              同一账号只提醒一次；到期当天由维护任务自动停用，数据保留、可在「账号生命周期」页恢复。
+            </div>
+          </div>
+          <div class="field">
+            <label for="idle_days">空置判定天数</label>
+            <input id="idle_days" name="idle_days" type="number" min="7" max="3650" value="{{ s.idle_days }}">
+            <div class="hint">
+              按「最后登录 + 审计里最后一次活动」判断，超过这个天数没动静的启用账号会出现在空置清单里。
+              清单只是提供建议，停用需要人工确认（或勾选下一项自动停用）。
+            </div>
+          </div>
+          <div class="field">
+            <label class="check" style="font-weight:600">
+              <input type="checkbox" name="lifecycle_auto_disable_idle" value="1" {{ 'checked' if s.lifecycle_auto_disable_idle == '1' }}> 维护任务自动停用空置账号
+            </label>
+            <div class="hint">
+              默认关闭：只在页面上列出来。开启后每轮维护（每小时）会把空置账号停用并写审计「原因：空置」，
+              只在月底用的账号会被误伤，所以务必先把空置天数调大。
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="card" id="brand" style="margin-top:18px">
       <div class="card-head"><h2>品牌与外观</h2><span class="badge badge-read">可自定义</span></div>
       <div class="card-body">

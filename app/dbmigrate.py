@@ -30,7 +30,7 @@ from .config import DATA_DIR, DB_PATH
 log = logging.getLogger("dbmigrate")
 
 # 当前代码期望的结构版本。新增结构变更时 +1，并在 STEPS 末尾追加对应步骤。
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 BACKUP_DIR = DATA_DIR / "db_backup"
 HISTORY_TABLE = "db_migrations"
@@ -81,12 +81,28 @@ def _add_audit_query_index(con: sqlite3.Connection) -> list[str]:
     return ["idx_audit_user_ts", "idx_audit_action_ts"]
 
 
+def _add_lifecycle_columns(con: sqlite3.Connection) -> list[str]:
+    """2.0.14：账号生命周期——到期提醒标记与停用原因，并给到期时间建索引。"""
+    cols = [r[1] for r in con.execute("PRAGMA table_info(users)").fetchall()]
+    done = []
+    for col, ddl in (("expire_warned_at", "TEXT NOT NULL DEFAULT ''"),
+                     ("disabled_reason", "TEXT NOT NULL DEFAULT ''")):
+        if col not in cols:
+            con.execute("ALTER TABLE users ADD COLUMN %s %s" % (col, ddl))
+            done.append("users.%s" % col)
+    con.execute("CREATE INDEX IF NOT EXISTS idx_users_expires ON users(expires_at)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_users_enabled ON users(enabled)")
+    done.extend(["idx_users_expires", "idx_users_enabled"])
+    return done
+
+
 # (版本号, 说明, 执行函数)；"baseline" 表示由 database 注入的基线结构步骤
 STEPS: list[tuple[int, str, Any]] = [
     (1, "1.9.20 基线结构：建表、历史列补齐、默认设置", "baseline"),
     (2, "2.0.1 账号组带宽共享池：groups.max_kbps", _add_group_max_kbps),
     (3, "2.0.9 批量治理批次表：batch_jobs", _add_batch_jobs),
     (4, "2.0.13 审计检索留痕：账号 / 事件复合索引", _add_audit_query_index),
+    (5, "2.0.14 账号生命周期：提醒标记 / 停用原因 / 到期索引", _add_lifecycle_columns),
 ]
 
 

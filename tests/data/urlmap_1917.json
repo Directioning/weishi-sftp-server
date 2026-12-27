@@ -1,5 +1,5 @@
 {
-  "count": 112,
+  "count": 117,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -29,6 +29,41 @@
       "rule": "/account/totp",
       "methods": [
         "GET",
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "accounts_lifecycle",
+      "rule": "/accounts/lifecycle",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "accounts_lifecycle_disable",
+      "rule": "/accounts/lifecycle/<int:user_id>/disable",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "accounts_lifecycle_restore",
+      "rule": "/accounts/lifecycle/<int:user_id>/restore",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "accounts_lifecycle_disable_idle",
+      "rule": "/accounts/lifecycle/idle/disable",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "accounts_lifecycle_warn",
+      "rule": "/accounts/lifecycle/warn",
+      "methods": [
         "POST"
       ]
     },

@@ -154,6 +154,11 @@ def build(app, ctx):
             pending_auto_delete = "1" if request.form.get("pending_auto_delete") else "0"
             # 2.0.12：续传会话按小时对账的 TTL
             resume_ttl_hours = _form_int("resume_ttl_hours", 72)
+            # 2.0.14：账号生命周期（到期提醒天数 / 空置判定天数 / 是否自动停用空置）
+            expire_warn_days = _form_int("expire_warn_days", 7)
+            idle_days = _form_int("idle_days", 90)
+            lifecycle_auto_disable_idle = ("1" if request.form.get("lifecycle_auto_disable_idle")
+                                          else "0")
             version_backup = "1" if request.form.get("version_backup") else "0"
             version_keep = _form_int("version_keep", 10)
             version_strict = "1" if request.form.get("version_strict") else "0"
@@ -197,6 +202,8 @@ def build(app, ctx):
                 ("回收站单文件上限", recycle_max, 0, 102400),
                 ("未完成上传保留天数", pending_keep_days, 1, 365),
                 ("续传会话保留小时数", resume_ttl_hours, 1, 720),
+                ("到期前提醒天数", expire_warn_days, 1, 90),
+                ("空置判定天数", idle_days, 7, 3650),
                 ("版本保留份数", version_keep, 1, 100),
                 ("磁盘保护阈值", min_free_mb, 0, 1048576),
                 ("自动备份小时", auto_backup_hour, 0, 23),
@@ -331,6 +338,9 @@ def build(app, ctx):
                 "pending_keep_days": str(pending_keep_days),
                 "pending_auto_delete": pending_auto_delete,
                 "resume_ttl_hours": str(resume_ttl_hours),
+                "expire_warn_days": str(expire_warn_days),
+                "idle_days": str(idle_days),
+                "lifecycle_auto_disable_idle": lifecycle_auto_disable_idle,
                 "version_backup": version_backup, "version_keep": str(version_keep),
                 "version_strict": version_strict,
                 "min_free_mb": str(min_free_mb),
