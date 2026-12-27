@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import queue
 import sqlite3
 import threading
@@ -706,12 +707,18 @@ def _write_audit_row(con: sqlite3.Connection, event: str, username: str, ip: str
     ts = ts or now_str()
     uid = (uid or "").strip()
     if uid:
-        exists = con.execute("SELECT 1 FROM audit_logs WHERE event_uid=? LIMIT 1",
-                             (uid,)).fetchone()
+        # 2.0.5：加上 `event_uid<>''` 才能让查询计划命中部分索引 idx_audit_uid。
+        # 只写 `event_uid=?` 时 SQLite 不知道参数非空，只能全表扫描——
+        # 审计表到十万行后单次写入从毫秒级退化到几十毫秒，回读几万条要几分钟。
+        exists = con.execute(
+            "SELECT 1 FROM audit_logs WHERE event_uid=? AND event_uid<>'' LIMIT 1",
+            (uid,)).fetchone()
         if exists:
             return False
+    # 2.0.5：取链尾必须走主键倒序，不能再带 `row_hash<>''` 过滤——
+    # 那个过滤条件让查询计划变成全表扫描（十万行时单条插入 ~60ms）。
     last = con.execute(
-        "SELECT row_hash FROM audit_logs WHERE row_hash<>'' ORDER BY id DESC LIMIT 1"
+        "SELECT row_hash FROM audit_logs ORDER BY id DESC LIMIT 1"
     ).fetchone()
     prev = last["row_hash"] if last else ""
     row_hash = _audit_hash(prev, ts, event, username, ip, path, detail, success)
@@ -782,9 +789,64 @@ _AUDIT_SPILL_KEEP = 5
 _AUDIT_SPILL_FAILED = 0        # 落盘本身失败的条数（不能计入“已保存”）
 _AUDIT_SPILL_ROTATIONS = 0     # 本进程触发轮转次数
 _AUDIT_RESTORED = 0            # 启动时从落盘文件回读入库条数
+_AUDIT_QUARANTINE_COUNT = 0    # 2.0.5：被隔离保留的坏行 / 未恢复文件数
+# 2.0.5（复核意见 01/02/03）：坏行与「还没入库就被轮转顶掉」的文件一律进隔离目录，
+# 不再 unlink 掉，管理员可以人工核对；轮转也不再直接删除下一代号文件。
+_AUDIT_QUARANTINE_DIR = DB_PATH.parent / "audit_failed"
 _AUDIT_SPILL_FILES = [_AUDIT_SPILL_PATH] + [
     _AUDIT_SPILL_PATH.with_name(f"audit_fail.log.{i}") for i in range(1, _AUDIT_SPILL_KEEP + 1)
 ]
+
+
+def _quarantine_path(stem: str, suffix: str = ".txt") -> Any:
+    """给隔离文件起一个不冲突的名字（按时间戳 + 序号）。"""
+    _AUDIT_QUARANTINE_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = now_str().replace(":", "").replace(" ", "-")
+    target = _AUDIT_QUARANTINE_DIR / f"{stamp}-{stem}{suffix}"
+    index = 1
+    while target.exists():
+        target = _AUDIT_QUARANTINE_DIR / f"{stamp}-{stem}-{index}{suffix}"
+        index += 1
+    return target
+
+
+def _quarantine_bad_lines(path: Any, bad: list[tuple[int, str, str]]) -> Any:
+    """把无法解析的行原样保留下来，附文件名、行号与错误原因。"""
+    global _AUDIT_QUARANTINE_COUNT
+    if not bad:
+        return None
+    target = _quarantine_path(f"{path.name}.badlines")
+    try:
+        with open(target, "w", encoding="utf-8") as fh:
+            fh.write(f"# 来源文件：{path}\n")
+            fh.write(f"# 隔离时间：{now_str()}\n")
+            fh.write(f"# 说明：以下行无法解析为审计事件，原样保留供人工核对\n")
+            for lineno, raw, reason in bad:
+                fh.write(f"# 行 {lineno}：{reason}\n{raw}\n")
+    except OSError:
+        log.error("隔离坏行失败，原始文件保留：%s", path, exc_info=True)
+        return None
+    with _AUDIT_FAIL_LOCK:
+        _AUDIT_QUARANTINE_COUNT += len(bad)
+    log.error("审计应急文件 %s 有 %s 行无法解析，已隔离到 %s", path, len(bad), target)
+    return target
+
+
+def _quarantine_file(path: Any, reason: str) -> Any:
+    """把整个文件移进隔离目录（不删除），返回新路径。"""
+    global _AUDIT_QUARANTINE_COUNT
+    try:
+        target = _quarantine_path(path.name, ".log")
+        path.replace(target)
+    except OSError:
+        log.error("隔离文件失败 %s（%s）", path, reason, exc_info=True)
+        return None
+    with _AUDIT_FAIL_LOCK:
+        _AUDIT_QUARANTINE_COUNT += 1
+    log.error("审计应急文件 %s 未确认入库即被轮转，已隔离保留：%s（%s）",
+              path, target, reason)
+    return target
+
 
 
 def _new_event_uid() -> str:
@@ -812,11 +874,13 @@ def _spill_audit(record: dict[str, Any]) -> bool:
                     dst = _AUDIT_SPILL_PATH.with_name(f"audit_fail.log.{index + 1}")
                     if src.exists():
                         if dst.exists():
-                            dst.unlink()
+                            # 2.0.5：不再 unlink —— 被顶掉的那一代可能还有未入库事件，
+                            # 先整体隔离保留，让管理员能人工核对 / 手工回灌。
+                            _quarantine_file(dst, "轮转覆盖")
                         src.rename(dst)
                 backup = _AUDIT_SPILL_PATH.with_name("audit_fail.log.1")
                 if backup.exists():
-                    backup.unlink()
+                    _quarantine_file(backup, "轮转覆盖")
                 _AUDIT_SPILL_PATH.rename(backup)
                 log.error("审计应急文件超过 %s 字节，已轮转（保留 %s 代）",
                           _AUDIT_SPILL_MAX_BYTES, _AUDIT_SPILL_KEEP)
@@ -840,57 +904,122 @@ def _spill_file_list() -> list[Any]:
     return list(reversed(files))
 
 
-def recover_spilled_audit(limit: int = 20000) -> int:
-    """启动时把应急落盘文件里的事件回读进库，成功后删除已确认入库的文件。
+def _persist_audit_chunk(records: list[dict[str, Any]]) -> int:
+    """把一批事件写进库并提交；失败抛 sqlite3.Error（调用方据此保留原文件）。"""
+    written = 0
+    with connect() as con:
+        for record in records:
+            if _write_audit_row(con, record.get("event", "audit_restore"),
+                                record.get("username", ""), record.get("ip", ""),
+                                record.get("path", ""), record.get("detail", ""),
+                                1 if record.get("success", True) else 0,
+                                ts=record.get("ts"), uid=record.get("uid", "")):
+                written += 1
+    return written
 
-    1.9.8（对应审查意见 01）：以前只把失败事件写进文件就结束，重启后没人回读，
-    相当于“写进去了但永远不在审计里”。现在按 uid 去重补写，重复重启也不会重复入库。
+
+def _recover_one_spill(path: Any, cap: int = 0, batch_size: int = 2000) -> int:
+    """回读单个应急文件；返回真正入库条数。
+
+    2.0.5（复核意见 01/02）：
+      * 不再「读满 limit 就 break 然后删文件」——按批读、按批提交，全部记录确认入库后才删文件；
+      * 无法解析的行原样隔离到 audit_failed/（带行号与原因），不再静默丢弃；
+      * 任何一批写库失败就停下并保留原文件，已入库部分靠 uid 去重，下次启动继续；
+      * cap > 0 时最多处理 cap 条，剩余记录留在原文件（**不删文件**），下次继续。
     """
-    global _AUDIT_RESTORED, _AUDIT_FAIL_RECOVERED
+    try:
+        fh = open(path, "r", encoding="utf-8", errors="replace")
+    except OSError as exc:
+        log.warning("读取审计应急文件失败 %s：%s", path, exc)
+        return 0
+
     restored = 0
-    for path in _spill_file_list():
-        records: list[dict[str, Any]] = []
+    consumed = 0
+    bad: list[tuple[int, str, str]] = []
+    chunk: list[dict[str, Any]] = []
+    hit_cap = False
+    tail: list[str] = []
+    with fh:
+        for lineno, line in enumerate(fh, 1):
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                record = json.loads(text)
+            except ValueError as exc:
+                bad.append((lineno, text, f"JSON 解析失败：{exc}"))
+                continue
+            if not isinstance(record, dict):
+                bad.append((lineno, text, "不是 JSON 对象"))
+                continue
+            chunk.append(record)
+            consumed += 1
+            if cap and consumed >= cap:
+                # 单次上限按「处理了多少行」算；剩下的行在这里一次性收好，
+                # 后面把文件重写成这些剩余行，下次从断点继续
+                hit_cap = True
+                tail = list(fh)
+                break
+            if len(chunk) >= batch_size:
+                try:
+                    restored += _persist_audit_chunk(chunk)
+                except sqlite3.Error as exc:
+                    log.error("审计应急文件回读失败 %s（第 %s 批）：%s（文件保留，下次重试）",
+                              path, restored // batch_size + 1, exc)
+                    _quarantine_bad_lines(path, bad)
+                    return restored
+                chunk = []
+    if chunk:
         try:
-            with open(path, "r", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        records.append(json.loads(line))
-                    except ValueError:
-                        log.debug("database.py:837 except ValueError:", exc_info=True)
-                        continue
-                    if len(records) >= limit:
-                        break
-        except OSError as exc:
-            log.warning("读取审计应急文件失败 %s：%s", path, exc)
-            continue
-        if not records:
+            restored += _persist_audit_chunk(chunk)
+        except sqlite3.Error as exc:
+            log.error("审计应急文件回读失败 %s（末批）：%s（文件保留，下次重试）", path, exc)
+            _quarantine_bad_lines(path, bad)
+            return restored
+        chunk = []
+
+    if hit_cap:
+        # 把还没读的行原样留在文件里，下次从断点继续；
+        # 否则下次又会从头重读已入库的前缀，进度永远走不过去。
+        if tail:
+            try:
+                tmp = path.with_name(path.name + ".tmp")
+                with open(tmp, "w", encoding="utf-8") as out:
+                    out.writelines(tail)
+                os.replace(tmp, path)
+            except OSError:
+                log.error("截断已处理前缀失败，文件保持原样：%s", path, exc_info=True)
+        else:
             try:
                 path.unlink()
             except OSError:
-                log.debug("database.py:847 except OSError:", exc_info=True)
-            continue
-        written = 0
-        try:
-            with connect() as con:
-                for record in records:
-                    try:
-                        if _write_audit_row(con, record.get("event", "audit_restore"),
-                                            record.get("username", ""), record.get("ip", ""),
-                                            record.get("path", ""), record.get("detail", ""),
-                                            1 if record.get("success", True) else 0,
-                                            ts=record.get("ts"), uid=record.get("uid", "")):
-                            written += 1
-                    except sqlite3.Error:
-                        raise
-            # 只有提交成功才删除文件：失败时保留，下次启动继续重试
-            path.unlink()
-        except (sqlite3.Error, OSError) as exc:
-            log.error("审计应急文件回读失败 %s：%s（文件保留，下次启动重试）", path, exc)
-            continue
-        restored += written
+                log.debug("database.py recover unlink 失败", exc_info=True)
+        log.warning("审计应急文件 %s 达到单次上限 %s 条，剩余 %s 条记录保留，下次启动继续",
+                    path, cap, len([ln for ln in tail if ln.strip()]))
+        _quarantine_bad_lines(path, bad)
+        return restored
+
+    # 全部记录确认入库后才删除原文；坏行先隔离留档
+    _quarantine_bad_lines(path, bad)
+    try:
+        path.unlink()
+    except OSError:
+        log.debug("database.py recover unlink 失败", exc_info=True)
+    return restored
+
+
+def recover_spilled_audit(limit: int = 0) -> int:
+    """启动时把应急落盘文件里的事件回读进库，确认入库后才删除文件。
+
+    1.9.8（对应审查意见 01）：以前只把失败事件写进文件就结束，重启后没人回读。
+    2.0.5（复核意见 01/02/03）：`limit=0` 表示不设上限、全量回读；分批提交，
+    任何一批失败或中途断电都不会丢文件，坏行隔离保留而不是丢掉。
+    """
+    global _AUDIT_RESTORED, _AUDIT_FAIL_RECOVERED
+    cap = max(0, int(limit or 0))
+    restored = 0
+    for path in _spill_file_list():
+        restored += _recover_one_spill(path, cap=cap)
     if restored:
         with _AUDIT_FAIL_LOCK:
             _AUDIT_RESTORED += restored
@@ -970,19 +1099,22 @@ def _compact_spill(remove_uids: set[str]) -> None:
             continue
         try:
             kept: list[str] = []
+            bad: list[tuple[int, str, str]] = []
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
-                for line in fh:
+                for lineno, line in enumerate(fh, 1):
                     text = line.strip()
                     if not text:
                         continue
                     try:
                         record = json.loads(text)
-                    except ValueError:
-                        log.debug("database.py:955 except ValueError:", exc_info=True)
+                    except ValueError as exc:
+                        # 2.0.5（复核意见 02）：坏行不再静默丢弃，隔离留档后人工核对
+                        bad.append((lineno, text, f"JSON 解析失败：{exc}"))
                         continue
                     if str(record.get("uid") or "") in remove_uids:
                         continue
                     kept.append(text)
+            _quarantine_bad_lines(path, bad)
             if kept:
                 tmp = path.with_name(path.name + ".tmp")
                 with open(tmp, "w", encoding="utf-8") as fh:
@@ -1005,6 +1137,7 @@ def audit_health() -> dict[str, Any]:
         spill_failed = _AUDIT_SPILL_FAILED
         rotations = _AUDIT_SPILL_ROTATIONS
         restored = _AUDIT_RESTORED
+        quarantined = _AUDIT_QUARANTINE_COUNT
     spill_size = 0
     spill_files = []
     for path in _AUDIT_SPILL_FILES:
@@ -1030,6 +1163,7 @@ def audit_health() -> dict[str, Any]:
         "spill_failed": spill_failed,
         "spill_rotations": rotations,
         "restored_from_disk": restored,
+        "quarantined": quarantined,
         "last_error": last,
         "last_error_at": last_ts,
         # 落盘本身失败 / 有未回读的应急文件，都说明审计没有真正落账

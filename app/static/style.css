@@ -124,6 +124,10 @@ footer{padding:16px 28px 26px;color:#9aa3b2;font-size:12px;text-align:center}
 .badge-off{background:#f1f3f8;color:var(--muted)}
 .badge-warn{background:var(--amber-soft);color:var(--amber)}
 .badge-inherit{background:#f3f4f8;color:#57607a}
+/* 2.0.5：签名实测四态（已验证有效 / 未签名 / 签名无效 / 无法验证） */
+.badge-ok{background:var(--green-soft);color:var(--green)}
+.badge-bad{background:var(--red-soft);color:var(--red)}
+.badge-muted{background:#f1f3f8;color:var(--muted)}
 
 .table{width:100%;border-collapse:collapse}
 .table th{
@@ -437,6 +441,9 @@ h2{font-weight:620}
 .badge-write,.badge-warn{background:#fff7e6;color:#b25e09}
 .badge-delete{background:#fff1f0;color:#b42318}
 .badge-none,.badge-off,.badge-inherit{background:#f2f4f7;color:#667085}
+.badge-ok{background:#ecfdf3;color:#067647}
+.badge-muted{background:#f2f4f7;color:#667085}
+.badge-bad{background:#fff1f0;color:#b42318}
 
 .table th{
   font-size:11px;font-weight:650;color:#7c8698;letter-spacing:.055em;

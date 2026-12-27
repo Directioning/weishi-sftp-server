@@ -187,3 +187,7 @@ jobs:
       # 2.0.4 新增：备份 / 迁移 / 演练（包内容、校验、迁移检查、临时目录演练）
       - name: Backup / migration / restore drill (2.0.4)
         run: python tests/test_204_backup.py
+
+      # 2.0.5 新增：审计应急恢复加固（超 2 万条不丢、坏行隔离、轮转不删）+ 签名严格解析
+      - name: Audit spill recovery & signature verify (2.0.5)
+        run: python tests/test_205_audit_recovery.py

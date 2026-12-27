@@ -449,12 +449,16 @@
       <div class="muted">{{ BUILD_INFO.mode }} · Python {{ BUILD_INFO.python }}</div>
     </div>
     <div class="stat">
-      <div class="stat-label">代码签名</div>
+      <div class="stat-label">代码签名（Windows 实测）</div>
       <div class="stat-value">
-        {% if BUILD_INFO.signed %}<span class="badge badge-ok">已签名</span>
-        {% else %}<span class="badge badge-warn">未签名</span>{% endif %}
+        {% if BUILD_INFO.sign_real == 'verified' %}<span class="badge badge-ok">已验证有效</span>
+        {% elif BUILD_INFO.sign_real == 'unsigned' %}<span class="badge badge-warn">未签名</span>
+        {% elif BUILD_INFO.sign_real == 'invalid' %}<span class="badge badge-bad">签名无效</span>
+        {% else %}<span class="badge badge-muted">无法验证</span>{% endif %}
       </div>
-      <div class="muted">{% if BUILD_INFO.signed %}{{ BUILD_INFO.signer or '证书主体未记录' }}{% else %}{{ BUILD_INFO.sign_reason }}{% endif %}</div>
+      <div class="muted">{{ BUILD_INFO.sign_real_label }}{% if BUILD_INFO.sign_real_signer %} · {{ BUILD_INFO.sign_real_signer }}{% endif %}</div>
+      <div class="muted">构建时记录：{% if BUILD_INFO.sign_recorded %}已签名{% else %}未签名{% endif %}（{{ BUILD_INFO.sign_reason }}）</div>
+      {% if BUILD_INFO.exe_sha256 %}<div class="muted mono">SHA-256 {{ BUILD_INFO.exe_sha256 }}</div>{% endif %}
     </div>
     <div class="stat">
       <div class="stat-label">构建时间</div>
