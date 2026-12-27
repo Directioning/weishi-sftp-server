@@ -1,0 +1,263 @@
+"""1.9.12（审查意见 #29 / #31）：跨协议会话计数与账号流量统计。
+
+SFTP 与 FTP 各自维护自己的 sessions 字典，但「这个账号 / 这个组 / 整机一共多少条连接」
+在分成两个协议之后就无法只靠各自的字典回答了，所以这里放一份共享登记表：
+
+- 会话登记：sid → (protocol, username, group_id)，进程内、线程安全，服务停止或重启即清空；
+  三级并发限制（账号 / 账号组 / 全站）都基于它判定，因此同一账号 SFTP + FTP 加起来算。
+- 流量统计：按 (账号, 本地日期) 累加，先记内存、攒够阈值再落库
+  （traffic_daily 表），避免每个数据块都写一次 SQLite。
+
+单独成模块而不是塞进 database 的原因：这里是运行期状态，不能因为数据库短暂不可用
+就让登录失败或连接计数错乱，所以内存账本始终是准的，落库失败只记日志。
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime, timedelta
+
+from . import database as db
+
+log = logging.getLogger("limits")
+
+# ---------------------------------------------------------------- 会话登记
+
+_sess_lock = threading.Lock()
+# sid -> [protocol, username, group_id, created]
+_sessions: dict[str, list] = {}
+
+
+def register(sid: str, protocol: str, username: str, group_id: int = 0) -> None:
+    """登记一条已通过认证的连接。sid 必须唯一（SFTP 与 FTP 各自生成）。"""
+    if not sid:
+        return
+    with _sess_lock:
+        _sessions[str(sid)] = [str(protocol), str(username), int(group_id or 0), time.time()]
+
+
+def unregister(sid: str) -> None:
+    with _sess_lock:
+        _sessions.pop(str(sid), None)
+
+
+def clear() -> None:
+    """服务停止 / 测试用：清空全部登记。"""
+    with _sess_lock:
+        _sessions.clear()
+
+
+def snapshot() -> list[dict]:
+    with _sess_lock:
+        return [{"sid": sid, "protocol": v[0], "username": v[1], "group_id": v[2],
+                 "created": v[3]} for sid, v in _sessions.items()]
+
+
+def counts(username: str = "", group_id: int = 0) -> dict:
+    """一次遍历算三个口径，登录路径上不用扫三遍。"""
+    user_n = group_n = 0
+    with _sess_lock:
+        total = len(_sessions)
+        for proto, name, gid, _created in _sessions.values():
+            if username and name == username:
+                user_n += 1
+            if group_id and gid == int(group_id):
+                group_n += 1
+    return {"user": user_n, "group": group_n, "all": total}
+
+
+def check_admission(username: str, group_id: int = 0, user_limit: int = 0,
+                    group_limit: int = 0, global_limit: int = 0) -> tuple[bool, str]:
+    """三级并发判定：账号 → 账号组 → 全站，逐级给出具体原因。
+
+    0 或负数一律视为「该级不限」，方便只开其中一两级。
+    """
+    c = counts(username, group_id)
+    user_limit, group_limit, global_limit = int(user_limit or 0), int(group_limit or 0), \
+        int(global_limit or 0)
+    if user_limit > 0 and c["user"] >= user_limit:
+        return False, f"该账号并发连接已达上限 {user_limit}"
+    if group_limit > 0 and c["group"] >= group_limit:
+        return False, f"所属账号组并发连接已达上限 {group_limit}"
+    if global_limit > 0 and c["all"] >= global_limit:
+        return False, f"全站并发连接已达上限 {global_limit}"
+    return True, ""
+
+
+# ---------------------------------------------------------------- 流量统计
+
+_traffic_lock = threading.Lock()
+# (username, day) -> [up, down, 上次落库时间]
+_pending: dict[tuple[str, str], list] = {}
+_dirty_rows = 0
+FLUSH_BYTES = 4 * 1024 * 1024   # 攒够 4 MB 就落库
+FLUSH_INTERVAL = 30.0           # 或者距上次落库超过 30 秒
+_last_flush = time.time()
+_last_purge_day = ""
+
+
+def today_key() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def add(username: str, uploaded: int = 0, downloaded: int = 0) -> None:
+    """记一次传输的字节数。单文件结束时调用，不做每块累加。"""
+    username = str(username or "").strip()
+    uploaded, downloaded = int(uploaded or 0), int(downloaded or 0)
+    if not username or (uploaded <= 0 and downloaded <= 0):
+        return
+    day = today_key()
+    key = (username, day)
+    due = False
+    with _traffic_lock:
+        row = _pending.get(key)
+        if row is None:
+            row = _pending[key] = [0, 0, 0.0]
+        row[0] += uploaded
+        row[1] += downloaded
+        global _dirty_rows
+        _dirty_rows += 1
+        pending_bytes = sum(r[0] + r[1] for r in _pending.values())
+        if pending_bytes >= FLUSH_BYTES or (time.time() - _last_flush) >= FLUSH_INTERVAL:
+            due = True
+    if due:
+        flush()
+
+
+def pending_rows() -> int:
+    with _traffic_lock:
+        return len(_pending)
+
+
+def flush(force: bool = False) -> int:
+    """把内存里的增量写进 traffic_daily。返回写入的行数。
+
+    只扣掉「本次确实写成功」的那部分字节：落库过程中新来的字节继续留在内存账本里，
+    下一轮再写，所以长时间传输也不会丢数。
+    """
+    global _dirty_rows, _last_flush
+    with _traffic_lock:
+        if not _pending:
+            _last_flush = time.time()
+            return 0
+        rows = [(name, day, int(v[0]), int(v[1])) for (name, day), v in _pending.items() if
+                v[0] or v[1]]
+    if not rows:
+        return 0
+    try:
+        db.traffic_add_rows(rows)
+    except Exception:  # noqa: BLE001 - 落库失败保留内存账本
+        log.warning("流量统计落库失败，保留 %s 行待重试", len(rows), exc_info=True)
+        return 0
+    with _traffic_lock:
+        for name, day, up, down in rows:
+            cur = _pending.get((name, day))
+            if cur is None:
+                continue
+            cur[0] -= up
+            cur[1] -= down
+            if cur[0] <= 0 and cur[1] <= 0:
+                _pending.pop((name, day), None)
+        _dirty_rows = 0
+        _last_flush = time.time()
+    _purge_if_new_day()
+    return len(rows)
+
+
+def _purge_if_new_day() -> None:
+    """每天最多一次：清掉 400 天前的流量行，避免表无限增长。"""
+    global _last_purge_day
+    day = today_key()
+    if _last_purge_day == day:
+        return
+    _last_purge_day = day
+    try:
+        cutoff = (datetime.now() - timedelta(days=400)).strftime("%Y-%m-%d")
+        db.traffic_purge_before(cutoff)
+    except Exception:  # noqa: BLE001
+        log.debug("清理历史流量失败", exc_info=True)
+
+
+# ---------------------------------------------------------------- 查询（含未落库增量）
+
+def _pending_for(prefix_day: str = "", username: str = "") -> dict[tuple[str, str], list[int]]:
+    """把还没落库的增量也算进查询结果，避免页面显示比实际少一截。"""
+    out: dict[tuple[str, str], list[int]] = {}
+    with _traffic_lock:
+        for (name, day), v in _pending.items():
+            if username and name != username:
+                continue
+            if prefix_day and not day.startswith(prefix_day):
+                continue
+            out[(name, day)] = [v[0], v[1]]
+    return out
+
+
+def user_totals(username: str, day_from: str, day_to: str) -> dict:
+    """某账号在 [day_from, day_to] 区间内的上行/下行累计。"""
+    up, down = db.traffic_user_range(username, day_from, day_to)
+    for (_name, day), (u, d) in _pending_for(username=username).items():
+        if day_from <= day <= day_to:
+            up += u
+            down += d
+    return {"up": int(up), "down": int(down)}
+
+
+def user_summary(username: str) -> dict:
+    """账号页用：今日 + 本月。"""
+    now = datetime.now()
+    today = now.strftime("%Y-%m-%d")
+    month_start = now.strftime("%Y-%m-01")
+    return {
+        "today": user_totals(username, today, today),
+        "month": user_totals(username, month_start, today),
+    }
+
+
+def overview(day_from: str, day_to: str) -> dict[str, dict]:
+    """区间内按账号汇总；页面表格直接用。"""
+    rows: dict[str, dict] = {}
+    for row in db.traffic_rows(day_from, day_to):
+        item = rows.setdefault(row["username"], {"up": 0, "down": 0})
+        item["up"] += int(row["up_bytes"] or 0)
+        item["down"] += int(row["down_bytes"] or 0)
+    for (name, day), (u, d) in _pending_for().items():
+        if day_from <= day <= day_to:
+            item = rows.setdefault(name, {"up": 0, "down": 0})
+            item["up"] += u
+            item["down"] += d
+    return rows
+
+
+def daily_series(username: str = "", days: int = 7) -> list[dict]:
+    """最近 N 天逐日汇总（username 为空则是全站），用于折线/柱状展示。"""
+    end = datetime.now().date()
+    start = end - timedelta(days=max(1, int(days)) - 1)
+    key_from, key_to = start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
+    buckets = {(start + timedelta(days=i)).strftime("%Y-%m-%d"): [0, 0]
+               for i in range((end - start).days + 1)}
+    for row in db.traffic_rows(key_from, key_to, username=username):
+        b = buckets.get(row["day"])
+        if b is None:
+            continue
+        b[0] += int(row["up_bytes"] or 0)
+        b[1] += int(row["down_bytes"] or 0)
+    for (name, day), (u, d) in _pending_for(username=username).items():
+        b = buckets.get(day)
+        if b is None:
+            continue
+        b[0] += u
+        b[1] += d
+    return [{"day": day, "up": v[0], "down": v[1]} for day, v in sorted(buckets.items())]
+
+
+def reset_for_tests() -> None:
+    """测试用：清空登记表与内存增量（不写库）。"""
+    global _last_flush, _dirty_rows, _last_purge_day
+    clear()
+    with _traffic_lock:
+        _pending.clear()
+        _dirty_rows = 0
+        _last_flush = time.time()
+        _last_purge_day = ""

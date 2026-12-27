@@ -32,6 +32,12 @@
           <div class="hint">0 表示不限制；超出配额后上传与新建文件会被拒绝。</div>
         </div>
         <div class="field">
+          <label for="group_max_sessions">组并发连接上限</label>
+          <input id="group_max_sessions" name="group_max_sessions" type="number" min="0" max="1000"
+                 value="{{ group.max_sessions if group else 0 }}">
+          <div class="hint">组内全部账号（SFTP + FTP）合计允许的在线连接数，0 表示不限。单个账号的上限仍以账号设置为准，两级都要满足。</div>
+        </div>
+        <div class="field">
           <label for="root_dir">访问文件夹 <span class="req">*</span></label>
           <div class="input-with-action">
             <input id="root_dir" name="root_dir" type="text" required

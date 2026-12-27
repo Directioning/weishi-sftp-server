@@ -25,7 +25,7 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import accounts, diskguard, geo, netlog, policy, protection, storage, transfers
+from . import accounts, diskguard, geo, limits, netlog, policy, protection, storage, transfers
 from .config import DATA_DIR
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
@@ -96,12 +96,15 @@ def cert_fingerprint() -> str:
 
 class _Session:
     __slots__ = ("sid", "username", "ip", "handler", "created", "last", "bytes_in",
-                 "bytes_out", "protocol")
+                 "bytes_out", "protocol", "group_id")
 
-    def __init__(self, sid: str, username: str, ip: str, handler) -> None:
+    def __init__(self, sid: str, username: str, ip: str, handler,
+                 group_id: int = 0) -> None:
         self.sid = sid
         self.username = username
         self.ip = ip
+        # 1.9.12：组级并发限制要按组统计
+        self.group_id = int(group_id or 0)
         self.handler = handler
         self.created = time.time()
         self.last = time.time()
@@ -125,11 +128,15 @@ class _TrackedFile:
     """
 
     def __init__(self, fileobj, transfer_id: int, throttle, direction: str,
-                 root: str = "", quota_mb: int = 0):
+                 root: str = "", quota_mb: int = 0, username: str = ""):
         self._f = fileobj
         self._tid = transfer_id
         self._throttle = throttle
         self._direction = direction
+        # 1.9.12：按账号累计流量，文件结束时一次性入账
+        self._username = username
+        self._bytes_in = 0
+        self._bytes_out = 0
         # 1.9.9（审查意见 20）：上传时把已写字节计入配额预留，并发上传不再一起写爆
         self._root = root if direction == "upload" else ""
         self._quota_mb = int(quota_mb or 0)
@@ -138,6 +145,7 @@ class _TrackedFile:
     def read(self, *args, **kwargs):
         data = self._f.read(*args, **kwargs)
         if data:
+            self._bytes_out += len(data)
             self._throttle.wait(len(data))
             transfers.update(self._tid, len(data))
         return data
@@ -145,6 +153,7 @@ class _TrackedFile:
     def readline(self, *args, **kwargs):
         data = self._f.readline(*args, **kwargs)
         if data:
+            self._bytes_out += len(data)
             self._throttle.wait(len(data))
             transfers.update(self._tid, len(data))
         return data
@@ -158,6 +167,7 @@ class _TrackedFile:
         written = self._f.write(data)
         size = len(data) if written is None else written
         if size:
+            self._bytes_in += size
             if self._reserve:
                 storage.add_upload(self._reserve, size)
             self._throttle.wait(size)
@@ -176,6 +186,12 @@ class _TrackedFile:
                 storage.end_upload(self._reserve)
                 self._reserve = ""
             transfers.finish(self._tid, "done")
+            if self._username and (self._bytes_in or self._bytes_out):
+                try:
+                    limits.add(self._username, uploaded=self._bytes_in,
+                               downloaded=self._bytes_out)
+                except Exception:  # noqa: BLE001 - 统计失败不影响传输结果
+                    log.debug("累计 FTP 流量失败", exc_info=True)
 
     def __getattr__(self, name):
         return getattr(self._f, name)
@@ -302,7 +318,8 @@ class _VirtualFS(AbstractedFS):
                                   limit_kbps=limit)
             return _TrackedFile(handle, tid, transfers.Throttle(limit), direction,
                                 root=self.root if writing else "",
-                                quota_mb=int(ctx.get("quota_mb") or 0) if writing else 0)
+                                quota_mb=int(ctx.get("quota_mb") or 0) if writing else 0,
+                                username=str(ctx.get("username") or ""))
         except Exception:  # noqa: BLE001
             log.debug("登记 FTP 实时传输失败", exc_info=True)
             return handle
@@ -438,7 +455,8 @@ class _HandlerMixin:
         sid = os.urandom(8).hex()
         ctx["sid"] = sid
         self.session_ctx = ctx
-        sess = _Session(sid, username, self.remote_ip, self)
+        sess = _Session(sid, username, self.remote_ip, self,
+                          int(ctx.get("group_id") or 0))
         self.ftp_session = sess
         self.server.app.add_session(sess)
         db.touch_login(username)
@@ -584,10 +602,10 @@ class _Authorizer:
                    "账号组根目录不存在或不可访问", ok=False)
             raise AuthenticationFailed("账号组根目录不可用")
 
-        max_sessions = int(user.get("max_sessions") or 0) or app.default_max_sessions
-        if max_sessions > 0 and app.count_user_sessions(username) >= max_sessions:
-            _audit("login_denied", {"username": username, "ip": ip}, "/",
-                   f"并发连接已达上限 {max_sessions}", ok=False)
+        # 1.9.12（审查意见 #31）：与 SFTP 同一套三级并发判定，跨协议合计
+        allowed, why = app.check_admission(username, int(group.get("id") or 0), user, group)
+        if not allowed:
+            _audit("login_denied", {"username": username, "ip": ip}, "/", why, ok=False)
             raise AuthenticationFailed("并发连接已达上限")
 
         perms = effective_perms(user)
@@ -664,6 +682,7 @@ class FTPServerApp:
         self.upload_limit_bytes = 10 * 1024 * 1024 * 1024
         self.idle_timeout = 900
         self.default_max_sessions = 3
+        self.max_sessions_global = 0
         self.max_conn = 200
 
     # -------------------------------------------------- 配置
@@ -679,6 +698,7 @@ class FTPServerApp:
         self.upload_limit_bytes = max(0, db.get_int_setting("upload_limit_mb", 10240)) * 1024 * 1024
         self.idle_timeout = max(0, db.get_int_setting("idle_timeout", 900))
         self.default_max_sessions = db.get_int_setting("max_sessions_per_user", 3)
+        self.max_sessions_global = max(0, db.get_int_setting("max_sessions_global", 0))
 
     def _build_handler(self):
         cert, key = ensure_certificate()
@@ -744,6 +764,8 @@ class FTPServerApp:
                 db.audit("server_stop", detail="FTP 服务停止")
                 log.info("FTP 已停止")
             with self._session_lock:
+                for sid in list(self.sessions):
+                    limits.unregister(sid)
                 self.sessions.clear()
             return True, "已停止" if server is not None else "FTP 服务未运行"
 
@@ -772,15 +794,29 @@ class FTPServerApp:
         }
 
     # -------------------------------------------------- 会话
+    def check_admission(self, username: str, group_id: int, user: dict, group: dict
+                        ) -> tuple[bool, str]:
+        """1.9.12：账号 / 账号组 / 全站三级并发判定（跨协议共享计数）。"""
+        user_limit = int(user.get("max_sessions") or 0) or self.default_max_sessions
+        return limits.check_admission(
+            username, group_id,
+            user_limit=user_limit,
+            group_limit=int((group or {}).get("max_sessions") or 0),
+            global_limit=self.max_sessions_global,
+        )
+
     def add_session(self, session: _Session) -> None:
         with self._session_lock:
             self.sessions[session.sid] = session
+        limits.register(session.sid, "FTP", session.username,
+                        getattr(session, "group_id", 0))
 
     def remove_session(self, sid: str, session: _Session | None = None) -> None:
         with self._session_lock:
             current = self.sessions.get(sid)
             if current is not None:
                 self.sessions.pop(sid, None)
+        limits.unregister(sid)
 
     def count_user_sessions(self, username: str) -> int:
         with self._session_lock:

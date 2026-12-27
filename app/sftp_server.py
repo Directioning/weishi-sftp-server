@@ -16,7 +16,7 @@ from typing import Any
 import paramiko
 
 from . import database as db
-from . import accounts, diskguard, geo, netlog, policy, storage, transfers
+from . import accounts, diskguard, geo, limits, netlog, policy, storage, transfers
 from .config import HOST_KEY_PATH
 from .security import (
     PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE, AdmissionGuard, contains_traversal,
@@ -46,10 +46,14 @@ def _inside(path: str, root: str) -> bool:
 
 
 class _Session:
-    __slots__ = ("sid", "username", "ip", "transport", "created", "last", "bytes_in", "bytes_out")
+    __slots__ = ("sid", "username", "ip", "transport", "created", "last", "bytes_in", "bytes_out",
+                 "group_id")
 
-    def __init__(self, sid: str, username: str, ip: str, transport: paramiko.Transport):
+    def __init__(self, sid: str, username: str, ip: str, transport: paramiko.Transport,
+                 group_id: int = 0):
         self.sid = sid
+        # 1.9.12：组级并发限制要按组统计，会话上必须带上组 ID
+        self.group_id = int(group_id or 0)
         self.username = username
         self.ip = ip
         self.transport = transport
@@ -218,6 +222,13 @@ class SFTPHandle(paramiko.SFTPHandle):
         elif self.bytes_read:
             _audit("download", self.interface.ctx, self.vpath,
                    f"读取 {self.bytes_read} 字节")
+        # 1.9.12（审查意见 #29）：单文件结束按账号累计上下行流量，日粒度落库
+        if self.bytes_written or self.bytes_read:
+            try:
+                limits.add(str(self.interface.ctx.get("username") or ""),
+                           uploaded=self.bytes_written, downloaded=self.bytes_read)
+            except Exception:  # noqa: BLE001 - 统计失败不影响传输结果
+                log.debug("累计流量失败", exc_info=True)
 
 
 class SFTPInterface(paramiko.SFTPServerInterface):
@@ -685,10 +696,11 @@ class SSHServer(paramiko.ServerInterface):
                    "账号组根目录不存在或不可访问", ok=False)
             return paramiko.AUTH_FAILED
 
-        max_sessions = int(user.get("max_sessions") or 0) or app.default_max_sessions
-        if max_sessions > 0 and app.count_user_sessions(username) >= max_sessions:
-            _audit("login_denied", {"username": username, "ip": ip}, "/",
-                   f"并发连接已达上限 {max_sessions}", ok=False)
+        # 1.9.12（审查意见 #31）：三级并发判定，账号 → 账号组 → 全站，跨 SFTP/FTP 合计
+        allowed, why = app.check_admission(username, int(group.get("id") or 0),
+                                          user, group)
+        if not allowed:
+            _audit("login_denied", {"username": username, "ip": ip}, "/", why, ok=False)
             return paramiko.AUTH_FAILED
 
         self._start_user_session(user, group, "密码")
@@ -720,7 +732,8 @@ class SSHServer(paramiko.ServerInterface):
         }
         self.app.guard.record_success(ip, username)
         db.touch_login(username)
-        self.app.add_session(_Session(sid, username, ip, self.transport))
+        self.app.add_session(_Session(sid, username, ip, self.transport,
+                                      int(self.session_ctx.get("group_id") or 0)))
         _audit("login", self.session_ctx, "/",
                f"登录成功（{method}），权限：{perm_text(perms)}", ok=True)
         log.info("登录成功 user=%s ip=%s method=%s perms=%s", username, ip, method, perms)
@@ -786,10 +799,11 @@ class SSHServer(paramiko.ServerInterface):
         if not root or not os.path.isdir(root):
             self._fail(username, "账号组根目录不存在或不可访问")
             return paramiko.AUTH_FAILED
-        max_sessions = int(user.get("max_sessions") or 0) or app.default_max_sessions
-        if max_sessions > 0 and app.count_user_sessions(username) >= max_sessions:
-            _audit("login_denied", {"username": username, "ip": ip}, "/",
-                   f"并发连接已达上限 {max_sessions}", ok=False)
+        # 1.9.12（审查意见 #31）：三级并发判定，账号 → 账号组 → 全站，跨 SFTP/FTP 合计
+        allowed, why = app.check_admission(username, int(group.get("id") or 0),
+                                          user, group)
+        if not allowed:
+            _audit("login_denied", {"username": username, "ip": ip}, "/", why, ok=False)
             return paramiko.AUTH_FAILED
         db.touch_public_key(int(matched["id"]))
         self._start_user_session(user, group, "公钥")
@@ -947,6 +961,7 @@ class SFTPServerApp:
         self.bind_port = 2222
         self.max_auth_tries = 3
         self.default_max_sessions = 3
+        self.max_sessions_global = 0
         self.upload_limit_bytes = 10 * 1024 * 1024 * 1024
         self.idle_timeout = 900
         self.max_channels_per_conn = 4
@@ -960,6 +975,7 @@ class SFTPServerApp:
         self.bind_port = get_int_setting("sftp_port", 2222)
         self.max_auth_tries = max(1, get_int_setting("max_auth_tries", 3))
         self.default_max_sessions = get_int_setting("max_sessions_per_user", 3)
+        self.max_sessions_global = max(0, get_int_setting("max_sessions_global", 0))
         self.upload_limit_bytes = max(0, get_int_setting("upload_limit_mb", 10240)) * 1024 * 1024
         self.idle_timeout = max(0, get_int_setting("idle_timeout", 900))
         self.max_channels_per_conn = max(1, get_int_setting("max_channels_per_conn", 4))
@@ -1034,6 +1050,7 @@ class SFTPServerApp:
                     sess.transport.close()
                 except Exception:
                     pass
+                limits.unregister(sess.sid)
             self.sessions.clear()
             if server:
                 db.audit("server_stop", detail="服务停止")
@@ -1069,9 +1086,21 @@ class SFTPServerApp:
         }
 
     # 会话
+    def check_admission(self, username: str, group_id: int, user: dict, group: dict
+                        ) -> tuple[bool, str]:
+        """1.9.12：账号 / 账号组 / 全站三级并发判定（跨协议共享计数）。"""
+        user_limit = int(user.get("max_sessions") or 0) or self.default_max_sessions
+        return limits.check_admission(
+            username, group_id,
+            user_limit=user_limit,
+            group_limit=int((group or {}).get("max_sessions") or 0),
+            global_limit=self.max_sessions_global,
+        )
+
     def add_session(self, sess: _Session) -> None:
         with self._lock:
             self.sessions[sess.sid] = sess
+        limits.register(sess.sid, "SFTP", sess.username, getattr(sess, "group_id", 0))
 
     def touch_session(self, sid: str) -> None:
         sess = self.sessions.get(sid)
@@ -1090,6 +1119,7 @@ class SFTPServerApp:
     def remove_session(self, sid: str, reason: str = "") -> None:
         with self._lock:
             self.sessions.pop(sid, None)
+        limits.unregister(sid)
 
     def count_user_sessions(self, username: str) -> int:
         return sum(1 for s in self.sessions.values() if s.username == username)

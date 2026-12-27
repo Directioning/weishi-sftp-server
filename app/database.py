@@ -179,12 +179,23 @@ CREATE TABLE IF NOT EXISTS perm_templates (
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_version_path ON version_snapshots(group_id, vpath, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_perm_template_name ON perm_templates(name);
+-- 1.9.12：按账号按天累计的上下行流量。只存日粒度，月/年靠区间查询汇总，
+-- 避免每个账号再维护一份月表导致口径不一致。
+CREATE TABLE IF NOT EXISTS traffic_daily (
+    username    TEXT    NOT NULL,
+    day         TEXT    NOT NULL,          -- 本地日期 YYYY-MM-DD
+    up_bytes    INTEGER NOT NULL DEFAULT 0,
+    down_bytes  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (username, day)
+);
 -- 1.9.8：每条审计事件带唯一标识，补写与重启回读都按它去重，避免重复入库
 CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid
     ON audit_logs(event_uid) WHERE event_uid <> '';
 CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(username);
 CREATE INDEX IF NOT EXISTS idx_storage_drive_time ON storage_samples(drive, sampled_at);
 CREATE INDEX IF NOT EXISTS idx_security_bans_scope ON security_bans(scope, until);
+-- 1.9.12：流量按天倒序翻页 / 清理历史
+CREATE INDEX IF NOT EXISTS idx_traffic_day ON traffic_daily(day);
 """
 
 
@@ -256,6 +267,11 @@ def init_db() -> dict[str, Any]:
         ):
             if col not in user_cols:
                 con.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
+        # 1.9.12：账号组级并发上限；老库补列后默认 0（不限），保持原行为
+        group_cols = [row["name"] for row in
+                      con.execute("PRAGMA table_info(groups)").fetchall()]
+        if "max_sessions" not in group_cols:
+            con.execute("ALTER TABLE groups ADD COLUMN max_sessions INTEGER NOT NULL DEFAULT 0")
         # 1.6.9 审计哈希链
         audit_cols = [row["name"] for row in
                       con.execute("PRAGMA table_info(audit_logs)").fetchall()]
@@ -401,18 +417,20 @@ def get_group_by_name(name: str) -> dict[str, Any] | None:
     return dict(row) if row else None
 
 
-def create_group(name: str, root_dir: str, permissions: int, quota_mb: int, description: str) -> int:
+def create_group(name: str, root_dir: str, permissions: int, quota_mb: int, description: str,
+                 max_sessions: int = 0) -> int:
     with connect() as con:
         cur = con.execute(
-            "INSERT INTO groups(name, root_dir, permissions, quota_mb, description, created_at) "
-            "VALUES(?,?,?,?,?,?)",
-            (name, root_dir, permissions, quota_mb, description, now_str()),
+            "INSERT INTO groups(name, root_dir, permissions, quota_mb, description, "
+            "max_sessions, created_at) VALUES(?,?,?,?,?,?,?)",
+            (name, root_dir, permissions, quota_mb, description,
+             max(0, int(max_sessions or 0)), now_str()),
         )
         return int(cur.lastrowid)
 
 
 def update_group(group_id: int, **fields: Any) -> None:
-    allowed = {"name", "root_dir", "permissions", "quota_mb", "description"}
+    allowed = {"name", "root_dir", "permissions", "quota_mb", "description", "max_sessions"}
     data = {k: v for k, v in fields.items() if k in allowed}
     if not data:
         return
@@ -1702,3 +1720,50 @@ def prune_version_snapshots(paths: list[str]) -> int:
             removed += cur.rowcount
     return removed
 
+
+# ---------------------------------------------------------------- 1.9.12 流量统计
+# 日粒度累计，主键 (username, day)；月/区间靠 SUM 汇总，不再单独存月表。
+
+def traffic_add_rows(rows: list[tuple[str, str, int, int]]) -> int:
+    """批量累加：rows 为 (username, day, up_bytes, down_bytes)，按主键 upsert 相加。"""
+    if not rows:
+        return 0
+    with connect() as con:
+        con.executemany(
+            "INSERT INTO traffic_daily(username, day, up_bytes, down_bytes) VALUES(?,?,?,?) "
+            "ON CONFLICT(username, day) DO UPDATE SET "
+            "up_bytes=up_bytes+excluded.up_bytes, down_bytes=down_bytes+excluded.down_bytes",
+            [(str(u), str(d), int(up), int(down)) for u, d, up, down in rows],
+        )
+    return len(rows)
+
+
+def traffic_rows(day_from: str, day_to: str, username: str = "") -> list[dict[str, Any]]:
+    """区间内的原始日行；username 为空表示全部账号。"""
+    sql = ("SELECT username, day, up_bytes, down_bytes FROM traffic_daily "
+           "WHERE day BETWEEN ? AND ?")
+    args: list[Any] = [str(day_from), str(day_to)]
+    if username:
+        sql += " AND username=?"
+        args.append(str(username))
+    sql += " ORDER BY day, username"
+    with connect() as con:
+        rows = con.execute(sql, args).fetchall()
+    return [dict(r) for r in rows]
+
+
+def traffic_user_range(username: str, day_from: str, day_to: str) -> tuple[int, int]:
+    with connect() as con:
+        row = con.execute(
+            "SELECT COALESCE(SUM(up_bytes),0) AS up, COALESCE(SUM(down_bytes),0) AS down "
+            "FROM traffic_daily WHERE username=? AND day BETWEEN ? AND ?",
+            (str(username), str(day_from), str(day_to)),
+        ).fetchone()
+    return int(row["up"]), int(row["down"])
+
+
+def traffic_purge_before(day: str) -> int:
+    """清掉指定日期之前的历史流量行（默认保留 400 天）。"""
+    with connect() as con:
+        cur = con.execute("DELETE FROM traffic_daily WHERE day < ?", (str(day),))
+        return cur.rowcount

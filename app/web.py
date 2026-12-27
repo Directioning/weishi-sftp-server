@@ -28,7 +28,7 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from . import database as db
 from . import firewall
 from . import alerts
-from . import accounts, autobackup, diskguard, geo, policy, protection, transfers
+from . import accounts, autobackup, diskguard, geo, limits, policy, protection, transfers
 from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
@@ -296,6 +296,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
     app.jinja_env.filters["eff_perm"] = effective_perms
     app.jinja_env.filters["has_bit"] = lambda value, bit: bool(int(value or 0) & bit)
     app.jinja_env.filters["event_label"] = event_label
+    # 1.9.12：流量统计页把字节数换成可读单位
+    app.jinja_env.filters["human_size"] = _human_size
     app.jinja_env.filters["protocols"] = (
         lambda u: _protocol_names((u or {}).get("allow_sftp"), (u or {}).get("allow_ftp")))
     app.jinja_env.globals.update(
@@ -752,6 +754,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         name = (request.form.get("name") or "").strip()
         root_dir = (request.form.get("root_dir") or "").strip().strip('"')
         quota_mb = _form_int("quota_mb", 0)
+        group_max_sessions = max(0, _form_int("group_max_sessions", 0))
         description = (request.form.get("description") or "").strip()
         perms = _form_perms()
         errors: list[str] = []
@@ -775,6 +778,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             errors.append("请至少为账号组选择一项默认权限。")
         if quota_mb < 0:
             errors.append("配额不能为负数。")
+        if group_max_sessions > 1000:
+            errors.append("组并发上限不能超过 1000（0 表示不限）。")
         existing = db.get_group_by_name(name)
         if existing and int(existing["id"]) != group_id:
             errors.append("账号组名称已存在。")
@@ -782,17 +787,20 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             for err in errors:
                 flash(err, "error")
             group = {"id": group_id, "name": name, "root_dir": root_dir,
-                     "permissions": perms, "quota_mb": quota_mb, "description": description}
+                     "permissions": perms, "quota_mb": quota_mb, "description": description,
+                     "max_sessions": group_max_sessions}
             return render_template("group_form.html", group=group, active="groups"), 400
 
         if group_id:
             old = db.get_group(group_id)
             db.update_group(group_id, name=name, root_dir=root_dir, permissions=perms,
-                            quota_mb=quota_mb, description=description)
+                            quota_mb=quota_mb, description=description,
+                            max_sessions=group_max_sessions)
             db.audit("group_update", username=session["admin"], detail=f"更新账号组 {name}")
             flash("账号组已更新。", "success")
         else:
-            db.create_group(name, root_dir, perms, quota_mb, description)
+            db.create_group(name, root_dir, perms, quota_mb, description,
+                            max_sessions=group_max_sessions)
             db.audit("group_create", username=session["admin"], detail=f"新建账号组 {name}")
             flash("账号组已创建。", "success")
         return redirect(url_for("groups"))
@@ -851,8 +859,14 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         user["public_keys_text"] = "\n".join(
             f"{item['key_type']} {item['key_data']} {item.get('comment','')}".strip()
             for item in db.list_user_public_keys(user_id))
+        # 1.9.12：账号编辑页显示该账号今日 / 本月流量（先把内存账本落库再查）
+        try:
+            limits.flush(force=True)
+        except Exception:  # noqa: BLE001
+            pass
+        traffic = limits.user_summary(str(user["username"]))
         return render_template("user_form.html", user=user, groups=db.list_groups(), active="users",
-                               templates=db.list_perm_templates())
+                               templates=db.list_perm_templates(), traffic=traffic)
 
     @app.route("/users/save", methods=["POST"])
     @login_required
@@ -1173,6 +1187,47 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                   + ("注意：" + "；".join(warns) if warns else ""),
                   "error" if warns else "success")
         return redirect(url_for("users"))
+
+    @app.route("/traffic")
+    @login_required
+    def traffic():
+        """1.9.12：账号流量统计（今日 / 本月 / 近 30 天趋势）。"""
+        try:
+            limits.flush(force=True)
+        except Exception:  # noqa: BLE001 - 统计刷新失败不该让页面 500
+            pass
+        try:
+            days = int(request.args.get("days") or 30)
+        except (TypeError, ValueError):
+            days = 30
+        if days not in (7, 30, 90):
+            days = 30
+        keyword = (request.args.get("q") or "").strip()
+        today = datetime.now().strftime("%Y-%m-%d")
+        month_start = datetime.now().strftime("%Y-%m-01")
+        today_map = limits.overview(today, today)
+        month_map = limits.overview(month_start, today)
+        rows = []
+        for item in db.list_users(keyword):
+            name = str(item["username"])
+            t_row = today_map.get(name) or {"up": 0, "down": 0}
+            m_row = month_map.get(name) or {"up": 0, "down": 0}
+            rows.append({"username": name, "group": item.get("group_name") or "",
+                         "today_up": t_row["up"], "today_down": t_row["down"],
+                         "month_up": m_row["up"], "month_down": m_row["down"]})
+        rows.sort(key=lambda r: (r["today_up"] + r["today_down"],
+                                 r["month_up"] + r["month_down"]), reverse=True)
+        series = limits.daily_series(days=days)
+        totals = {"today_up": sum(r["today_up"] for r in rows),
+                  "today_down": sum(r["today_down"] for r in rows),
+                  "month_up": sum(r["month_up"] for r in rows),
+                  "month_down": sum(r["month_down"] for r in rows)}
+        busy = sum(1 for r in rows if r["today_up"] or r["today_down"])
+        return render_template("traffic.html", rows=rows, keyword=keyword, days=days,
+                               series=series, totals=totals, busy=busy, active="traffic",
+                               concurrency=limits.counts(),
+                               max_global=sftp_app.max_sessions_global,
+                               pending_rows=limits.pending_rows())
 
     @app.route("/templates")
     @login_required
@@ -1859,6 +1914,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             web_acct_minutes = _form_int("web_account_lock_minutes", 10)
             idle_timeout = _form_int("idle_timeout", 900)
             max_sessions = _form_int("max_sessions_per_user", 3)
+            max_sessions_global = max(0, _form_int("max_sessions_global", 0))
             upload_limit = _form_int("upload_limit_mb", 10240)
             min_password = _form_int("min_password_len", 8)
             retention = _form_int("log_retention_days", 90)
@@ -1971,9 +2027,12 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 if value < 1 or value > 1440:
                     errors.append(f"{label}需在 1-1440 分钟之间。")
             for label, value in [("空闲超时", idle_timeout), ("并发上限", max_sessions),
+                                 ("全站并发上限", max_sessions_global),
                                  ("上传上限", upload_limit), ("日志保留", retention)]:
                 if value < 0:
                     errors.append(f"{label}不能为负数。")
+            if max_sessions_global > 1000:
+                errors.append("全站并发上限需在 0-1000 之间（0 表示不限）。")
             if errors:
                 for err in errors:
                     flash(err, "error")
@@ -2008,6 +2067,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 "web_account_lock_threshold": str(web_acct_threshold),
                 "web_account_lock_minutes": str(web_acct_minutes),
                 "max_sessions_per_user": str(max_sessions),
+                "max_sessions_global": str(max_sessions_global),
                 "upload_limit_mb": str(upload_limit), "min_password_len": str(min_password),
                 "log_retention_days": str(retention),
                 "web_host": web_host, "web_port": str(web_port),

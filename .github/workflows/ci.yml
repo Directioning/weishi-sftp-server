@@ -116,6 +116,9 @@ jobs:
       # 1.9.11 新增：账号批量操作、权限模板
       - name: Batch account ops / permission templates (53)
         run: python tests/test_1911_batch.py
+      # 1.9.12 新增：账号流量统计、三级并发限制
+      - name: Account traffic stats / 3-level concurrency caps (56)
+        run: python tests/test_1912_traffic.py
 
   # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
   compat313:
@@ -141,6 +144,7 @@ jobs:
           python tests/test_169_features.py
           python tests/test_1910_health.py
           python tests/test_1911_batch.py
+          python tests/test_1912_traffic.py
           python tests/test_197_users.py
           python tests/test_199_versions.py
           python tests/test_admin_backup.py

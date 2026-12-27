@@ -60,6 +60,25 @@ db.save_perm_template("仅上传归档", perm_mode="custom", permissions=1,
                       max_sessions=1, upload_kbps=2048, download_kbps=0,
                       note="服务端归档：只开 SFTP，上行限 1 MB/s，不允许覆盖同名文件")
 
+# 1.9.12：演示流量统计（近 30 天，数值固定，页面显示才稳定；纯演示数据）
+import random as _random  # noqa: E402
+
+_random.seed(1912)
+_rows = []
+_demo_users = [("finance_li", 26_000_000, 9_000_000), ("backup_sync", 210_000_000, 400_000),
+               ("audit_viewer", 900_000, 12_000_000), ("cust_hongguo", 3_000_000, 18_000_000),
+               ("tmp122601", 1_200_000, 0)]
+_today = _dt.date.today()
+for _back in range(30):
+    _day = (_today - _dt.timedelta(days=_back)).strftime("%Y-%m-%d")
+    for _name, _up_base, _down_base in _demo_users:
+        _f = 1.0 if _back else 0.6
+        _up = int(_up_base * _f * _random.uniform(0.6, 1.0))
+        _down = int(_down_base * _f * _random.uniform(0.6, 1.0))
+        if _up or _down:
+            _rows.append((_name, _day, _up, _down))
+db.traffic_add_rows(_rows)
+
 for ev, user, ip, path, detail in [
     ("login_ok", "finance_li", "192.168.1.52", "", "SFTP 登录成功"),
     ("ftp_conn", "", "45.148.10.71", "", "FTP 连接建立"),
@@ -93,6 +112,9 @@ class FakeSFTP:
 
     def online_sessions(self):
         return []
+
+    # 1.9.12：流量页要读全站并发上限
+    max_sessions_global = 0
 
 
 class FakeFTP:
@@ -221,9 +243,16 @@ transfers.update(t1, 4 * 1024 * 1024)
 transfers.update(t2, 96 * 1024 * 1024)
 transfers.update(t3, 1024 * 1024)
 
+# 1.9.12：演示几条在线连接，让流量页的「在线连接」不是 0（纯演示数据）
+from app import limits as _limits  # noqa: E402
+_limits.reset_for_tests()
+for _i, (_u, _g, _p) in enumerate([("finance_li", g1, "SFTP"), ("backup_sync", g2, "FTP"),
+                                  ("audit_viewer", g1, "SFTP")]):
+    _limits.register("demo-sid-%d" % _i, _p, _u, _g)
+
 for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "settings"),
                    ("/logs", "logs"), ("/users", "users"), ("/templates", "templates"),
-                   ("/backup", "backup"), ("/admins", "admins")]:
+                   ("/backup", "backup"), ("/admins", "admins"), ("/traffic", "traffic")]:
     grab(path, name)
 
 # 单独出一张「临时账号」卡片（1.9.7 新增），供 README 做局部截图
@@ -254,5 +283,14 @@ only_allow = (
 (OUT / "settings-allow.html").write_text(
     html.replace("</head>", only_allow), encoding="utf-8")
 print("saved settings-allow")
+
+# 1.9.12：只留「按账号统计」这一张表，供说明书做局部截图
+_html_traffic = (OUT / "traffic.html").read_text(encoding="utf-8")
+_only_accounts = (
+    '<style>main #traffic-trend, main .page-head, main .stat-grid { display: none !important; }</style></head>'
+)
+(OUT / "traffic-accounts.html").write_text(
+    _html_traffic.replace("</head>", _only_accounts), encoding="utf-8")
+print("saved traffic-accounts")
 
 print("临时数据目录：", TMP)

@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}流量统计{% endblock %}
+{% block crumb %}流量统计{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>流量统计</h1>
+    <div class="sub">按账号统计上传与下载字节数。数据在单个文件传输结束时入账，按自然日归档；页面显示的是「已落库 + 尚未落库」的合计值。</div>
+  </div>
+  <div class="actions">
+    <form method="get" action="{{ url_for('traffic') }}" class="inline-form">
+      <input name="q" type="search" value="{{ keyword }}" placeholder="搜索账号">
+      <select name="days" onchange="this.form.submit()">
+        <option value="7" {{ 'selected' if days == 7 }}>近 7 天</option>
+        <option value="30" {{ 'selected' if days == 30 }}>近 30 天</option>
+        <option value="90" {{ 'selected' if days == 90 }}>近 90 天</option>
+      </select>
+      <button class="btn" type="submit">查询</button>
+    </form>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <div class="stat">
+    <div class="label">今日上传</div>
+    <div class="value">{{ totals.today_up|human_size }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">今日下载</div>
+    <div class="value">{{ totals.today_down|human_size }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">本月上传</div>
+    <div class="value">{{ totals.month_up|human_size }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">本月下载</div>
+    <div class="value">{{ totals.month_down|human_size }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">今日有流量账号</div>
+    <div class="value">{{ busy }} / {{ rows|length }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">在线连接</div>
+    <div class="value">{{ concurrency.all }}</div>
+    <span class="muted">全站上限 {{ max_global or '不限' }}</span>
+  </div>
+</div>
+
+<section class="card" id="traffic-trend">
+  <div class="card-head">
+    <h2>近 {{ days }} 天全站趋势</h2>
+    <span class="hint">上行 / 下行合计，鼠标悬停可看每日数值</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th>日期</th><th>上传</th><th>下载</th><th>合计</th></tr></thead>
+      <tbody>
+      {% for d in series %}
+        <tr>
+          <td class="mono nowrap">{{ d.day }}</td>
+          <td>{{ d.up|human_size }}</td>
+          <td>{{ d.down|human_size }}</td>
+          <td>{{ (d.up + d.down)|human_size }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-foot">
+    <span class="hint">未落库增量 {{ pending_rows }} 组（攒够 4 MB 或每 30 秒自动写库，页面打开时也会强制刷新一次）。</span>
+  </div>
+</section>
+
+<section class="card" id="traffic-accounts">
+  <div class="card-head">
+    <h2>按账号统计</h2>
+    <span class="hint">按今日流量降序；同一账号 SFTP 与 FTP / FTPS 合计</span>
+  </div>
+  <div class="card-body tight">
+    {% if rows %}
+    <table class="table">
+      <thead>
+        <tr><th>账号</th><th>账号组</th><th>今日上传</th><th>今日下载</th>
+            <th>本月上传</th><th>本月下载</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td><strong>{{ r.username }}</div></td>
+          <td class="muted">{{ r.group or '—' }}</td>
+          <td>{{ r.today_up|human_size }}</td>
+          <td>{{ r.today_down|human_size }}</td>
+          <td>{{ r.month_up|human_size }}</td>
+          <td>{{ r.month_down|human_size }}</td>
+          <td class="muted">—</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>没有匹配的账号</div>换个关键词，或先在账号管理里创建账号。</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

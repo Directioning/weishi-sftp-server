@@ -15,7 +15,7 @@ from typing import Any
 
 from . import database as db
 from .config import APP_NAME, APP_VERSION, DATA_DIR, LOG_PATH
-from . import autobackup, diskguard
+from . import autobackup, diskguard, limits
 from .maintenance import MaintenanceLoop
 from .monitor import start_samples
 from .security import LoginGuard, hash_password
@@ -335,6 +335,13 @@ class Runtime:
         except Exception:
             log.exception("停止 FTP 服务失败")
         self.stop_web()
+        # 1.9.12：把内存里还没落库的流量增量写进 traffic_daily，避免重启丢统计
+        try:
+            rows = limits.flush(force=True)
+            if rows:
+                log.info("关停时已落库 %s 组流量统计", rows)
+        except Exception:  # noqa: BLE001
+            log.exception("关停时落库流量统计失败")
         try:
             flushed = db.flush_audit(timeout=8)
             if not flushed:

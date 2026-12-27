@@ -193,6 +193,17 @@
                  value="{{ user.note if user else '' }}" placeholder="例如：外包同事，仅上传对账单">
         </div>
 
+        {% if user and traffic %}
+        <div class="field" style="grid-column:1/-1">
+          <label>流量统计（1.9.12）</label>
+          <div class="hint">
+            今日上传 {{ traffic.today.up|human_size }} · 今日下载 {{ traffic.today.down|human_size }}
+            · 本月上传 {{ traffic.month.up|human_size }} · 本月下载 {{ traffic.month.down|human_size }}
+          </div>
+          <div class="hint">单个文件传输结束即入账，SFTP 与 FTP / FTPS 合计；完整明细见「流量统计」页。</div>
+        </div>
+        {% endif %}
+
         <div class="field" style="grid-column:1/-1">
           <label class="check" style="font-weight:600">
             <input type="checkbox" name="enabled" value="1" {{ 'checked' if not user or user.enabled }}> 启用此账号

@@ -199,6 +199,11 @@
             <div class="hint">账号未单独设置时使用此默认值，0 表示不限。</div>
           </div>
           <div class="field">
+            <label for="max_sessions_global">全站并发上限</label>
+            <input id="max_sessions_global" name="max_sessions_global" type="number" min="0" max="1000" value="{{ s.max_sessions_global }}">
+            <div class="hint">所有账号在所有协议上的在线连接总数上限，0 表示不限。账号、账号组两级上限仍然各自生效。</div>
+          </div>
+          <div class="field">
             <label for="upload_limit_mb">单文件上传上限（MB）</label>
             <input id="upload_limit_mb" name="upload_limit_mb" type="number" min="0" max="1048576" value="{{ s.upload_limit_mb }}">
             <div class="hint">0 表示不限制；超出后写入会被中断并记录拒绝事件。</div>
