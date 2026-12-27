@@ -33,6 +33,8 @@ CREATE TABLE IF NOT EXISTS groups (
     -- 1.9.16（#37）：按账号组限制上传扩展名；空串表示不限
     upload_allow_exts TEXT NOT NULL DEFAULT '',
     upload_deny_exts  TEXT NOT NULL DEFAULT '',
+    -- 2.0.16：按账号组的文件保留天数（0 表示继承全局默认 / 不启用）
+    retention_days    INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL
 );
 
@@ -332,6 +334,9 @@ def _apply_schema(con: sqlite3.Connection) -> None:
                   con.execute("PRAGMA table_info(groups)").fetchall()]
     if "max_sessions" not in group_cols:
         con.execute("ALTER TABLE groups ADD COLUMN max_sessions INTEGER NOT NULL DEFAULT 0")
+    # 2.0.16：账号组文件保留天数；0 表示继承全局默认（默认不启用）
+    if "retention_days" not in group_cols:
+        con.execute("ALTER TABLE groups ADD COLUMN retention_days INTEGER NOT NULL DEFAULT 0")
     # 1.9.16（#37）：账号组上传扩展名白/黑名单，老库补列后默认空（不限）
     for col in ("upload_allow_exts", "upload_deny_exts"):
         if col not in group_cols:
@@ -519,7 +524,7 @@ def create_group(name: str, root_dir: str, permissions: int, quota_mb: int, desc
 
 def update_group(group_id: int, **fields: Any) -> None:
     allowed = {"name", "root_dir", "permissions", "quota_mb", "description", "max_sessions",
-               "max_kbps", "upload_allow_exts", "upload_deny_exts"}
+               "max_kbps", "upload_allow_exts", "upload_deny_exts", "retention_days"}
     data = {k: v for k, v in fields.items() if k in allowed}
     if not data:
         return

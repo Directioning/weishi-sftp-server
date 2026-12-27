@@ -186,6 +186,8 @@ def case_selfcheck(tmp):
               and any("端口" in n for n in names) and "SFTP 服务" in names
               and "审计写入" in names, names)
         check("步骤清单五项", len(report["steps"]) == 5, report["steps"])
+        check("结构版本已到 6（2.0.16 保留策略列）", dbmigrate.SCHEMA_VERSION >= 6,
+              dbmigrate.SCHEMA_VERSION)
         key_item = [it for it in report["items"] if it["name"] == "主机密钥"][0]
         check("密钥缺失判异常", key_item["status"] == upgrade.BAD, key_item)
 

@@ -276,6 +276,10 @@ ITEMS = [
          hint="默认关闭，只在页面上列出建议。开启后每轮维护会把空置账号停用并写审计「原因：空置」，"
               "请先把空置天数调到明显大于业务周期。",
          recommend="不勾选", effect="live"),
+    dict(key="retention_default_days", group="存储与保留", label="全局文件保留天数",
+         hint="账号组没单独设保留天数时用这个值。0 表示不启用保留策略（默认 0，升级后不会自动删任何文件）；"
+              "启用后到期文件先进回收站，再按回收站保留期清理。",
+         recommend="0", effect="live"),
     dict(key="version_backup", group="回收站、版本备份与上传扫描", label="启用版本备份",
          hint="覆盖上传前先留旧版本，误覆盖可回滚；与「版本历史」页配套使用。",
          recommend="勾选", effect="live"),

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.0.15"
+APP_VERSION = "2.0.16"
 
 
 def _base_dir() -> Path:
@@ -156,6 +156,8 @@ DEFAULT_SETTINGS = {
     "recycle_enabled": "1",
     "recycle_retention_days": "30",
     "recycle_single_max_mb": "2048",
+    # 2.0.16：账号组文件保留天数（0 表示不启用；组级 retention_days 可覆盖）
+    "retention_default_days": "0",
     "version_backup": "1",
     "version_keep": "10",
     # 1.9.4：旧版本备份失败时的策略。0=告警后照旧覆盖，1=拒绝覆盖

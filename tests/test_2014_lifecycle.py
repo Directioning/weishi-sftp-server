@@ -127,7 +127,7 @@ def main():
     db.update_admin_password("admin", hash_password("AdminPass12345"))
 
     # ================= 结构版本与迁移 =================
-    ok("结构版本升到 5（2.0.14 生命周期列）", dbmigrate.SCHEMA_VERSION == 5,
+    ok("结构版本升到 5 之后（2.0.16 已到 6）", dbmigrate.SCHEMA_VERSION >= 5,
        dbmigrate.SCHEMA_VERSION)
     steps = {v: name for v, name, _fn in dbmigrate.STEPS}
     ok("迁移步骤登记了第 5 步", 5 in steps and "生命周期" in steps[5], steps.get(5))
@@ -333,7 +333,7 @@ def main():
         ok("维护任务清单可读取", False, repr(exc))
     ok("维护任务包含到期提醒", "warn_expiring" in tasks, tasks)
     ok("维护任务包含空置盘点", "idle_watch" in tasks, tasks)
-    ok("维护任务总数 13", len(tasks) == 13, len(tasks))
+    ok("维护任务总数 14（2.0.16 起加保留策略）", len(tasks) == 14, len(tasks))
 
     # ================= 设置页与说明元数据 =================
     from app import settings_meta

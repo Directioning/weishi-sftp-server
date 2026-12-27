@@ -1,5 +1,5 @@
 {
-  "count": 118,
+  "count": 119,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -543,6 +543,14 @@
       "endpoint": "reports_run_schedule",
       "rule": "/reports/run-schedule",
       "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "retention_page",
+      "rule": "/retention",
+      "methods": [
+        "GET",
         "POST"
       ]
     },

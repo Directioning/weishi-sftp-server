@@ -297,6 +297,19 @@ class Runtime:
                     % (result["expired"], result["records"], result["files"],
                        result["ttl_hours"]))
 
+        def retention_sweep() -> str:
+            # 2.0.16：按账号组保留天数把到期文件移入回收站，并检查 80/90/100% 三档空间告警
+            from . import retention
+            result = retention.sweep(dry_run=False)
+            retention.notify_bands()
+            if not result["matched"]:
+                return "无到期文件"
+            note = ("保留策略到期：匹配 %d 个文件，移入回收站 %d 个（%d 字节）"
+                    % (result["matched"], result["moved"], result["bytes"]))
+            if result["blocked"]:
+                note += "，%d 个被回收站策略拦下未删" % result["blocked"]
+            return note
+
         def scheduled_report() -> str:
             # 2.0.3：到生成日自动出一份审计报表并按已配通道投递，跨重启按日期标记去重
             from . import report
@@ -340,6 +353,7 @@ class Runtime:
                 ("check_disk", check_disk), ("recover_audit", recover_audit),
                 ("db_integrity", db_integrity), ("audit_watch", audit_watch),
                 ("cleanup_pending", cleanup_pending), ("resume_reconcile", resume_reconcile),
+                ("retention_sweep", retention_sweep),
                 ("scheduled_report", scheduled_report)]
 
     def maintenance_status(self) -> dict[str, Any]:

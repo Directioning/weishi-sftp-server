@@ -547,6 +547,21 @@
       </div>
     </section>
 
+    <section class="card" id="retention" style="margin-top:18px">
+      <div class="card-head"><h2>存储与保留</h2><span class="badge badge-read">2.0.16</span></div>
+      <div class="card-body">
+        <div class="form-grid">
+          <label for="retention_default_days">全局文件保留天数</label>
+          <input id="retention_default_days" name="retention_default_days" type="number" min="0" max="3650" value="{{ s.retention_default_days }}">
+          <div class="hint">
+            账号组没单独设保留天数时用这个值。<strong>0 表示不启用</strong>（默认 0，升级后不会自动清理任何文件）；
+            启用后到期文件先移入回收站，再按回收站自己的保留天数真删，每轮维护写一条 <code>retention_sweep</code> 审计。
+            组级天数在「存储与保留」页逐组设置，另有 80% / 90% / 100% 三档空间告警。
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="card" id="brand" style="margin-top:18px">
       <div class="card-head"><h2>品牌与外观</h2><span class="badge badge-read">可自定义</span></div>
       <div class="card-body">

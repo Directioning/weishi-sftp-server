@@ -355,11 +355,11 @@ check("生成的证书能装进 TLS 上下文", True)
 rt2 = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
 tasks = rt2._maintenance_tasks()
 names = [n for n, _ in tasks]
-check("维护任务含十三项（2.0.6 审计巡检 / 2.0.12 续传对账 / 2.0.14 到期提醒与空置）",
+check("维护任务含十四项（2.0.6 审计巡检 / 2.0.12 续传对账 / 2.0.14 到期提醒与空置 / 2.0.16 保留）",
       names == ["purge_recycle", "prune_logs", "auto_backup", "expire_accounts",
                 "warn_expiring", "idle_watch", "check_disk",
                 "recover_audit", "db_integrity", "audit_watch", "cleanup_pending",
-                "resume_reconcile", "scheduled_report"],
+                "resume_reconcile", "retention_sweep", "scheduled_report"],
       names)
 funcs = dict(tasks)
 db.set_settings({"log_retention_days": "0"})

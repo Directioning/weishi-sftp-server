@@ -192,7 +192,7 @@ def case_audit():
 
 def case_schema():
     print("\n[5] 结构版本")
-    check("SCHEMA_VERSION 已升到 5（2.0.14 生命周期列）", dbmigrate.SCHEMA_VERSION == 5,
+    check("SCHEMA_VERSION 已升到 6（2.0.16 保留策略列）", dbmigrate.SCHEMA_VERSION == 6,
       dbmigrate.SCHEMA_VERSION)
     hist = dbmigrate.applied_history()
     versions = [h["version"] for h in hist]

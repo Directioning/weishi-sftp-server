@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}存储与保留{% endblock %}
+{% block crumb %}存储与保留{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>存储与保留</h1>
+    <div class="sub">按账号组设「文件保留多少天」：到期文件先移入回收站（再按回收站保留期真删），
+      先预演看会动多少，再执行。空间用量到 80% / 90% / 100% 分档告警（P3 / P2 / P1）。</div>
+  </div>
+  <div class="actions">
+    <form method="post" action="{{ url_for('retention_page') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="check_bands">
+      <button class="btn btn-ghost" type="submit">检查空间分档</button>
+    </form>
+    <form method="post" action="{{ url_for('retention_page') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="preview">
+      <button class="btn btn-ghost" type="submit">预演（只看不动）</button>
+    </form>
+    <form method="post" action="{{ url_for('retention_page') }}" class="inline-form"
+          onsubmit="return confirm('将按各账号组保留天数把到期文件移入回收站，继续？');">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="action" value="run">
+      <button class="btn" type="submit">执行保留策略</button>
+    </form>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <div class="stat">
+    <div class="label">全局保留天数</div>
+    <div class="value">{{ summary.default_days if summary.default_days else '未启用' }}</div>
+    <span class="muted">组级未设时生效；0 表示不清理</span>
+  </div>
+  <div class="stat">
+    <div class="label">到期文件（全部账号组）</div>
+    <div class="value">{{ summary.total_matched }}</div>
+    <span class="muted">合计 {{ summary.total_bytes }} 字节</span>
+  </div>
+  <div class="stat">
+    <div class="label">超阈值账号组</div>
+    <div class="value">{{ summary.at_risk|length }}</div>
+    <span class="muted">≥ 80% 用量</span>
+  </div>
+</div>
+
+<section class="card">
+  <h2>账号组用量与保留天数</h2>
+  <table class="table">
+    <thead>
+      <tr><th>账号组</th><th>已用</th><th>配额</th><th>占比</th><th>空间状态</th><th>生效保留天数</th><th>组级设置</th></tr>
+    </thead>
+    <tbody>
+      {% for row in summary.groups %}
+      <tr>
+        <td>{{ row.group }}</td>
+        <td>{{ (row.used / 1048576)|round(1) }} MB</td>
+        <td>{% if row.quota_mb %}{{ row.quota_mb }} MB{% else %}不限{% endif %}</td>
+        <td>{% if row.quota_mb %}{{ row.pct }}%{% else %}—{% endif %}</td>
+        <td>
+          {% if row.level %}
+            <span class="tag tag-err">{{ row.level }} {{ row.text }}</span>
+          {% else %}<span class="muted">正常</span>{% endif %}
+        </td>
+        <td>{{ row.retention_days if row.retention_days else '未启用' }}</td>
+        <td>
+          <form method="post" action="{{ url_for('retention_page') }}" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="action" value="group_days">
+            <input type="hidden" name="group_id" value="{{ row.group_id }}">
+            <input name="days" type="number" min="0" max="3650" value="{{ row.group_days }}"
+                   style="width:82px" aria-label="账号组保留天数">
+            <button class="btn btn-ghost btn-sm" type="submit">保存</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted">组级填 0 表示继承全局；填 1~3650 表示该组单独生效。改动立即写入，下一轮维护按新值判定。</p>
+</section>
+
+{% if result %}
+<section class="card">
+  <h2>{{ '预演结果（未改动任何文件）' if result.dry_run else '执行结果' }}</h2>
+  <table class="table">
+    <thead><tr><th>账号组</th><th>保留天数</th><th>到期文件</th><th>可释放</th><th>已移入回收站</th><th>拦下</th><th>说明</th></tr></thead>
+    <tbody>
+      {% for g in result.groups %}
+      <tr>
+        <td>{{ g.group }}</td>
+        <td>{{ g.days }}</td>
+        <td>{{ g.matched }}</td>
+        <td>{{ g.bytes }}</td>
+        <td>{{ g.moved }}</td>
+        <td>{{ g.blocked }}</td>
+        <td>{% if g.error %}<span class="muted">{{ g.error }}</span>{% else %}—{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if not result.recycle_enabled %}
+  <p class="muted">回收站当前关闭，保留策略不会直接删文件——这是有意的：先在设置里打开回收站，再执行清理。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>怎么做才不会误删</h2>
+  <ul>
+    <li>先只设<b>一个</b>不重要的账号组试水，填 90 天，点「预演」看文件和体积是否符合预期；</li>
+    <li>确认无误再点「执行保留策略」；到期的文件只是进回收站，回收站保留期内都能还原；</li>
+    <li>真的要腾空间，再去「回收站」页清理，或缩短「回收站保留天数」；</li>
+    <li>组级填 0 表示继承全局，全局也是 0 就完全不清理——升级到本版默认就是这个状态。</li>
+  </ul>
+</section>
+{% endblock %}

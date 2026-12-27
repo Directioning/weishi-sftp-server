@@ -121,8 +121,8 @@ from app import runtime as runtime_mod  # noqa: E402
 rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
 names = [n for n, _ in rt._maintenance_tasks()]
 check("维护任务含数据库检查", "db_integrity" in names, names)
-check("维护任务共十三项（2.0.6 审计巡检 / 2.0.12 续传对账 / 2.0.14 到期提醒与空置盘点）",
-      len(names) == 13 and "scheduled_report" in names and "audit_watch" in names
+check("维护任务共十四项（2.0.6 审计巡检 / 2.0.12 续传对账 / 2.0.14 到期提醒与空置 / 2.0.16 保留策略）",
+      len(names) == 14 and "scheduled_report" in names and "audit_watch" in names and "retention_sweep" in names
       and "resume_reconcile" in names, names)
 task = dict(rt._maintenance_tasks())["db_integrity"]()
 check("数据库检查任务返回结果", "完整性" in task, task)

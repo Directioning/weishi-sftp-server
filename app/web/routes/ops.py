@@ -197,6 +197,52 @@ def build(app, ctx):
                                pending_rows=limits.pending_rows())
 
 
+    @_route(app, "/retention", methods=["GET", "POST"])
+    @login_required
+    def retention_page():
+        """2.0.16：存储与保留——组级保留天数、到期文件预演 / 清理、空间分档告警。"""
+        from ... import retention as _retention
+        denied = _owner_only()
+        if denied:
+            return denied
+        if request.method == "POST":
+            action = (request.form.get("action") or "").strip()
+            if action == "group_days":
+                try:
+                    group_id = int(request.form.get("group_id") or 0)
+                    days = int(request.form.get("days") or 0)
+                except (TypeError, ValueError):
+                    flash("账号组与天数必须是数字", "err")
+                else:
+                    if group_id and 0 <= days <= 3650:
+                        db.update_group(group_id, retention_days=days)
+                        db.audit("retention_set", username=session["admin"],
+                                 detail="账号组 #%d 保留天数设为 %d 天" % (group_id, days))
+                        flash("已保存：账号组 #%d 保留天数 %d 天（0 表示继承全局）" % (group_id, days))
+                    else:
+                        flash("天数需在 0~3650 之间", "err")
+            elif action == "preview":
+                result = _retention.sweep(dry_run=True)
+                return render_template("retention.html", active="retention",
+                                       summary=_retention.summary(), result=result,
+                                       page_size=db.get_int_setting("retention_page_size", 50))
+            elif action == "run":
+                result = _retention.sweep(dry_run=False)
+                _retention.notify_bands()
+                db.audit("retention_run", username=session["admin"],
+                         detail=("手动执行保留策略：匹配 %d，移入回收站 %d（%d 字节），拦下 %d"
+                                 % (result["matched"], result["moved"], result["bytes"],
+                                    result["blocked"])))
+                flash("已执行：移入回收站 %d 个文件（%d 字节）" % (result["moved"], result["bytes"]))
+            elif action == "check_bands":
+                fired = _retention.notify_bands()
+                db.audit("retention_bands", username=session["admin"],
+                         detail="空间分档检查：%d 个账号组超阈值" % len(fired))
+                flash("已检查：%d 个账号组超过 80%% 及以上阈值" % len(fired))
+        return render_template("retention.html", active="retention",
+                               summary=_retention.summary(), result=None, page_size=50)
+
+
     @_route(app, "/backup")
     @login_required
     def backup_page():

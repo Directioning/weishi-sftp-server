@@ -159,6 +159,8 @@ def build(app, ctx):
             idle_days = _form_int("idle_days", 90)
             lifecycle_auto_disable_idle = ("1" if request.form.get("lifecycle_auto_disable_idle")
                                           else "0")
+            # 2.0.16：全局文件保留天数（0 = 不启用）
+            retention_default_days = _form_int("retention_default_days", 0)
             version_backup = "1" if request.form.get("version_backup") else "0"
             version_keep = _form_int("version_keep", 10)
             version_strict = "1" if request.form.get("version_strict") else "0"
@@ -204,6 +206,7 @@ def build(app, ctx):
                 ("续传会话保留小时数", resume_ttl_hours, 1, 720),
                 ("到期前提醒天数", expire_warn_days, 1, 90),
                 ("空置判定天数", idle_days, 7, 3650),
+                ("全局文件保留天数", retention_default_days, 0, 3650),
                 ("版本保留份数", version_keep, 1, 100),
                 ("磁盘保护阈值", min_free_mb, 0, 1048576),
                 ("自动备份小时", auto_backup_hour, 0, 23),
@@ -341,6 +344,7 @@ def build(app, ctx):
                 "expire_warn_days": str(expire_warn_days),
                 "idle_days": str(idle_days),
                 "lifecycle_auto_disable_idle": lifecycle_auto_disable_idle,
+                "retention_default_days": str(retention_default_days),
                 "version_backup": version_backup, "version_keep": str(version_keep),
                 "version_strict": version_strict,
                 "min_free_mb": str(min_free_mb),

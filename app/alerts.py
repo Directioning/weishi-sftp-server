@@ -40,6 +40,8 @@ ALERT_EVENTS = {
     "alert_backlog": "告警发送积压",
     # 2.0.14：账号即将到期（P3 提示，同一账号每轮提醒只发一次）
     "account_expiring": "账号即将到期",
+    # 2.0.16：账号组用量跨 80/90/100% 分档（等级随档位 P3/P2/P1）
+    "storage_band": "账号组空间超阈值",
 }
 
 # 2.0.6：告警分级。P1 需要立刻处理，P2 当天处理，P3 记录观察。
@@ -56,6 +58,7 @@ SEVERITY = {
     "login_denied_summary": "P3",
     "alert_backlog": "P3",
     "account_expiring": "P3",
+    "storage_band": "P2",
 }
 LEVEL_ORDER = {"P1": 1, "P2": 2, "P3": 3}
 LEVEL_TEXT = {"P1": "P1 紧急", "P2": "P2 重要", "P3": "P3 提示"}
