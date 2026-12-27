@@ -271,8 +271,19 @@ for _i, (_u, _g, _p) in enumerate([("finance_li", g1, "SFTP"), ("backup_sync", g
 for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "settings"),
                    ("/logs", "logs"), ("/users", "users"), ("/templates", "templates"),
                    ("/backup", "backup"), ("/admins", "admins"), ("/traffic", "traffic"),
-                   ("/health", "health")]:
+                   ("/health", "health"), ("/pending", "pending"),
+                   ("/diagnostics", "diagnostics")]:
     grab(path, name)
+
+# 1.9.14：给「未完成上传」页塞两条演示记录（一条残留文件仍在、一条已被删掉）
+from app import database as _db, pending as _pending  # noqa: E402
+_demo_file = TMP / "demo-half-upload.bin"
+_demo_file.write_bytes(b"demo" * 4096)
+_p1 = _db.pending_begin("finance_li", "SFTP", r"\财务共享\2026\11月对账单.xlsx", str(_demo_file))
+_db.pending_finish(_p1, ok=False, bytes_done=6 * 1024 * 1024)
+_p2 = _db.pending_begin("backup_sync", "FTP", r"\每日增量\db_20261226.bak", str(TMP / "gone.bak"))
+_db.pending_finish(_p2, ok=False, bytes_done=2 * 1024 ** 2)
+grab("/pending", "pending")
 
 # 单独出一张「临时账号」卡片（1.9.7 新增），供 README 做局部截图
 _html_users = (OUT / "users.html").read_text(encoding="utf-8")

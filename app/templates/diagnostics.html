@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}诊断包{% endblock %}
+{% block crumb %}诊断包{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>诊断包</h1>
+    <div class="sub">把出问题时最需要看的日志、配置、环境、体检快照打成一个 zip，可放心直接发给技术支持。密码、密码哈希、TOTP 密钥、令牌、私钥在打包时就被替换或移除，不会带出去。</div>
+  </div>
+  <div class="actions">
+    <form method="post" action="{{ url_for('diagnostics_export') }}"
+          onsubmit="return confirm('生成并下载脱敏诊断包？');">
+      <button class="btn" type="submit">导出诊断包（zip）</button>
+    </form>
+    <a class="btn btn-ghost" href="{{ url_for('health_page') }}">运行体检</a>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <div class="stat">
+    <div class="label">数据目录</div>
+    <div class="value" style="font-size:14px">{{ data_dir }}</div>
+    <span class="muted">日志与数据库所在位置</span>
+  </div>
+  <div class="stat">
+    <div class="label">未完成上传</div>
+    <div class="value">{{ pending_stats.broken }}</div>
+    <span class="muted">也会一并导出清单</span>
+  </div>
+  <div class="stat">
+    <div class="label">数据库</div>
+    <div class="value" style="font-size:16px">
+      {% if db_health.integrity_ok %}正常{% else %}需检查{% endif %}
+    </div>
+    <span class="muted">主库 {{ db_health.size_text or '—' }} · WAL {{ db_health.wal_text or '—' }}</span>
+  </div>
+  <div class="stat">
+    <div class="label">审计记录</div>
+    <div class="value">{{ audit_rows }}</div>
+    <span class="muted">包内只带最近 1000 条</span>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>包内包含</h2>
+    <span class="hint">9 个文件</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th style="width:230px">文件</th><th>内容</th><th style="width:150px">脱敏处理</th></tr></thead>
+      <tbody>
+        <tr><td>README.txt</td><td>这个包是什么、脱敏了什么、怎么读</td><td class="muted">—</td></tr>
+        <tr><td>env.json</td><td>程序版本、数据目录、Python 版本、平台</td><td class="muted">—</td></tr>
+        <tr><td>health.json</td><td>运行体检快照（端口 / 存储 / 数据库 / 证书）</td><td class="muted">—</td></tr>
+        <tr><td>settings.json</td><td>系统设置全量</td><td>敏感字段替换为 ***</td></tr>
+        <tr><td>summary.json</td><td>账号组与账号的关键属性</td><td>不含哈希、公钥、TOTP</td></tr>
+        <tr><td>audit_recent.csv</td><td>最近 1000 条审计事件</td><td>详情做关键词脱敏</td></tr>
+        <tr><td>app.log.tail.txt</td><td>应用日志尾部（最多 200 KB）</td><td>密码/令牌片段替换</td></tr>
+        <tr><td>audit_fail.log.tail.txt</td><td>审计应急落盘文件尾部</td><td>同上</td></tr>
+        <tr><td>pending_uploads.csv</td><td>未完成上传清单</td><td class="muted">—</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>脱敏边界</h2>
+    <span class="hint">发出去之前先看清楚</span>
+  </div>
+  <div class="card-body">
+    <p class="muted">
+      <b>会保留：</b>账号名、来源 IP、文件路径、时间戳、错误信息——这些是定位问题所必需的。<br>
+      <b>会移除：</b>密码、密码哈希、TOTP 密钥、Webhook 令牌、SMTP 密码、API Key、证书与 SSH 私钥整块内容。<br>
+      如果对内网路径也敏感，可以只把 health.json 与 audit_recent.csv 发给对方，其余文件留着自己对照。
+    </p>
+  </div>
+</section>
+{% endblock %}

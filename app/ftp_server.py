@@ -25,7 +25,7 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import accounts, diskguard, geo, limits, netlog, policy, protection, storage, transfers
+from . import accounts, diskguard, geo, limits, netlog, pending, policy, protection, storage, transfers
 from .config import DATA_DIR
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
@@ -128,9 +128,15 @@ class _TrackedFile:
     """
 
     def __init__(self, fileobj, transfer_id: int, throttle, direction: str,
-                 root: str = "", quota_mb: int = 0, username: str = ""):
+                 root: str = "", quota_mb: int = 0, username: str = "",
+                 protocol: str = "FTP", vpath: str = "", local_path: str = ""):
         self._f = fileobj
         self._tid = transfer_id
+        # 1.9.14（审查意见 #38）：上传开始登记「未完成上传」，正常结束删行
+        self._ok = True
+        self._pending_id = 0
+        if direction == "upload":
+            self._pending_id = pending.begin(username, protocol, vpath, local_path)
         self._throttle = throttle
         self._direction = direction
         # 1.9.12：按账号累计流量，文件结束时一次性入账
@@ -163,6 +169,7 @@ class _TrackedFile:
             info = storage.check_quota(self._root, self._quota_mb, pending_bytes=len(data))
             if info["over"]:
                 # 让 pyftpdlib 把这次传输按失败结束，而不是默默写超配额
+                self._ok = False
                 raise OSError("账号组存储配额已满（写入时判定）")
         written = self._f.write(data)
         size = len(data) if written is None else written
@@ -186,6 +193,9 @@ class _TrackedFile:
                 storage.end_upload(self._reserve)
                 self._reserve = ""
             transfers.finish(self._tid, "done")
+            if self._pending_id:
+                pending.finish(self._pending_id, ok=self._ok, bytes_done=self._bytes_in)
+                self._pending_id = 0
             if self._username and (self._bytes_in or self._bytes_out):
                 try:
                     limits.add(self._username, uploaded=self._bytes_in,
@@ -319,7 +329,8 @@ class _VirtualFS(AbstractedFS):
             return _TrackedFile(handle, tid, transfers.Throttle(limit), direction,
                                 root=self.root if writing else "",
                                 quota_mb=int(ctx.get("quota_mb") or 0) if writing else 0,
-                                username=str(ctx.get("username") or ""))
+                                username=str(ctx.get("username") or ""), protocol="FTP",
+                                vpath=vpath, local_path=filename)
         except Exception:  # noqa: BLE001
             log.debug("登记 FTP 实时传输失败", exc_info=True)
             return handle

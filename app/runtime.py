@@ -152,6 +152,14 @@ class Runtime:
         self.web_host = db.get_setting("web_host", "127.0.0.1")
         self.web_port = db.get_int_setting("web_port", 8080)
         start_samples()
+        # 1.9.14：上一进程留下的 running 上传记录都是被中断的，先转成 broken 再展示
+        try:
+            from . import pending
+            leftover = pending.mark_restarted()
+            if leftover:
+                log.info("发现 %d 条被中断的上传记录，已标记为未完成", leftover)
+        except Exception:  # noqa: BLE001
+            log.debug("重置未完成上传状态失败", exc_info=True)
         self.maintenance = MaintenanceLoop(self._maintenance_tasks(), interval=3600.0)
         self.maintenance.start()
 
@@ -229,10 +237,21 @@ class Runtime:
                 note += "，WAL 已检查点" if cp.get("ok") else "，WAL 检查点未完成（有长事务）"
             return note
 
+        def cleanup_pending() -> str:
+            # 1.9.14（审查意见 #38）：未完成上传按保留天数清理记录，可选一并删残留文件
+            from . import pending
+            days = db.get_int_setting("pending_keep_days", 7)
+            auto = db.get_setting("pending_auto_delete", "0") == "1"
+            result = pending.cleanup(days, delete_files=auto)
+            if not result["records"] and not result["files"]:
+                return f"无需清理（保留 {days} 天）"
+            return (f"清理记录 {result['records']} 条、残留文件 {result['files']} 个"
+                    f"（保留 {days} 天{'，自动删文件' if auto else '，只删记录'}）")
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
                 ("check_disk", check_disk), ("recover_audit", recover_audit),
-                ("db_integrity", db_integrity)]
+                ("db_integrity", db_integrity), ("cleanup_pending", cleanup_pending)]
 
     def maintenance_status(self) -> dict[str, Any]:
         try:

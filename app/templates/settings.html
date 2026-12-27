@@ -351,6 +351,23 @@
             <div class="hint">超过上限的大文件不回收，直接删除，避免磁盘被回收站占满。</div>
           </div>
           <div class="field">
+            <label for="pending_keep_days">未完成上传记录保留天数</label>
+            <input id="pending_keep_days" name="pending_keep_days" type="number" min="1" max="365" value="{{ s.pending_keep_days }}">
+            <div class="hint">
+              上传中断、超配额失败时留下的记录，超过这个天数由后台维护任务清理。
+              清理只删记录、不动磁盘文件，除非勾选下一项。
+            </div>
+          </div>
+          <div class="field">
+            <label class="check" style="font-weight:600">
+              <input type="checkbox" name="pending_auto_delete" value="1" {{ 'checked' if s.pending_auto_delete == '1' }}> 到期时连残留文件一起清理
+            </label>
+            <div class="hint">
+              默认关闭：只删记录、保留磁盘上的半截文件，避免误删用户还想续传的文件。
+              开启后到期记录对应的残留文件会移入回收站（回收站里仍可恢复）。
+            </div>
+          </div>
+          <div class="field">
             <label class="check" style="font-weight:600">
               <input type="checkbox" name="version_backup" value="1" {{ 'checked' if s.version_backup == '1' }}> 覆盖前保留旧版本
             </label>

@@ -196,6 +196,20 @@ CREATE INDEX IF NOT EXISTS idx_storage_drive_time ON storage_samples(drive, samp
 CREATE INDEX IF NOT EXISTS idx_security_bans_scope ON security_bans(scope, until);
 -- 1.9.12：流量按天倒序翻页 / 清理历史
 CREATE INDEX IF NOT EXISTS idx_traffic_day ON traffic_daily(day);
+-- 1.9.14（审查意见 #38）：未完成上传登记。每次上传开始写一行，正常结束就删掉，
+-- 异常中断/服务重启会留下 state='broken' 的行，管理台据此显示「未完成上传」并清理。
+CREATE TABLE IF NOT EXISTS pending_uploads (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    username    TEXT    NOT NULL DEFAULT '',
+    protocol    TEXT    NOT NULL DEFAULT '',
+    vpath       TEXT    NOT NULL DEFAULT '',   -- 虚拟路径（展示用）
+    local_path  TEXT    NOT NULL DEFAULT '',   -- 真实落盘路径（清理用）
+    bytes_done  INTEGER NOT NULL DEFAULT 0,    -- 已写入字节
+    started_at  TEXT    NOT NULL DEFAULT '',
+    updated_at  TEXT    NOT NULL DEFAULT '',
+    state       TEXT    NOT NULL DEFAULT 'running'  -- running / broken
+);
+CREATE INDEX IF NOT EXISTS idx_pending_state ON pending_uploads(state, id DESC);
 """
 
 
@@ -1767,3 +1781,104 @@ def traffic_purge_before(day: str) -> int:
     with connect() as con:
         cur = con.execute("DELETE FROM traffic_daily WHERE day < ?", (str(day),))
         return cur.rowcount
+
+
+# ------------------------------------------------------------------ 未完成上传（1.9.14 / #38）
+
+def pending_begin(username: str, protocol: str, vpath: str, local_path: str) -> int:
+    """上传开始时登记一行，返回行 ID（0 表示登记失败，不影响传输）。"""
+    stamp = now_str()
+    try:
+        with connect() as con:
+            cur = con.execute(
+                "INSERT INTO pending_uploads (username, protocol, vpath, local_path, "
+                "bytes_done, started_at, updated_at, state) VALUES (?,?,?,?,0,?,?, 'running')",
+                (str(username or ""), str(protocol or ""), str(vpath or ""),
+                 str(local_path or ""), stamp, stamp),
+            )
+            return int(cur.lastrowid or 0)
+    except sqlite3.Error:
+        return 0
+
+
+def pending_progress(pending_id: int, bytes_done: int) -> None:
+    if not pending_id:
+        return
+    try:
+        with connect() as con:
+            con.execute("UPDATE pending_uploads SET bytes_done=?, updated_at=? WHERE id=?",
+                        (int(bytes_done), now_str(), int(pending_id)))
+    except sqlite3.Error:
+        pass
+
+
+def pending_finish(pending_id: int, ok: bool, bytes_done: int = 0) -> None:
+    """正常结束删行；失败或中断留一行 broken，供管理台显示并清理。"""
+    if not pending_id:
+        return
+    try:
+        with connect() as con:
+            if ok:
+                con.execute("DELETE FROM pending_uploads WHERE id=?", (int(pending_id),))
+            else:
+                con.execute("UPDATE pending_uploads SET state='broken', bytes_done=?, "
+                            "updated_at=? WHERE id=?",
+                            (int(bytes_done or 0), now_str(), int(pending_id)))
+    except sqlite3.Error:
+        pass
+
+
+def pending_mark_running_broken() -> int:
+    """启动时调用：上一进程留下的 running 行都是被中断的上传，统一转成 broken。"""
+    try:
+        with connect() as con:
+            cur = con.execute(
+                "UPDATE pending_uploads SET state='broken', updated_at=? WHERE state='running'",
+                (now_str(),),
+            )
+            return int(cur.rowcount or 0)
+    except sqlite3.Error:
+        return 0
+
+
+def pending_list(state: str = "broken", limit: int = 200) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM pending_uploads"
+    params: list[Any] = []
+    if state:
+        sql += " WHERE state=?"
+        params.append(str(state))
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(int(limit))
+    with connect() as con:
+        return [dict(row) for row in con.execute(sql, params).fetchall()]
+
+
+def pending_get(pending_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM pending_uploads WHERE id=?",
+                          (int(pending_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def pending_delete(pending_id: int) -> bool:
+    with connect() as con:
+        cur = con.execute("DELETE FROM pending_uploads WHERE id=?", (int(pending_id),))
+        return bool(cur.rowcount)
+
+
+def pending_purge_before(stamp: str) -> int:
+    """清掉 updated_at 早于给定时间的记录（不管状态），返回删除条数。"""
+    with connect() as con:
+        cur = con.execute("DELETE FROM pending_uploads WHERE updated_at < ?", (str(stamp),))
+        return int(cur.rowcount or 0)
+
+
+def pending_stats() -> dict[str, int]:
+    with connect() as con:
+        rows = con.execute("SELECT state, COUNT(*) AS n FROM pending_uploads GROUP BY state"
+                           ).fetchall()
+    out = {"running": 0, "broken": 0}
+    for row in rows:
+        out[str(row["state"])] = int(row["n"])
+    out["total"] = sum(v for k, v in out.items() if k != "total")
+    return out

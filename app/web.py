@@ -28,7 +28,8 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from . import database as db
 from . import firewall
 from . import alerts
-from . import accounts, autobackup, diskguard, geo, health, limits, policy, protection, transfers
+from . import (accounts, autobackup, diagnostics, diskguard, geo, health, limits, pending,
+               policy, protection, transfers)
 from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
@@ -580,6 +581,81 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         return render_template("health.html", report=report, sessions=sessions,
                                active="health", sftp=sftp_status, ftp=ftp_status,
                                ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
+
+    @app.route("/pending")
+    @login_required
+    def pending_page():
+        """1.9.14（审查意见 #38）：未完成上传清单与清理入口。"""
+        rows = pending.rows(include_running=True)
+        stats = pending.stats()
+        keep_days = db.get_int_setting("pending_keep_days", 7)
+        auto_delete = db.get_setting("pending_auto_delete", "0") == "1"
+        return render_template("pending.html", rows=rows, stats=stats, keep_days=keep_days,
+                               auto_delete=auto_delete, active="pending")
+
+    @app.route("/pending/<int:pending_id>/dismiss", methods=["POST"])
+    @login_required
+    def pending_dismiss(pending_id: int):
+        item = db.pending_get(pending_id)
+        if not item:
+            flash("记录不存在或已被清理。", "error")
+        else:
+            pending.dismiss(pending_id)
+            db.audit("pending_dismiss", username=session["admin"],
+                     path=str(item.get("vpath") or ""),
+                     detail=f"仅删除未完成上传记录（账号 {item.get('username')}）")
+            flash("已删除记录，磁盘上的残留文件保留。", "ok")
+        return redirect(url_for("pending_page"))
+
+    @app.route("/pending/<int:pending_id>/delete", methods=["POST"])
+    @login_required
+    def pending_delete_file(pending_id: int):
+        ok, message = pending.delete_file(pending_id, recycle=True)
+        db.audit("pending_delete", username=session["admin"], success=ok,
+                 detail=f"清理未完成上传 id={pending_id}：{message}")
+        flash(message, "ok" if ok else "error")
+        return redirect(url_for("pending_page"))
+
+    @app.route("/pending/cleanup", methods=["POST"])
+    @login_required
+    def pending_cleanup_now():
+        """按当前保留天数立即清理一次（与后台维护任务同一套逻辑）。"""
+        days = db.get_int_setting("pending_keep_days", 7)
+        auto = db.get_setting("pending_auto_delete", "0") == "1"
+        result = pending.cleanup(days, delete_files=auto)
+        db.audit("pending_cleanup", username=session["admin"],
+                 detail=f"手动清理未完成上传：记录 {result['records']} 条、"
+                        f"文件 {result['files']} 个（保留 {days} 天"
+                        f"{'，自动删文件' if auto else '，只删记录'}）")
+        if result["records"] or result["files"]:
+            flash(f"已清理记录 {result['records']} 条、残留文件 {result['files']} 个。", "ok")
+        else:
+            flash(f"没有超过 {days} 天的记录需要清理。", "ok")
+        return redirect(url_for("pending_page"))
+
+    @app.route("/diagnostics")
+    @login_required
+    def diagnostics_page():
+        """1.9.14（审查意见 #48）：诊断包说明页。"""
+        db_info = db.db_health()
+        try:
+            audit_rows = db.scalar("SELECT COUNT(*) FROM audit_logs") or 0
+        except Exception:  # noqa: BLE001
+            audit_rows = 0
+        return render_template("diagnostics.html", db_health=db_info, active="diagnostics",
+                               pending_stats=pending.stats(), audit_rows=audit_rows,
+                               data_dir=str(DATA_DIR))
+
+    @app.route("/diagnostics/export", methods=["POST"])
+    @login_required
+    def diagnostics_export():
+        """生成脱敏诊断包并直接下载（不落盘）。"""
+        payload = diagnostics.build_zip(runtime, sftp_app.status(), ftp_app.status())
+        name = diagnostics.filename()
+        db.audit("diagnostics_export", username=session["admin"],
+                 detail=f"导出诊断包 {name}（{len(payload)} 字节，已脱敏）")
+        return Response(payload, mimetype="application/zip",
+                        headers={"Content-Disposition": f"attachment; filename={name}"})
 
     @app.route("/api/status")
     @login_required
@@ -1972,6 +2048,9 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             recycle_enabled = "1" if request.form.get("recycle_enabled") else "0"
             recycle_days = _form_int("recycle_retention_days", 30)
             recycle_max = _form_int("recycle_single_max_mb", 2048)
+            # 1.9.14（审查意见 #38）：未完成上传记录的保留天数与是否连残留文件一起删
+            pending_keep_days = _form_int("pending_keep_days", 7)
+            pending_auto_delete = "1" if request.form.get("pending_auto_delete") else "0"
             version_backup = "1" if request.form.get("version_backup") else "0"
             version_keep = _form_int("version_keep", 10)
             version_strict = "1" if request.form.get("version_strict") else "0"
@@ -2013,6 +2092,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 ("告警抑制间隔", alert_interval, 30, 86400),
                 ("回收站保留天数", recycle_days, 1, 3650),
                 ("回收站单文件上限", recycle_max, 0, 102400),
+                ("未完成上传保留天数", pending_keep_days, 1, 365),
                 ("版本保留份数", version_keep, 1, 100),
                 ("磁盘保护阈值", min_free_mb, 0, 1048576),
                 ("自动备份小时", auto_backup_hour, 0, 23),
@@ -2107,6 +2187,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 "recycle_enabled": recycle_enabled,
                 "recycle_retention_days": str(recycle_days),
                 "recycle_single_max_mb": str(recycle_max),
+                "pending_keep_days": str(pending_keep_days),
+                "pending_auto_delete": pending_auto_delete,
                 "version_backup": version_backup, "version_keep": str(version_keep),
                 "version_strict": version_strict,
                 "min_free_mb": str(min_free_mb),

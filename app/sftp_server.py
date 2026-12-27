@@ -16,7 +16,7 @@ from typing import Any
 import paramiko
 
 from . import database as db
-from . import accounts, diskguard, geo, limits, netlog, policy, storage, transfers
+from . import accounts, diskguard, geo, limits, netlog, pending, policy, storage, transfers
 from .config import HOST_KEY_PATH
 from .security import (
     PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE, AdmissionGuard, contains_traversal,
@@ -101,6 +101,12 @@ class SFTPHandle(paramiko.SFTPHandle):
             self._throttle = transfers.Throttle(limit)
         except Exception:  # noqa: BLE001
             log.debug("登记实时传输失败", exc_info=True)
+        # 1.9.14（审查意见 #38）：上传开始时登记一条「未完成上传」，
+        # 正常结束就删掉，异常中断会留下记录供管理台清理
+        self.pending_id = 0
+        if self.writefile is not None:
+            self.pending_id = pending.begin(
+                str(ctx.get("username") or ""), "SFTP", vpath, local_path)
 
     def read(self, offset: int, length: int) -> bytes | int:
         if self.readfile is None:
@@ -196,6 +202,10 @@ class SFTPHandle(paramiko.SFTPHandle):
         self.interface.touch()
         if self.transfer_id:
             transfers.finish(self.transfer_id, "failed" if self.upload_denied else "done")
+        if getattr(self, "pending_id", 0):
+            pending.finish(self.pending_id, ok=not self.upload_denied,
+                           bytes_done=self.bytes_written)
+            self.pending_id = 0
         if self.writefile is not None or self.bytes_written:
             _audit("upload", self.interface.ctx, self.vpath,
                    f"写入 {self.bytes_written} 字节", ok=not self.upload_denied)

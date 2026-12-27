@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}未完成上传{% endblock %}
+{% block crumb %}未完成上传{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>未完成上传</h1>
+    <div class="sub">上传开始即登记一条记录，正常结束后自动删除；断线、超配额、客户端强退留下的记录会以「未完成」保留在这里，方便确认哪些文件只传了一半。这里只记录开始与结束两次写入，所以「已写入」是最后一次已知大小，不是实时进度。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('pending_page') }}">刷新</a>
+    <form method="post" action="{{ url_for('pending_cleanup_now') }}"
+          onsubmit="return confirm('按当前设置清理一次记录（{{ keep_days }} 天前）？');">
+      <button class="btn btn-ghost" type="submit">立即清理</button>
+    </form>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <div class="stat">
+    <div class="label">未完成</div>
+    <div class="value">{{ stats.broken }}</div>
+    <span class="muted">断线 / 失败留下的记录</span>
+  </div>
+  <div class="stat">
+    <div class="label">进行中</div>
+    <div class="value">{{ stats.running }}</div>
+    <span class="muted">当前有连接正在上传</span>
+  </div>
+  <div class="stat">
+    <div class="label">残留文件</div>
+    <div class="value">{{ stats.exists }}</div>
+    <span class="muted">磁盘上仍能找到半截文件</span>
+  </div>
+  <div class="stat">
+    <div class="label">残留占用</div>
+    <div class="value">{{ stats.disk_text }}</div>
+    <span class="muted">这些文件合计大小</span>
+  </div>
+  <div class="stat">
+    <div class="label">保留天数</div>
+    <div class="value">{{ keep_days }}</div>
+    <span class="muted">
+      {% if auto_delete %}到期连残留文件一起清理{% else %}到期只删记录，保留文件{% endif %}
+    </span>
+  </div>
+  <div class="stat">
+    <div class="label">最近清理</div>
+    <div class="value" style="font-size:15px">{{ stats.last_clean_text or '—' }}</div>
+    <span class="muted">由后台维护任务每小时检查</span>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>记录列表</h2>
+    <span class="hint">最多显示最近 200 条</span>
+  </div>
+  <div class="card-body">
+    {% if rows %}
+    <table class="table">
+      <thead>
+        <tr>
+          <th style="width:130px">账号</th>
+          <th style="width:70px">协议</th>
+          <th>虚拟路径</th>
+          <th style="width:110px">已写入</th>
+          <th style="width:80px">状态</th>
+          <th style="width:150px">开始时间</th>
+          <th style="width:150px">最后更新</th>
+          <th style="width:190px">操作</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in rows %}
+        <tr>
+          <td>{{ r.username }}</td>
+          <td><span class="badge">{{ r.protocol }}</span></td>
+          <td title="{{ r.local_path }}">{{ r.vpath }}</td>
+          <td>{{ r.done_text }}</td>
+          <td>
+            {% if r.state == 'running' %}<span class="badge badge-on">进行中</span>
+            {% else %}<span class="badge badge-warn">未完成</span>{% endif %}
+          </td>
+          <td class="muted">{{ r.started_at }}</td>
+          <td class="muted">{{ r.updated_at }}</td>
+          <td>
+            <form method="post" action="{{ url_for('pending_dismiss', pending_id=r.id) }}"
+                  style="display:inline"
+                  onsubmit="return confirm('只删除这条记录，磁盘上的文件保留。继续？');">
+              <button class="btn btn-ghost btn-sm" type="submit">仅删记录</button>
+            </form>
+            {% if r.exists %}
+            <form method="post" action="{{ url_for('pending_delete_file', pending_id=r.id) }}"
+                  style="display:inline"
+                  onsubmit="return confirm('把残留文件（{{ r.disk_text }}）移到回收站，回收站过期后再彻底删除。继续？');">
+              <button class="btn btn-ghost btn-sm" type="submit">清理文件</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">没有未完成的上传记录。断线或失败的上传会自动出现在这里。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>清理策略</h2>
+    <span class="hint">在「系统设置」里修改</span>
+  </div>
+  <div class="card-body">
+    <p class="muted">
+      后台维护任务每小时按保留天数（当前 {{ keep_days }} 天）清理一次：
+      {% if auto_delete %}
+      到期记录连同磁盘上的残留文件一起移到回收站。
+      {% else %}
+      到期只删记录，磁盘上的残留文件不动（默认，避免误删用户数据）。
+      {% endif %}
+      需要立刻回收空间，可用上方「立即清理」或逐条「清理文件」。
+    </p>
+  </div>
+</section>
+{% endblock %}

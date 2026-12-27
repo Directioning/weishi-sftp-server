@@ -5,20 +5,20 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.13-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.14-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-26%20scripts%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-27%20scripts%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.13-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.14-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（50 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.13.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（52 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.14.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -92,7 +92,8 @@
 - **账号流量统计与三级并发限制**（1.9.12）：每个账号的上传 / 下载字节数按自然日入账（单文件传输结束记一次，攒够 4 MB 或每 30 秒落库，重启前强制刷盘），新增「流量统计」页看今日与本月上下行、近 7 / 30 / 90 天全站趋势，账号编辑页直接显示该账号今日与本月流量；并发限制升级为账号 → 账号组 → 全站三级，判定跨 SFTP 与 FTP 合计（同一账号两种协议一起算），账号组新增组并发上限、设置页新增全站并发上限，逐级给出具体拒绝原因，任一级填 0 即该级不限；对应 1.9.3 审查意见 #29 / #31
 - **运行体检：端口、磁盘、数据库与证书**（1.9.13）：左侧导航新增「运行体检」，一次看清 SFTP / FTP / 管理台三个配置端口是否在监听、实际绑定地址与端口占用进程（服务没起却被别的程序占端口时直接判异常，并指出 PID 与程序名）；按盘符报告数据目录与各账号组根目录的剩余空间；数据库检查主库 / WAL / 空闲页 / 读取测试 / 审计写入；启用 HTTPS 时显示证书到期日与剩余天数（30 天内提醒）。页面只读，不写库、不改配置、不启停服务。在线连接补上协议、来源 IP 与已连接时长并按连接时长倒序；对应 1.9.3 审查意见 #42 / #43 / #44 / #45
 - **统一测试运行器**（1.9.13）：`tools/run_tests.py` 一次跑完所有测试脚本并输出唯一口径的「脚本数 / 合计项数」，README 与 CHANGELOG 引用它的输出，避免徽章数字与正文对不上
-- **审计与配额可靠性**（1.9.8）：写库失败的审计事件现在会在启动时按事件唯一标识回读入库，重复启动不会重复入库；补写改成「提交成功才算成功」，事务失败不再丢事件；应急落盘失败单独计数、不再虚报已保存，轮转保留 5 代；配额判定改为三态（已超额 / 统计中 / 完成），扫描未完成时不再一律放行，SFTP 与 FTP 结论一致；版本快照按创建时间保留，同组内前缀相同的文件名各自留档
+- **未完成上传：断线留下的半截文件**（1.9.14）：SFTP 与 FTP 的每次上传开始时登记一行（账号、协议、虚拟路径、真实路径），正常结束自动删行，断线 / 失败 / 超配额 / 客户端强退 / 服务重启则保留为「未完成」，左侧导航新增「未完成上传」页列出条数、留在磁盘上的残留文件及其占用，可逐条「仅删记录」或「清理文件」（先移入回收站），也可一键立即清理；后台维护任务按保留天数（默认 7 天）定期清理，是否连残留文件一起清理由设置项控制，默认只删记录不动文件，避免误删用户还想续传的半截文件；对应 1.9.3 审查意见 #38
+- **诊断包：一键导出脱敏的运行信息**（1.9.14）：左侧导航新增「诊断包」，一次生成可放心外发的 zip，包含运行体检快照、系统设置、账号与账号组概况、最近 1000 条审计、应用日志尾部、审计应急日志尾部与未完成上传清单；打包时把密码、密码哈希、TOTP 密钥、Webhook 令牌、SMTP 密码、API Key 与证书 / SSH 私钥全部替换或移除，日志里 `password=xxx`、`token xxx` 形态的片段同样脱敏，账号名、来源 IP、文件路径保留以便排障；导出动作本身写审计；对应 1.9.3 审查意见 #48- **审计与配额可靠性**（1.9.8）：写库失败的审计事件现在会在启动时按事件唯一标识回读入库，重复启动不会重复入库；补写改成「提交成功才算成功」，事务失败不再丢事件；应急落盘失败单独计数、不再虚报已保存，轮转保留 5 代；配额判定改为三态（已超额 / 统计中 / 完成），扫描未完成时不再一律放行，SFTP 与 FTP 结论一致；版本快照按创建时间保留，同组内前缀相同的文件名各自留档
 - **审计可靠写入**（1.9.4）：写库失败不再静默——总览红条显示失败次数、待补写条数与队列积压，同时落盘 `audit_fail.log`，库恢复后自动按顺序补写；后台队列有上限（5000 条），溢出转落盘而不是无限吃内存；关停时先停连接、再清队列，没写完的落盘并计数
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
 
@@ -162,6 +163,9 @@
 | --- | --- |
 | ![审计日志 · 地域拒绝一键加白名单](docs/screenshots/logs.png) | ![账号管理](docs/screenshots/users.png) |
 
+| 未完成上传（1.9.14） | 诊断包（1.9.14） |
+| --- | --- |
+| ![未完成上传](docs/screenshots/pending.png) | ![诊断包](docs/screenshots/diagnostics.png) |
 | 数据备份与恢复（1.9.0） | 管理员与角色（1.9.0） |
 | --- | --- |
 | ![数据备份](docs/screenshots/backup.png) | ![管理员](docs/screenshots/admins.png) |
@@ -170,7 +174,7 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.13.exe`，右键以管理员身份运行
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.14.exe`，右键以管理员身份运行
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**
@@ -265,7 +269,7 @@ weishi-sftp-server/
 │   ├── data/cn_ip_list.txt  # 中国大陆 IPv4 段（离线数据）
 │   ├── static/              # 样式与前端脚本
 │   └── templates/           # Jinja2 页面
-├── tests/                   # 772 项自动化测试（22 个脚本，与 CI 同口径）
+├── tests/                   # 1037 项自动化测试（27 个脚本，与 CI 同口径）
 ├── tools/                   # 打包、品牌替换、服务加固、预览生成
 ├── docs/                    # 使用说明书与截图
 ├── build.spec               # PyInstaller 打包脚本
@@ -423,7 +427,13 @@ python tests\test_branding.py        # 13 项  品牌自定义
 python tests\test_geo.py             # 39 项  地域过滤与连接降噪
 ```
 
-当前基线：**772 项全部通过**，且在 Python 3.8 与 3.13 上各跑过一遍完整套件。CI 在 Windows 上以 3.8 跑主矩阵、3.13 跑兼容矩阵（见 `.github/workflows/ci.yml`）。
+当前基线：**1037 项全部通过**（27 个脚本），且在 Python 3.8 与 3.13 上各跑过一遍完整套件。CI 在 Windows 上以 3.8 跑主矩阵、3.13 跑兼容矩阵（见 `.github/workflows/ci.yml`）。
+
+一次跑完并打印统一口径（脚本数 / 合计项数）：
+
+```powershell
+python tools\run_tests.py
+```
 
 ## 构建安装包
 

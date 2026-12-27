@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "1.9.13"
+APP_VERSION = "1.9.14"
 
 
 def _base_dir() -> Path:
@@ -143,6 +143,9 @@ DEFAULT_SETTINGS = {
     "version_keep": "10",
     # 1.9.4：旧版本备份失败时的策略。0=告警后照旧覆盖，1=拒绝覆盖
     "version_strict": "0",
+    # 1.9.14（审查意见 #38）：未完成上传记录保留天数 / 是否连残留文件一起清理
+    "pending_keep_days": "7",
+    "pending_auto_delete": "0",
     "upload_scan": "0",
     "upload_scan_action": "quarantine",
     "log_archive_dir": "archive",
