@@ -434,6 +434,47 @@
     </div>
   </section>
 </div>
+
+{# 2.0.0：构建与签名信息卡——回答「这台跑的是哪个构建、exe 有没有签名」 #}
+<section class="card" id="build-info">
+  <div class="card-head">
+    <h2>版本与构建</h2>
+    <span class="muted">用于核对现场装的是不是你发的那一份</span>
+  </div>
+  {% if BUILD_INFO %}
+  <div class="grid-cards">
+    <div class="stat">
+      <div class="stat-label">程序版本</div>
+      <div class="stat-value">{{ BUILD_INFO.version }}</div>
+      <div class="muted">{{ BUILD_INFO.mode }} · Python {{ BUILD_INFO.python }}</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">代码签名</div>
+      <div class="stat-value">
+        {% if BUILD_INFO.signed %}<span class="badge badge-ok">已签名</span>
+        {% else %}<span class="badge badge-warn">未签名</span>{% endif %}
+      </div>
+      <div class="muted">{% if BUILD_INFO.signed %}{{ BUILD_INFO.signer or '证书主体未记录' }}{% else %}{{ BUILD_INFO.sign_reason }}{% endif %}</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">构建时间</div>
+      <div class="stat-value mono">{{ BUILD_INFO.build_time or '—' }}</div>
+      <div class="muted">{{ BUILD_INFO.built_on or ('源码运行，未打包' if not BUILD_INFO.frozen else '未记录') }}</div>
+    </div>
+    <div class="stat">
+      <div class="stat-label">运行环境</div>
+      <div class="stat-value">{{ BUILD_INFO.platform }}</div>
+      <div class="muted mono">{{ BUILD_INFO.machine }}{% if BUILD_INFO.exe_mtime %} · exe {{ BUILD_INFO.exe_mtime }}{% endif %}</div>
+    </div>
+  </div>
+  <p class="muted" style="margin-top:10px">
+    构建信息来源：<span class="mono">{{ BUILD_INFO.info_source }}</span>
+    {% if BUILD_INFO.signed %}· 签名由 Windows signtool 写入{% else %}· 未签名的 exe 在部分机器上会被 SmartScreen 拦一次，选择「仍要运行」即可{% endif %}
+  </p>
+  {% else %}
+  <p class="muted">构建信息不可用（不影响服务运行）。</p>
+  {% endif %}
+</section>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='dashboard-live.js') }}?v={{ APP_VERSION }}"></script>

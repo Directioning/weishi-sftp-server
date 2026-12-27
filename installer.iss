@@ -2,7 +2,7 @@
 ; 编译：ISCC.exe installer.iss
 
 #define MyAppName "唯识科技SFTP"
-#define MyAppVersion "1.9.21"
+#define MyAppVersion "2.0.0"
 #define MyAppPublisher "唯识科技"
 #define MyAppExeName "WeishiFTP.exe"
 #define MyLegacyExeName "WeishiFTP-legacy.exe"
@@ -54,6 +54,8 @@ Name: "firewallftp"; Description: "在 Windows 防火墙放行 TCP 21 与 30000-
 
 [Files]
 Source: "dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; 2.0.0：构建信息与签名状态（管理台「版本与构建」卡片读它，缺失时自动退回运行环境）
+Source: "dist\build_info.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "dist\legacy\{#MyAppExeName}"; DestDir: "{app}"; DestName: "{#MyLegacyExeName}"; Flags: ignoreversion
 Source: "redist\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: IsLegacyOS
 Source: "README.md"; DestDir: "{app}"; Flags: ignoreversion

@@ -37,6 +37,7 @@ from .. import alerts
 from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, limits,
                migrate, mounts, pending, policy, protection, settings_meta, transfers)
 from ..config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
+from .. import buildinfo as _buildinfo_mod
 from ..monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from ..security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
                        effective_perms, generate_totp_secret,
@@ -164,6 +165,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
     app.jinja_env.globals.update(
         APP_NAME=APP_NAME,
         APP_VERSION=APP_VERSION,
+        BUILD_INFO=_build_info(),
         DATA_DIR=str(DATA_DIR),
         csrf_token=_csrf_token,
         now=lambda: datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -497,3 +499,16 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
     for _mod in routes.MODULES:
         _mod.build(app, _ctx)
     return app
+
+
+_BUILD_INFO_CACHE = {}
+
+
+def _build_info():
+    """构建信息只算一次：版本、Python、是否 frozen 在进程生命周期内不会变。"""
+    if not _BUILD_INFO_CACHE:
+        try:
+            _BUILD_INFO_CACHE.update(_buildinfo_mod.info())
+        except Exception:  # noqa: BLE001 - 取不到就不显示，不影响页面
+            return {}
+    return _BUILD_INFO_CACHE

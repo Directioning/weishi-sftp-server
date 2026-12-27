@@ -11,6 +11,7 @@ jobs:
   test:
     # 1.9.21（审查意见 #64）：从「单点 Python 3.8」扩成 Python × Windows 组合矩阵，
     # 覆盖 3.8（最低支持线）/ 3.11（过渡）/ 3.13（最新），以及 windows-2022 与最新镜像。
+    # 2.0.0：基线抬到 3.12（新增该组合），3.8 仍保留以证明老环境可跑。
     # fail-fast: false —— 一条挂了不影响其他组合继续跑，便于一次看清哪些组合真有问题。
     name: Windows ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
@@ -23,6 +24,8 @@ jobs:
             python: "3.8"
           - os: windows-2022
             python: "3.11"
+          - os: windows-2022
+            python: "3.12"
           - os: windows-latest
             python: "3.13"
     env:
@@ -164,3 +167,7 @@ jobs:
       # 1.9.21 新增：发版自动化 / 安装验证 / 性能基线 / CI 矩阵自检
       - name: Release automation, install-verify, benchmark & CI matrix (66)
         run: python tests/test_1921_infra.py
+
+      # 2.0.0 新增：构建信息 build_info.json、代码签名接入（无证书跳过）、管理台版本卡片
+      - name: Build info, signing & version card (2.0.0)
+        run: python tests/test_200_buildinfo.py

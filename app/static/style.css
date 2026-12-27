@@ -1161,3 +1161,20 @@ html[data-theme="dark"] .effect-conn{background:#18294d;color:#9dbaff}
 @media (hover:none){
   .col-resizer{display:none}
 }
+
+/* ---- 2.0.0 管理台改版：统一「网格卡片」与构建信息卡 ---- */
+.grid-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+.grid-cards .stat {
+  border: 1px solid var(--line, rgba(0, 0, 0, .08));
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--card-soft, rgba(0, 0, 0, .015));
+}
+.grid-cards .stat-label { font-size: 12px; opacity: .7; margin-bottom: 4px; }
+.grid-cards .stat-value { font-size: 20px; font-weight: 600; line-height: 1.25; }
+#build-info .card-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+#build-info .card-head h2 { margin: 0; }

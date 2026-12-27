@@ -112,7 +112,8 @@
       </a>
     </nav>
     <div class="sidebar-foot">
-      版本 {{ APP_VERSION }} · 本地管理台<br>
+      版本 {{ APP_VERSION }} · 本地管理台
+      {% if BUILD_INFO and BUILD_INFO.signed %}<span class="badge badge-ok" title="exe 已做代码签名">已签名</span>{% elif BUILD_INFO %}<span class="badge badge-warn" title="未配置代码签名证书；部分机器首次运行会被 SmartScreen 提示一次">未签名</span>{% endif %}<br>
       {{ now() }}
     </div>
   </aside>
