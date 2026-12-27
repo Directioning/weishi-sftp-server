@@ -1,5 +1,5 @@
 {
-  "count": 93,
+  "count": 95,
   "rules": [
     {
       "endpoint": "account_profile",
@@ -102,10 +102,24 @@
       ]
     },
     {
+      "endpoint": "backup_drill",
+      "rule": "/backup/drill",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "endpoint": "backup_page",
       "rule": "/backup",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "endpoint": "backup_plan",
+      "rule": "/backup/plan",
+      "methods": [
+        "POST"
       ]
     },
     {

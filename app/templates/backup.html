@@ -80,6 +80,77 @@
 </section>
 
 <section class="card">
+  <div class="card-head"><h2>跨机迁移检查</h2><span class="badge badge-warn">只读判断</span></div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('backup_plan') }}" enctype="multipart/form-data">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid one">
+        <div class="field">
+          <label for="plan_file">旧机导出的备份文件（.wftpbackup）</label>
+          <input id="plan_file" name="file" type="file" accept=".wftpbackup,.zip" required>
+          <div class="hint">只读检查：包是否完整、账号组目录在本机是否存在、配额是否超出盘余量、密钥是否齐全。不改任何文件。</div>
+        </div>
+      </div>
+      <button class="btn" type="submit">检查能否迁移</button>
+    </form>
+    {% if migration %}
+    <hr>
+    <p class="hint">检查时间 <span class="mono">{{ migration.generated_at }}</span> ·
+      备份生成于 <span class="mono">{{ migration.backup_created_at or '—' }}</span> ·
+      结论 <span class="badge {{ 'badge-on' if migration.ok and not migration.conflicts else ('badge-off' if not migration.ok else 'badge-warn') }}">
+        {{ '可迁移' if (migration.ok and not migration.conflicts) else ('不可迁移' if not migration.ok else '需人工处理') }}</span></p>
+    <table>
+      <tr><th style="width:26%">检查项</th><th style="width:10%">结论</th><th>说明</th></tr>
+      {% for c in migration.checks %}
+      <tr><td>{{ c.item }}</td>
+          <td><span class="badge {{ 'badge-on' if c.status == 'ok' else ('badge-off' if c.status == 'block' else 'badge-warn') }}">
+            {{ c.status }}</span></td>
+          <td>{{ c.detail }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if migration.conflicts %}
+    <p class="hint"><strong>需要人工处理的项：</strong></p>
+    <ul>{% for item in migration.conflicts %}<li>{{ item }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>恢复演练</h2><span class="badge badge-on">不动生产数据</span></div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('backup_drill') }}" enctype="multipart/form-data">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid one">
+        <div class="field">
+          <label for="drill_file">要演练的备份文件（.wftpbackup）</label>
+          <input id="drill_file" name="file" type="file" accept=".wftpbackup,.zip" required>
+          <div class="hint">把包解到临时目录里真的恢复一遍：核对核心表、结构版本、条数、主机密钥可加载与审计链密钥，全部通过才清理临时目录。生产库与生产密钥全程不动。</div>
+        </div>
+      </div>
+      <button class="btn" type="submit">执行恢复演练</button>
+    </form>
+    {% if last_drill %}
+    <hr>
+    <p class="hint">演练时间 <span class="mono">{{ last_drill.drilled_at }}</span> ·
+      结果 <span class="badge {{ 'badge-on' if last_drill.ok else 'badge-off' }}">{{ '通过' if last_drill.ok else '未通过' }}</span> ·
+      备份生成于 <span class="mono">{{ last_drill.backup_created_at or '—' }}</span></p>
+    <table>
+      <tr><th style="width:30%">检查项</th><th style="width:10%">结论</th><th>说明</th></tr>
+      {% for c in last_drill.checks %}
+      <tr><td>{{ c.item }}</td>
+          <td><span class="badge {{ 'badge-on' if c.ok else 'badge-off' }}">{{ '通过' if c.ok else '失败' }}</span></td>
+          <td>{{ c.detail }}</td></tr>
+      {% endfor %}
+    </table>
+    {% if last_drill.kept %}
+    <p class="hint"><strong>临时目录已保留：</strong><span class="mono">{{ last_drill.workdir }}</span>（排查完可手工删）。</p>
+    {% endif %}
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
   <div class="card-head"><h2>最近一次恢复</h2></div>
   <div class="card-body">
     {% if last_restore %}

@@ -183,3 +183,7 @@ jobs:
       # 2.0.3 新增：审计与合规报表（周期口径、统计口径、导出渲染、投递与定时）
       - name: Audit & compliance reports (2.0.3)
         run: python tests/test_203_report.py
+
+      # 2.0.4 新增：备份 / 迁移 / 演练（包内容、校验、迁移检查、临时目录演练）
+      - name: Backup / migration / restore drill (2.0.4)
+        run: python tests/test_204_backup.py

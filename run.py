@@ -6,6 +6,7 @@ import ctypes
 import os
 import subprocess
 import sys
+from pathlib import Path
 import threading
 import time
 import urllib.error
@@ -141,6 +142,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--report-no-pdf", action="store_true", help="只出 Excel / HTML，不尝试 PDF")
     parser.add_argument("--report-deliver", action="store_true",
                         help="生成后按已配置的 SMTP / Webhook 通道投递")
+    parser.add_argument("--backup", default="",
+                        help="生成一份全量备份包到指定路径后退出（2.0.4）")
+    parser.add_argument("--drill", default="",
+                        help="对指定备份包做恢复演练（临时目录真恢复，不动生产数据）")
+    parser.add_argument("--plan", default="",
+                        help="对指定备份包做跨机迁移前检查，打印可迁移结论")
     return parser.parse_args()
 
 
@@ -226,6 +233,56 @@ def main() -> int:
             print("投递：成功" if sent.get("ok") else
                   "投递失败：" + "；".join(sent.get("errors") or [])[:300])
         return 0 if result.get("ok") else 1
+
+    if args.backup:
+        # 2.0.4：命令行出全量备份包，便于计划任务或换机前先跑一次
+        from app import backup as backup_mod
+        from app.database import init_db
+        if not DB_PATH.exists():
+            print("数据库不存在，请先执行 --init-only。")
+            return 1
+        init_db()
+        try:
+            blob, manifest = backup_mod.create_backup()
+        except backup_mod.BackupError as exc:
+            print(f"备份失败：{exc}")
+            return 1
+        target = Path(args.backup)
+        if target.is_dir():
+            target = target / backup_mod.backup_filename()
+        elif target.suffix.lower() != backup_mod.SUFFIX:
+            target = target.with_name(backup_mod.backup_filename())
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(blob)
+        print(f"备份已生成：{target}")
+        print(f"  {len(blob)} 字节 · 程序 {manifest['app_version']} · "
+              f"账号 {manifest['counts']['users']} · 组 {manifest['counts']['groups']} · "
+              f"审计 {manifest['counts']['audit']} 条")
+        print(f"  SHA256：{backup_mod._sha256_bytes(blob)}")
+        return 0
+
+    if args.drill or args.plan:
+        from app import backup as backup_mod
+        source = Path(args.drill or args.plan)
+        if not source.exists():
+            print(f"文件不存在：{source}")
+            return 1
+        blob = source.read_bytes()
+        if args.drill:
+            result = backup_mod.drill_restore(blob)
+            print(f"恢复演练：{'通过' if result['ok'] else '未通过'}")
+            for item in result["checks"]:
+                print(f"  [{'ok' if item['ok'] else '!!'}] {item['item']}：{item['detail']}")
+            if result.get("kept"):
+                print(f"  临时目录已保留：{result.get('workdir')}")
+            return 0 if result["ok"] else 1
+        plan = backup_mod.plan_migration(blob)
+        print(f"迁移前检查：{'可迁移' if plan['ok'] else '不可迁移'}")
+        for item in plan["checks"]:
+            print(f"  [{item['status']}] {item['item']}：{item['detail']}")
+        for item in plan["conflicts"]:
+            print(f"  待处理：{item}")
+        return 0 if plan["ok"] else 1
 
     runtime = Runtime()
     print("=" * 64)

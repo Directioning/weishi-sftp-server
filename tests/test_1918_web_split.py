@@ -137,8 +137,8 @@ def main():
     snap = json.load(io.open(snap_path, encoding="utf-8"))
     expected = {r["endpoint"]: (r["rule"], tuple(r["methods"])) for r in snap["rules"]
                 if r["endpoint"] != "static"}
-    # 1.9.17 基线 86 条；2.0.3 新增 6 条审计报表路由 → 92 条
-    ok("#58 路由总数与基线一致（92）", len(live) == 92 and len(expected) == 92,
+    # 1.9.17 基线 86 条；2.0.3 +6（报表）、2.0.4 +2（迁移检查 / 演练）→ 94 条
+    ok("#58 路由总数与基线一致（94）", len(live) == 94 and len(expected) == 94,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

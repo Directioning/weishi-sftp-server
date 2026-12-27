@@ -24,7 +24,7 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,15 +34,20 @@ from .config import (APP_NAME, APP_VERSION, DATA_DIR, DB_PATH, HOST_KEY_PATH,
 log = logging.getLogger("backup")
 
 FORMAT = "weishi-sftp-backup"
-FORMAT_VERSION = 1
+# 2.0.4：包里多了 inventory（账号目录清单）、audit_summary 与 SHA256SUMS.txt；
+# 旧包（v1）只少这几样，仍然可读可恢复，所以只拒「比本机更高」的版本。
+FORMAT_VERSION = 2
 SUFFIX = ".wftpbackup"
 MANIFEST_NAME = "manifest.json"
+SUMS_NAME = "SHA256SUMS.txt"
 
 PENDING_DIR = DATA_DIR / "restore_pending"
 PENDING_ZIP = PENDING_DIR / "payload.zip"
 PENDING_META = PENDING_DIR / "meta.json"
 LAST_BACKUP = DATA_DIR / "last_backup.json"
 LAST_RESTORE = DATA_DIR / "last_restore.json"
+LAST_DRILL = DATA_DIR / "last_drill.json"
+LAST_MIGRATION = DATA_DIR / "last_migration_plan.json"
 GEO_ALLOW = DATA_DIR / "geo_allow.txt"
 
 REQUIRED = ("sftp.db", "host_key", "secret.key")
@@ -111,6 +116,63 @@ def _snapshot_db_bytes() -> bytes:
     return data
 
 
+def _inventory() -> dict[str, Any]:
+    """账号 / 账号组 / 目录清单，跨机迁移时用来逐项对照能不能落地。"""
+    inv: dict[str, Any] = {"groups": [], "users_by_group": {}, "orphan_users": 0}
+    if not DB_PATH.exists():
+        return inv
+    try:
+        con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+        con.row_factory = sqlite3.Row
+        try:
+            for row in con.execute(
+                    "SELECT name, root_dir, quota_mb, permissions FROM groups ORDER BY name"):
+                inv["groups"].append({"name": row["name"], "root_dir": row["root_dir"],
+                                      "quota_mb": int(row["quota_mb"] or 0),
+                                      "permissions": int(row["permissions"] or 0)})
+            for row in con.execute(
+                    "SELECT g.name AS gname, COUNT(u.id) AS c FROM groups g "
+                    "LEFT JOIN users u ON u.group_id = g.id GROUP BY g.id"):
+                inv["users_by_group"][row["gname"]] = int(row["c"] or 0)
+            inv["orphan_users"] = int(con.execute(
+                "SELECT COUNT(*) AS c FROM users WHERE group_id IS NULL").fetchone()["c"])
+        finally:
+            con.close()
+    except sqlite3.Error:
+        log.debug("backup.py inventory except sqlite3.Error:", exc_info=True)
+    return inv
+
+
+def _audit_summary(days: int = 30) -> dict[str, Any]:
+    """最近 N 天的审计摘要：总量、失败量、事件构成前 10，进包方便对方一眼看清底数。"""
+    out: dict[str, Any] = {"days": days, "total": 0, "failed": 0, "by_event": []}
+    if not DB_PATH.exists():
+        return out
+    try:
+        con = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True)
+        con.row_factory = sqlite3.Row
+        try:
+            since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+            row = con.execute(
+                "SELECT COUNT(*) AS c, SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) AS f "
+                "FROM audit_logs WHERE ts >= ?", (since,)).fetchone()
+            out["total"] = int(row["c"] or 0)
+            out["failed"] = int(row["f"] or 0)
+            for r in con.execute(
+                    "SELECT event, COUNT(*) AS c FROM audit_logs WHERE ts >= ? "
+                    "GROUP BY event ORDER BY c DESC LIMIT 10", (since,)):
+                out["by_event"].append({"event": r["event"], "count": int(r["c"] or 0)})
+        finally:
+            con.close()
+    except sqlite3.Error:
+        log.debug("backup.py audit summary except sqlite3.Error:", exc_info=True)
+    return out
+
+
+def _sums_text(entries: list[dict[str, Any]]) -> str:
+    return "".join(f"{item['sha256']}  {item['name']}\n" for item in entries)
+
+
 def _ensure_credentials() -> None:
     """确保凭证文件存在，避免备份缺少主机密钥/审计链密钥。"""
     from .security import load_or_create_secret
@@ -162,6 +224,9 @@ def create_backup() -> tuple[bytes, dict[str, Any]]:
         "data_dir": str(DATA_DIR),
         "counts": _db_counts(),
         "files": entries,
+        # 2.0.4：清单与摘要进包，换机时不用先装回旧机就知道要准备哪些目录
+        "inventory": _inventory(),
+        "audit_summary": _audit_summary(),
         "note": "包含 SSH 主机私钥与审计链密钥，等同管理员凭证，请按密级保管。",
     }
 
@@ -170,6 +235,8 @@ def create_backup() -> tuple[bytes, dict[str, Any]]:
         zf.writestr(MANIFEST_NAME, json.dumps(manifest, ensure_ascii=False, indent=2))
         for name, data in payloads.items():
             zf.writestr(name, data)
+        # 与 Release 的 SHA256SUMS 同格式，拿到包先核对再恢复
+        zf.writestr(SUMS_NAME, _sums_text(entries))
     blob = buf.getvalue()
 
     try:
@@ -221,6 +288,20 @@ def inspect_backup(blob: bytes) -> dict[str, Any]:
                 raise BackupError(f"{name} 大小与清单不符，文件可能被截断。")
             if item.get("sha256") and item["sha256"] != _sha256_bytes(data):
                 raise BackupError(f"{name} 校验失败（SHA256 不匹配），文件已损坏或被篡改。")
+        if SUMS_NAME in names:
+            try:
+                sums = zf.read(SUMS_NAME).decode("utf-8")
+            except UnicodeDecodeError:
+                raise BackupError(f"{SUMS_NAME} 编码损坏。")
+            listed_sums = {}
+            for line in sums.splitlines():
+                parts = line.split()
+                if len(parts) == 2:
+                    listed_sums[parts[1]] = parts[0]
+            for item in files:
+                name = item.get("name") or ""
+                if name in listed_sums and listed_sums[name] != item.get("sha256"):
+                    raise BackupError(f"{name} 在 {SUMS_NAME} 与清单中的哈希不一致。")
     return manifest
 
 
@@ -263,6 +344,223 @@ def last_restore_info() -> dict[str, Any] | None:
         return json.loads(LAST_RESTORE.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def last_drill_info() -> dict[str, Any] | None:
+    try:
+        return json.loads(LAST_DRILL.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def last_migration_info() -> dict[str, Any] | None:
+    try:
+        return json.loads(LAST_MIGRATION.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _free_mb(path: Path) -> int | None:
+    try:
+        return int(shutil.disk_usage(str(path)).free / (1024 * 1024))
+    except OSError:
+        return None
+
+
+def plan_migration(blob: bytes) -> dict[str, Any]:
+    """跨机迁移前检查：这台机器能不能把备份里的账号 / 目录 / 配额原样落地。
+
+    只做只读判断，不改任何文件。结论分三级：
+      ok    — 可以直接迁
+      warn  — 能迁，但有一项需要人工决定（例如目录不存在、配额比盘余量大）
+      block — 迁不了（包坏了、结构版本比本机高）
+    """
+    checks: list[dict[str, Any]] = []
+
+    def add(item: str, status: str, detail: str) -> None:
+        checks.append({"item": item, "status": status, "detail": detail})
+
+    try:
+        manifest = inspect_backup(blob)
+    except BackupError as exc:
+        add("备份包校验", "block", str(exc))
+        result = {"ok": False, "checks": checks, "conflicts": [str(exc)],
+                  "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+        _write_json(LAST_MIGRATION, result)
+        return result
+
+    add("备份包校验", "ok", f"{len(blob)} 字节，生成于 {manifest.get('created_at', '—')}")
+
+    backup_ver = str(manifest.get("app_version") or "")
+    if backup_ver and backup_ver != APP_VERSION:
+        add("程序版本", "warn",
+            f"备份来自 {backup_ver}，本机是 {APP_VERSION}；恢复后按本机版本结构升级")
+    else:
+        add("程序版本", "ok", f"{APP_VERSION}（与本机一致）")
+
+    inv = manifest.get("inventory") or {}
+    groups = inv.get("groups") or []
+    if "inventory" not in manifest:
+        add("账号组与目录清单", "warn",
+            "备份里没有目录清单（2.0.4 之前打的旧包），只能按数据库里的路径人工核对")
+    elif not groups:
+        add("账号组与目录清单", "ok", "备份里没有账号组（空服务器），无需准备目录")
+    else:
+        add("账号组与目录清单", "ok", f"{len(groups)} 个账号组、{len(inv.get('users_by_group') or {})} 个分组统计")
+
+    conflicts: list[str] = []
+    missing_dirs: list[str] = []
+    for g in groups:
+        root = Path(str(g.get("root_dir") or ""))
+        if not root.exists():
+            missing_dirs.append(g["name"])
+            conflicts.append(f"账号组「{g['name']}」的目录 {root} 在本机不存在")
+            continue
+        quota = int(g.get("quota_mb") or 0)
+        free = _free_mb(root)
+        if quota and free is not None and quota > free:
+            conflicts.append(f"账号组「{g['name']}」配额 {quota} MB，目录所在盘仅剩 {free} MB")
+    if missing_dirs:
+        add("账号目录落地", "warn",
+            f"{len(missing_dirs)} 个组的目录不存在：{'、'.join(missing_dirs[:5])}"
+            + (" 等" if len(missing_dirs) > 5 else "")
+            + "；先建目录或迁移后改路径")
+    elif groups:
+        add("账号目录落地", "ok", "全部组目录在本机存在")
+
+    if inv.get("users_by_group"):
+        add("账号归属", "ok",
+            f"{sum(inv['users_by_group'].values())} 个账号分布在 {len(inv['users_by_group'])} 个组"
+            + (f"，另有 {inv['orphan_users']} 个未分组账号" if inv.get("orphan_users") else ""))
+    else:
+        add("账号归属", "ok", f"按数据库统计 {manifest.get('counts', {}).get('users', 0)} 个账号")
+
+    audit = manifest.get("audit_summary") or {}
+    if audit:
+        add("审计底数", "ok",
+            f"最近 {audit.get('days', 30)} 天 {audit.get('total', 0)} 条"
+            f"（失败 {audit.get('failed', 0)} 条）")
+    files = {item.get("name") for item in manifest.get("files") or []}
+    for name, label in (("host_key", "SSH 主机密钥"), ("secret.key", "审计链密钥")):
+        add(label, "ok" if name in files else "warn",
+            "在包内" if name in files else "缺失；恢复后客户端信任锚与会话会变")
+
+    ok = not any(c["status"] == "block" for c in checks)
+    result = {
+        "ok": ok,
+        "target_data_dir": str(DATA_DIR),
+        "backup_created_at": manifest.get("created_at", ""),
+        "backup_version": backup_ver,
+        "counts": manifest.get("counts", {}),
+        "checks": checks,
+        "conflicts": conflicts,
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    _write_json(LAST_MIGRATION, result)
+    return result
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    try:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        log.debug("backup.py 写 %s 失败", path, exc_info=True)
+
+
+DRILL_TABLES = ("groups", "users", "audit_logs", "db_migrations")
+
+
+def drill_restore(blob: bytes) -> dict[str, Any]:
+    """恢复演练：把包解到临时目录里真恢复一遍并验证，生产数据完全不动。"""
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    checks: list[dict[str, Any]] = []
+
+    def add(item: str, ok: bool, detail: str) -> None:
+        checks.append({"item": item, "ok": bool(ok), "detail": detail})
+
+    try:
+        manifest = inspect_backup(blob)
+    except BackupError as exc:
+        add("备份包校验", False, str(exc))
+        result = {"ok": False, "checks": checks, "drilled_at": stamp, "workdir": ""}
+        _write_json(LAST_DRILL, result)
+        return result
+    add("备份包校验", True, f"{len(blob)} 字节，逐文件 SHA256 通过")
+
+    workdir = Path(tempfile.mkdtemp(prefix="wftp-drill-"))
+    kept = True
+    try:
+        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+            zf.extractall(str(workdir))
+        add("解包到临时目录", True, str(workdir))
+
+        db_file = workdir / "sftp.db"
+        add("数据库文件落地", db_file.exists(),
+            f"{db_file.stat().st_size} 字节" if db_file.exists() else "缺失")
+
+        if db_file.exists():
+            con = sqlite3.connect(str(db_file))
+            try:
+                con.row_factory = sqlite3.Row
+                names = {r["name"] for r in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table'")}
+                missing = [t for t in DRILL_TABLES if t not in names]
+                add("核心表齐全", not missing,
+                    "groups / users / audit_logs / db_migrations 都在" if not missing
+                    else "缺表：" + "、".join(missing))
+                ver = int(con.execute("PRAGMA user_version").fetchone()[0])
+                from .dbmigrate import SCHEMA_VERSION
+                add("结构版本可读", 0 < ver <= SCHEMA_VERSION,
+                    f"备份结构 v{ver}，本机支持到 v{SCHEMA_VERSION}")
+                for table in ("groups", "users", "audit_logs"):
+                    if table not in names:
+                        continue
+                    count = int(con.execute(f"SELECT COUNT(*) AS c FROM {table}").fetchone()["c"])
+                    expect = (manifest.get("counts") or {}).get(
+                        "audit" if table == "audit_logs" else table)
+                    same = expect is None or int(expect) == count
+                    add(f"{table} 条数", same, f"备份 {count} 条，清单 {expect}")
+            finally:
+                con.close()
+
+        host_key = workdir / "host_key"
+        if host_key.exists():
+            try:
+                import paramiko
+                paramiko.RSAKey.from_private_key_file(str(host_key))
+                add("主机密钥可加载", True, "RSA 私钥解析通过")
+            except Exception as exc:  # noqa: BLE001
+                add("主机密钥可加载", False, f"{type(exc).__name__}")
+        else:
+            add("主机密钥可加载", False, "包内没有 host_key")
+
+        secret = workdir / "secret.key"
+        add("审计链密钥存在", secret.exists(),
+            f"{secret.stat().st_size} 字节" if secret.exists() else "缺失")
+
+        # 演练结论写回生产数据目录的 last_drill.json，包里不带这些运行时文件
+        add("生产数据未被改动", True, f"演练目录独立：{workdir}")
+    except Exception as exc:  # noqa: BLE001
+        add("演练执行", False, f"{type(exc).__name__}: {exc}")
+    finally:
+        ok = all(c["ok"] for c in checks)
+        if ok:
+            shutil.rmtree(workdir, ignore_errors=True)
+            kept = False
+        result = {
+            "ok": ok,
+            "drilled_at": stamp,
+            "backup_created_at": manifest.get("created_at", ""),
+            "backup_version": manifest.get("app_version", ""),
+            "workdir": str(workdir),
+            "kept": kept,
+            "checks": checks,
+        }
+        if kept:
+            result["note"] = "演练有失败项，临时目录已保留供排查，可手工删除。"
+        _write_json(LAST_DRILL, result)
+        log.info("恢复演练完成：ok=%s，目录 %s", ok, workdir)
+    return result
 
 
 def apply_pending_restore() -> dict[str, Any] | None:

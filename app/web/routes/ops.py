@@ -139,6 +139,8 @@ def build(app, ctx):
             "backup.html",
             last_backup=backup_mod.last_backup_info(),
             last_restore=backup_mod.last_restore_info(),
+            last_drill=backup_mod.last_drill_info(),
+            migration=backup_mod.last_migration_info(),
             pending=backup_mod.pending_info(),
             db_size=db_file.stat().st_size if db_file.exists() else 0,
             data_dir=str(DATA_DIR),
@@ -211,6 +213,70 @@ def build(app, ctx):
                  detail="已取消待生效的数据恢复")
         flash("已取消待生效的恢复。", "success")
         return redirect(url_for("backup_page"))
+
+
+    def _read_uploaded_backup():
+        """取上传包字节并做尺寸校验，返回 (blob, 错误提示)。"""
+        upload = request.files.get("file")
+        if not upload or not upload.filename:
+            return None, "请选择备份文件。"
+        blob = upload.read()
+        if not blob:
+            return None, "备份文件为空。"
+        if len(blob) > RESTORE_MAX_BYTES:
+            return None, f"备份文件超过 {RESTORE_MAX_BYTES // (1024 * 1024)} MB，无法处理。"
+        return blob, ""
+
+
+    @_route(app, "/backup/plan", methods=["POST"])
+    @login_required
+    def backup_plan():
+        """迁移前检查：这台机器能不能把包里的账号 / 目录 / 配额原样落地。"""
+        denied = _owner_only()
+        if denied:
+            return denied
+        from . import backup as backup_mod
+        blob, err = _read_uploaded_backup()
+        if err:
+            flash(err, "error")
+            return redirect(url_for("backup_page"))
+        plan = backup_mod.plan_migration(blob)
+        blocked = [c for c in plan["checks"] if c["status"] == "block"]
+        db.audit("backup_migration_plan", username=session["admin"], ip=_client_ip(),
+                 detail=(f"迁移前检查：{len(plan['checks'])} 项，冲突 {len(plan['conflicts'])} 条，"
+                         f"{'不可迁移' if blocked else '可迁移'}"), success=not blocked)
+        if blocked:
+            flash("迁移检查未通过：" + "；".join(blocked[0]["detail"].split("；"))[:200], "error")
+        elif plan["conflicts"]:
+            flash(f"可以迁移，但有 {len(plan['conflicts'])} 项需要人工处理，见页面下方清单。", "warn")
+        else:
+            flash("迁移检查通过：账号、目录、配额都能原样落地。", "success")
+        return redirect(url_for("backup_page"))
+
+
+    @_route(app, "/backup/drill", methods=["POST"])
+    @login_required
+    def backup_drill():
+        """恢复演练：解到临时目录真恢复一遍并校验，生产数据不动。"""
+        denied = _owner_only()
+        if denied:
+            return denied
+        from . import backup as backup_mod
+        blob, err = _read_uploaded_backup()
+        if err:
+            flash(err, "error")
+            return redirect(url_for("backup_page"))
+        result = backup_mod.drill_restore(blob)
+        failed = [c for c in result["checks"] if not c["ok"]]
+        db.audit("backup_restore_drill", username=session["admin"], ip=_client_ip(),
+                 detail=(f"恢复演练：{len(result['checks'])} 项检查，失败 {len(failed)} 项，"
+                         f"临时目录 {result.get('workdir', '')}"), success=result["ok"])
+        if result["ok"]:
+            flash("演练通过：备份包可以正常恢复，临时目录已清理。", "success")
+        else:
+            flash("演练未通过：" + "；".join(c["detail"] for c in failed[:2])[:200], "error")
+        return redirect(url_for("backup_page"))
+
 
 
     @_route(app, "/admins")
