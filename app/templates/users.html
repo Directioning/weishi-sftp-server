@@ -56,13 +56,54 @@
   </div>
   <div class="card-body tight">
     {% if users %}
+    <form method="post" action="{{ url_for('users_batch') }}" id="batch-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="q" value="{{ keyword }}">
+      <div class="batch-bar">
+        <label class="check"><input type="checkbox" id="batch-all"> 全选</label>
+        <span class="muted">已选 <b id="batch-count">0</b> 个</span>
+        <select name="action" id="batch-action" style="width:170px">
+          <option value="enable">批量启用</option>
+          <option value="disable">批量禁用（断开在线）</option>
+          <option value="kick">批量强制下线</option>
+          <option value="group">批量改账号组</option>
+          <option value="perm">批量改权限</option>
+          <option value="template">套用权限模板</option>
+        </select>
+        <select name="group_id" style="width:180px">
+          <option value="">（改分组时选）目标账号组</option>
+          {% for g in groups %}
+          <option value="{{ g.id }}">{{ g.name }}</option>
+          {% endfor %}
+        </select>
+        <select name="perm_mode" style="width:150px">
+          <option value="inherit">（改权限）继承组</option>
+          <option value="custom">（改权限）自定义</option>
+        </select>
+        <label class="check"><input type="checkbox" name="full" value="1"> 完全控制</label>
+        <label class="check"><input type="checkbox" name="read" value="1"> 读</label>
+        <label class="check"><input type="checkbox" name="write" value="1"> 写</label>
+        <label class="check"><input type="checkbox" name="delete" value="1"> 删</label>
+        <select name="template_id" style="width:170px">
+          <option value="">（套模板时选）权限模板</option>
+          {% for t in templates %}
+          <option value="{{ t.id }}">{{ t.name }}</option>
+          {% endfor %}
+        </select>
+        <button class="btn btn-sm btn-primary" type="submit"
+                data-confirm="对已勾选的账号执行所选批量操作？">执行</button>
+        <a class="btn btn-ghost btn-sm" href="{{ url_for('templates') }}">管理模板</a>
+      </div>
+    </form>
     <table class="table users-table">
       <thead>
-        <tr><th>账号</th><th>账号组 / 目录</th><th>生效权限</th><th>状态</th><th>有效期 / 限速</th><th>并发 / IP 白名单</th><th>协议</th><th>备份防护</th><th>最近登录</th><th>操作</th></tr>
+        <tr><th class="batch-col"><span class="muted">选</span></th><th>账号</th><th>账号组 / 目录</th><th>生效权限</th><th>状态</th><th>有效期 / 限速</th><th>并发 / IP 白名单</th><th>协议</th><th>备份防护</th><th>最近登录</th><th>操作</th></tr>
       </thead>
       <tbody>
       {% for u in users %}
         <tr>
+          <td class="batch-col"><input type="checkbox" name="user_ids" value="{{ u.id }}"
+                                       form="batch-form" class="batch-user"></td>
           <td>
             <strong class="mono">{{ u.username }}</strong>
             {% if u.note %}<div class="muted">{{ u.note }}</div>{% endif %}
@@ -136,4 +177,21 @@
     <a class="btn btn-ghost btn-sm" href="{{ url_for('users_template') }}">下载导入模板</a>
   </div>
 </section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  var all = document.getElementById('batch-all');
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('.batch-user'));
+  var count = document.getElementById('batch-count');
+  function refresh() {
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    if (count) { count.textContent = n; }
+    if (all) { all.checked = n > 0 && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length; }
+  }
+  if (all) { all.addEventListener('change', function () { boxes.forEach(function (b) { b.checked = all.checked; }); refresh(); }); }
+  boxes.forEach(function (b) { b.addEventListener('change', refresh); });
+  refresh();
+})();
+</script>
 {% endblock %}

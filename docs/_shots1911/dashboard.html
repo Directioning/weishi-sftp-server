@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>总览 · 唯识科技SFTP</title>
+  <script>
+    /* 1.9.10 深色模式：首屏前定主题，避免闪白。默认跟随系统，可在右上角手动切换。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem("weishi-theme") || "auto";
+        var dark = saved === "dark" || (saved === "auto" &&
+          window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+        document.documentElement.setAttribute("data-theme-mode", saved);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/style.css?v=1.9.11">
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.css?v=1.9.11">
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">唯</span>
+      <div>
+        <div class="brand-name">唯识科技SFTP</div>
+        <div class="brand-sub">Enterprise File Transfer</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">管理</div>
+      <a href="/" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+        总览
+      </a>
+      
+      <a href="/groups" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        账号组
+      </a>
+      
+      
+      <a href="/users" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.5c2.8-.3 4.5 1.4 4.5 4"/></svg>
+        账号管理
+      </a>
+      <a href="/users/import" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        批量导入
+      </a>
+      <a href="/templates" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v4H4z"/><path d="M4 13h7v6H4z"/><path d="M13 13h7v6h-7z"/></svg>
+        权限模板
+      </a>
+      
+      <div class="nav-label">系统</div>
+      <a href="/logs" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14a1 1 0 0 1 1 1v15H4V5a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        审计日志
+      </a>
+      <a href="/security/bans" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 5 6v5c0 4.6 3 7.6 7 10 4-2.4 7-5.4 7-10V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>
+        安全封禁
+      </a>
+      
+      <a href="/versions" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+        版本历史
+      </a>
+      <a href="/recycle" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M7 7l1 13h8l1-13"/><path d="M9 7V4h6v3"/></svg>
+        回收站
+      </a>
+      <a href="/settings" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        系统设置
+      </a>
+      
+      
+      <a href="/admins" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><path d="M16 8.5h5M18.5 6v5"/></svg>
+        管理员
+      </a>
+      <a href="/backup" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+        数据备份
+      </a>
+      
+      <a href="/help" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 1 1 4.6 2.6c-.9.6-1.8 1.1-1.8 2.2"/><circle cx="12" cy="17.2" r=".9"/></svg>
+        功能说明
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      版本 1.9.11 · 本地管理台<br>
+      2026-12-27 08:30
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb"><span class="crumb-root">管理台</span><span class="crumb-sep">/</span><strong>总览</strong></div>
+      <div class="topbar-right">
+        <span class="status-pill on" title="0.0.0.0:2222" data-server-status>
+          <span class="dot"></span>
+          <span data-status-label>运行中</span>
+        </span>
+        <div class="user-chip">
+          <span class="avatar">A</span>
+          <span class="user-meta"><b>admin</b><small>admin</small></span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="theme-toggle" id="themeToggle" title="在浅色 / 深色之间切换（跟随系统设置可选）" aria-label="切换主题">
+            <span id="themeIcon">◐</span><span id="themeLabel">主题</span>
+          </button>
+          <a class="btn btn-ghost btn-sm" href="/account/profile">管理员身份</a>
+          <a class="btn btn-ghost btn-sm" href="/account/totp">双因素</a>
+          <a class="btn btn-ghost btn-sm" href="/account/password">修改密码</a>
+          <form method="post" action="/logout" class="inline-form">
+            <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+            <button class="btn btn-ghost btn-sm" type="submit">退出</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <div class="content">
+      
+        
+      
+      
+<div class="page-head">
+  <div>
+    <h1>服务总览</h1>
+    <div class="sub">账号组的目录隔离、账号权限与实时审计一屏掌握。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/users/import">批量导入账号</a>
+    <a class="btn btn-primary" href="/users/new">新建账号</a>
+  </div>
+</div>
+
+
+
+
+
+<div class="hero">
+  <section class="server-card">
+    <div class="server-top">
+      <div>
+        <div class="server-title">SFTP 服务状态</div>
+        <div class="server-port">2222<small>0.0.0.0</small></div>
+      </div>
+      <span class="status-pill on" data-server-status>
+        <span class="dot"></span><span data-status-label>运行中</span>
+      </span>
+    </div>
+    <div class="server-meta">
+      <div>在线会话<b data-online-sessions>3</b></div>
+      <div>启动时间<b>—</b></div>
+      <div>运行时长<b id="server-uptime" data-uptime-seconds="0" data-running="1">0天 00:00:00</b></div>
+      <div>今日登录<b>0</b></div>
+    </div>
+    <div class="fingerprint">主机指纹 SHA256:9fK2...dQ4</div>
+    <div class="server-actions">
+      
+        <form method="post" action="/server/restart" class="inline-form">
+          <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+          <button class="btn btn-sm" type="submit">重启服务</button>
+        </form>
+        <form method="post" action="/server/stop" class="inline-form" data-confirm="停止后所有在线传输会中断，确定停止 SFTP 服务？">
+          <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+          <button class="btn btn-sm" type="submit">停止服务</button>
+        </form>
+      
+      <a class="btn btn-sm" href="/settings">服务设置</a>
+    </div>
+
+    <div class="svc-sep"></div>
+
+    <div class="server-top">
+      <div>
+        <div class="server-title">FTP / FTPS 服务状态</div>
+        <div class="server-port">21<small></small></div>
+      </div>
+      <span class="status-pill on">
+        <span class="dot"></span>运行中
+      </span>
+    </div>
+    <div class="server-meta">
+      <div>在线连接<b>1</b></div>
+      <div>运行时长<b>0天 00:00:00</b></div>
+      <div>被动端口<b></b></div>
+      <div>加密方式<b>仅 FTPS</b></div>
+    </div>
+    <div class="fingerprint">证书指纹 — · 账号需在「账号管理」勾选 FTP 才可登录</div>
+    
+    <div class="server-actions">
+      
+        <form method="post" action="/server/ftp/restart" class="inline-form">
+          <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+          <button class="btn btn-sm" type="submit">重启 FTP</button>
+        </form>
+        <form method="post" action="/server/ftp/stop" class="inline-form" data-confirm="停止后所有 FTP 传输会中断，确定停止 FTP 服务？">
+          <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+          <button class="btn btn-sm" type="submit">停止 FTP</button>
+        </form>
+      
+      <a class="btn btn-sm" href="/settings#ftp">FTP 设置</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>安全防护</h2><span class="badge badge-on">已启用</span></div>
+    <div class="card-body">
+      <div class="sec-list">
+        <div class="sec-item"><span class="sec-tick">✓</span><span>目录隔离：每个账号组锁定独立根目录，禁止路径穿越与符号链接逃逸</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>防暴破：单连接 3 次尝试，失败自动封禁 IP</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>IP 白名单：可按账号限制来源网段</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>审计留痕：登录、上传、下载、删除、拒绝访问全部记录</span></div>
+        <div class="sec-item"><span class="sec-tick">✓</span><span>当前封禁 IP 0 个，锁定账号 0 个</span></div>
+      </div>
+    </div>
+    <div class="card-foot">
+      <span class="hint">密码输错导致被封，可在列表里立即解除</span>
+      <a class="btn btn-ghost btn-sm" href="/security/bans">查看封禁列表</a>
+    </div>
+  </section>
+</div>
+
+<div class="stat-grid">
+  <div class="stat"><div class="label">账号组</div><div class="value">2</div><div class="hint">独立目录与默认权限</div></div>
+  <div class="stat green"><div class="label">账号总数</div><div class="value">5</div><div class="hint">启用 5 个</div></div>
+  <div class="stat amber"><div class="label">近 24 小时上传</div><div class="value">1</div><div class="hint">成功写入记录</div></div>
+  <div class="stat red"><div class="label">近 24 小时失败登录</div><div class="value">0</div><div class="hint">含密码错误与封禁</div></div>
+</div>
+
+<div class="live-grid">
+  <section class="card resource-card">
+    <div class="card-head">
+      <h2>服务器资源</h2>
+      <span class="live-chip"><span class="live-dot"></span>实时</span>
+    </div>
+    <div class="card-body">
+      <div class="res-item">
+        <div class="res-head"><span>CPU 使用率</span><b id="cpuPercent">0.0%</b></div>
+        <div class="res-bar"><i id="cpuBar" style="width:0.0%"></i></div>
+        <div class="res-sub"><span>16 个逻辑核心</span><span id="cpuHint">系统整体占用</span></div>
+      </div>
+      <div class="res-item">
+        <div class="res-head"><span>内存使用率</span><b id="memPercent">41.0%</b></div>
+        <div class="res-bar mem"><i id="memBar" style="width:41.0%"></i></div>
+        <div class="res-sub"><span id="memText">已用 13.3 GB / 共 31.7 GB</span><span id="memFree">可用 18.4 GB</span></div>
+      </div>
+      <div class="res-foot">每 2 秒自动刷新 · 最近更新 <b id="systemUpdated">08:30:03</b></div>
+    </div>
+  </section>
+
+  <section class="card drive-snapshot">
+    <div class="card-head">
+      <h2>磁盘容量</h2>
+      <span class="hint">剩余低于 10 GB 标红</span>
+    </div>
+    <div class="card-body">
+      
+        
+        <div class="drive-item">
+          <div class="drive-line">
+            <b>C:</b>
+            <span class="disk-space ok"><span class="disk-dot"></span>剩余 28.3 GB</span>
+          </div>
+          <div class="drive-track "><i style="width:85.9%"></i></div>
+          <div class="drive-sub">已用 172 GB / 共 200 GB · 可用 14.1%</div>
+        </div>
+        
+        <div class="drive-item">
+          <div class="drive-line">
+            <b>D:</b>
+            <span class="disk-space ok"><span class="disk-dot"></span>剩余 68.9 GB</span>
+          </div>
+          <div class="drive-track "><i style="width:73.6%"></i></div>
+          <div class="drive-sub">已用 192 GB / 共 261 GB · 可用 26.4%</div>
+        </div>
+        
+      
+    </div>
+  </section>
+</div>
+
+<section class="card db-health-card" data-db-health>
+  <div class="card-head">
+    <h2>数据库与告警</h2>
+    <span class="hint">WAL 超过 64 MB 或空闲页超过 25% 会在这里提示</span>
+  </div>
+  <div class="card-body">
+    <div class="kv-grid">
+      <div class="kv">
+        <span class="kv-label">数据库文件</span>
+        <b>0.1 MB</b>
+        <span class="kv-sub">page_size 4096 B · 31 页</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">WAL 日志</span>
+        <b class="">0.0 MB</b>
+        <span class="kv-sub">检查点后会自动截断</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">空闲页占比</span>
+        <b class="">0.0%</b>
+        <span class="kv-sub">0 个空闲页</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">完整性检查</span>
+        
+          <b>尚未检查</b>
+        
+        <span class="kv-sub">后台维护任务「数据库检查」每天执行</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">告警队列</span>
+        <b>0 / 200</b>
+        <span class="kv-sub">已发 0 · 合并 0 · 丢弃 0</span>
+      </div>
+      <div class="kv">
+        <span class="kv-label">告警失败</span>
+        <b class="">0</b>
+        <span class="kv-sub">每条自动重试 2 次</span>
+      </div>
+    </div>
+    
+    
+  </div>
+</section>
+
+<section class="card storage-card">
+  <div class="card-head storage-head">
+    <div class="storage-title">
+      <h2>存储增量</h2>
+      <span class="hint">按盘符统计已用空间的净增量，单位 MB</span>
+    </div>
+    <div class="range-tabs" id="storageRange">
+      <button type="button" class="range-tab active" data-range="day">每天</button>
+      <button type="button" class="range-tab" data-range="week">每周</button>
+      <button type="button" class="range-tab" data-range="month">每月</button>
+      <button type="button" class="range-tab" data-range="year">全年</button>
+    </div>
+  </div>
+  <div class="card-body storage-body">
+    <div class="storage-toolbar">
+      <div class="drive-tabs" id="storageDriveTabs">
+        
+        <button type="button" class="drive-tab active" data-drive="C:">C:</button>
+        
+        <button type="button" class="drive-tab" data-drive="D:">D:</button>
+        
+      </div>
+      <div class="storage-total" id="storageTotal">正在读取…</div>
+    </div>
+    <div class="chart-shell" id="storageChartShell" aria-live="polite">
+      <div class="chart-empty" id="storageChartEmpty">正在读取历史数据…</div>
+      <div class="chart" id="storageChart" hidden></div>
+    </div>
+    <div class="chart-note" id="storageNote"></div>
+  </div>
+  <div class="card-foot">
+    <span class="hint">每 15 分钟采样一次，历史最多保留 400 天；升级前的时间段无法补录。</span>
+    <span class="hint" id="storageUpdated">—</span>
+  </div>
+</section>
+
+<section class="card" id="transfers-card">
+  <div class="card-head">
+    <h2>实时传输</h2>
+    <span class="hint" id="transfer-summary">
+      上传 1836.5 MB/s · 下载 54.2 MB/s
+      · 3 个进行中
+    </span>
+  </div>
+  <div class="card-body tight">
+    
+    <div class="alert alert-warn" style="margin:10px 14px">
+      账号有效期提醒：
+      
+        <b class="mono">cust_hongguo</b> 2026-12-29（剩 1 天）；
+      
+        <b class="mono">tmp122601</b> 已到期
+      
+      —— 到期后无法登录，下一次维护会自动禁用。
+    </div>
+    
+    <table class="table" id="transfer-table">
+      <thead>
+        <tr><th style="width:150px">账号 / 来源</th><th style="width:70px">协议</th>
+            <th>文件</th><th style="width:180px">进度</th><th style="width:150px">速度</th>
+            <th style="width:130px">预计剩余</th></tr>
+      </thead>
+      <tbody>
+      
+        <tr>
+          <td class="mono">finance_li<div class="muted">192.168.1.47</div></td>
+          <td><span class="badge badge-read">SFTP</span>
+              <div class="muted">上传</div></td>
+          <td class="mono path" title="\财务共享\2026\凭证目录.zip">\财务共享\2026\凭证目录.zip</td>
+          <td>
+            10.0 MB / 12.0 MB（83.3%）
+            <div class="progress"><span style="width:83.3%"></span></div>
+          </td>
+          <td class="mono">24.6 MB/s
+              <div class="muted">限速 2048 KB/s</div></td>
+          <td class="mono">约 1 秒<div class="muted">已用 0 秒</div></td>
+        </tr>
+      
+        <tr>
+          <td class="mono">backup_sync<div class="muted">192.168.1.60</div></td>
+          <td><span class="badge badge-read">FTP</span>
+              <div class="muted">上传</div></td>
+          <td class="mono path" title="\每日增量\db_20261226.bak">\每日增量\db_20261226.bak</td>
+          <td>
+            736.0 MB / 2.00 GB（35.9%）
+            <div class="progress"><span style="width:35.9%"></span></div>
+          </td>
+          <td class="mono">1811.9 MB/s</td>
+          <td class="mono">约 1 秒<div class="muted">已用 0 秒</div></td>
+        </tr>
+      
+        <tr>
+          <td class="mono">cust_hongguo<div class="muted">192.168.1.52</div></td>
+          <td><span class="badge badge-read">SFTP</span>
+              <div class="muted">下载</div></td>
+          <td class="mono path" title="\财务共享\2026\11月对账单.xlsx">\财务共享\2026\11月对账单.xlsx</td>
+          <td>
+            22.0 MB / 48.0 MB（45.8%）
+            <div class="progress"><span style="width:45.8%"></span></div>
+          </td>
+          <td class="mono">54.2 MB/s
+              <div class="muted">限速 4096 KB/s</div></td>
+          <td class="mono">约 1 秒<div class="muted">已用 0 秒</div></td>
+        </tr>
+      
+      
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" id="maintenance-card">
+  <div class="card-head">
+    <h2>后台维护</h2>
+    <span class="badge badge-on">
+      运行中
+    </span>
+  </div>
+  <div class="card-body tight">
+    
+    <div class="hint" style="padding:10px 14px">
+      上次执行 <b>2026-12-26 23:00:04</b>
+      · 下次约 <b>2026-12-27 00:00:04</b>
+      · 自动备份最近文件：
+      
+        <span class="mono">WeishiFTP-backup-20261226-030005.wftpbackup</span>（2026-12-26 03:00:05）
+      
+      <br>磁盘保护阈值 <b>2048</b> MB；目录 <span class="mono">C:\ProgramData\WeishiFTP\backups</span>。
+    </div>
+    <table class="table">
+      <thead><tr><th style="width:170px">任务</th><th style="width:160px">上次运行</th><th>结果</th></tr></thead>
+      <tbody>
+      
+        <tr>
+          <td class="mono">purge_recycle</td>
+          <td class="mono nowrap">2026-12-26 23:00:04</td>
+          <td class="muted">
+            清理 2 个过期文件
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="mono">prune_logs</td>
+          <td class="mono nowrap">2026-12-26 23:00:04</td>
+          <td class="muted">
+            清理 0 条超过 90 天的日志
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="mono">auto_backup</td>
+          <td class="mono nowrap">2026-12-26 03:00:07</td>
+          <td class="muted">
+            已备份 WeishiFTP-backup-20261226-030005.wftpbackup（1,842,113 字节）
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="mono">expire_accounts</td>
+          <td class="mono nowrap">2026-12-26 23:00:04</td>
+          <td class="muted">
+            禁用 1 个到期账号（tmp122601）
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="mono">check_disk</td>
+          <td class="mono nowrap">2026-12-26 23:00:04</td>
+          <td class="muted">
+            磁盘空间正常
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="mono">recover_audit</td>
+          <td class="mono nowrap">2026-12-26 23:00:04</td>
+          <td class="muted">
+            无需回读
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="mono">db_integrity</td>
+          <td class="mono nowrap">2026-12-27 03:00:11</td>
+          <td class="muted">
+            数据库完整性检查通过，WAL 已检查点
+          </td>
+        </tr>
+      
+      </tbody>
+    </table>
+    
+  </div>
+</section>
+
+<div class="split">
+  <section class="card">
+    <div class="card-head">
+      <h2>最近审计事件</h2>
+      <a class="btn btn-ghost btn-sm" href="/logs">查看全部</a>
+    </div>
+    <div class="card-body tight">
+      
+      <table class="table">
+        <thead><tr><th>时间</th><th>事件</th><th>账号</th><th>来源 IP</th><th>结果</th></tr></thead>
+        <tbody>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:04</td>
+            <td>管理台登录</td>
+            <td>admin</td>
+            <td class="mono">127.0.0.1</td>
+            <td><span class="badge badge-on">成功</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>settings</td>
+            <td>admin</td>
+            <td class="mono">127.0.0.1</td>
+            <td><span class="badge badge-on">成功</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>删除文件</td>
+            <td>finance_li</td>
+            <td class="mono">192.168.1.52</td>
+            <td><span class="badge badge-on">成功</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>ban_add</td>
+            <td>—</td>
+            <td class="mono">185.220.101.9</td>
+            <td><span class="badge badge-on">成功</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>auth_fail</td>
+            <td>—</td>
+            <td class="mono">185.220.101.9</td>
+            <td><span class="badge badge-delete">失败</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>上传</td>
+            <td>backup_sync</td>
+            <td class="mono">192.168.1.60</td>
+            <td><span class="badge badge-on">成功</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>地域拒绝</td>
+            <td>—</td>
+            <td class="mono">45.148.10.71</td>
+            <td><span class="badge badge-delete">失败</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>地域拒绝</td>
+            <td>—</td>
+            <td class="mono">103.94.108.14</td>
+            <td><span class="badge badge-delete">失败</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>ftp_conn</td>
+            <td>—</td>
+            <td class="mono">45.148.10.71</td>
+            <td><span class="badge badge-on">成功</span></td>
+          </tr>
+        
+          <tr>
+            <td class="mono nowrap">2026-12-27 08:30:03</td>
+            <td>ftp_conn</td>
+            <td>—</td>
+            <td class="mono">45.148.10.71</td>
+            <td><span class="badge badge-on">成功</span></td>
+          </tr>
+        
+        </tbody>
+      </table>
+      
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>在线会话</h2>
+      <span class="badge badge-read"><span id="session-count" data-online-sessions>3</span> 个连接</span>
+    </div>
+    <div class="card-body">
+      
+        <div class="empty"><strong>当前没有在线连接</strong>客户端连接后会显示账号、来源 IP 与空闲时长。</div>
+      
+    </div>
+    <div class="card-foot">
+      <span class="hint">单账号并发上限 3</span>
+      <a class="btn btn-ghost btn-sm" href="/users">管理账号</a>
+    </div>
+  </section>
+</div>
+
+    </div>
+    <footer>唯识科技SFTP · 仅限授权用户访问 · 所有文件操作均记录审计日志</footer>
+  </main>
+</div>
+
+
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/dashboard-live.js?v=1.9.11"></script>
+<script>
+// 1.9.7：实时传输每 2 秒刷新一次，只重画表体，不整页刷新
+(function () {
+  var body = document.querySelector('#transfer-table tbody');
+  var summary = document.getElementById('transfer-summary');
+  if (!body || !summary) { return; }
+  function esc(text) {
+    return String(text == null ? '' : text).replace(/[&<>"]/g, function (c) {
+      return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c];
+    });
+  }
+  function row(t) {
+    var pct = t.percent || 3;
+    var size = esc(t.done_text) + (t.total ? ' / ' + esc(t.total_text) + '（' + t.percent + '%）' : '');
+    return '<tr>' +
+      '<td class="mono">' + esc(t.username) + '<div class="muted">' + esc(t.ip) + '</div></td>' +
+      '<td><span class="badge badge-read">' + esc(t.protocol) + '</span><div class="muted">' +
+        (t.direction === 'upload' ? '上传' : '下载') + '</div></td>' +
+      '<td class="mono path" title="' + esc(t.path) + '">' + esc(t.path) + '</td>' +
+      '<td>' + size + '<div class="progress"><span style="width:' + pct + '%"></span></div></td>' +
+      '<td class="mono">' + esc(t.speed_text) +
+        (t.limit_kbps ? '<div class="muted">限速 ' + t.limit_kbps + ' KB/s</div>' : '') + '</td>' +
+      '<td class="mono">' + esc(t.eta_text) + '<div class="muted">已用 ' + esc(t.elapsed_text) + '</div></td>' +
+      '</tr>';
+  }
+  function empty() {
+    return '<tr><td colspan="6" class="muted" style="text-align:center;padding:18px">' +
+      '当前没有进行中的传输。客户端上传或下载时会在这里显示文件名、进度、速度与预计剩余时间。</td></tr>';
+  }
+  function refresh() {
+    fetch('/api/transfers', {headers: {'X-Requested-With': 'fetch'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data) { return; }
+        summary.textContent = '上传 ' + data.summary.upload_text + ' · 下载 ' +
+          data.summary.download_text + ' · ' + data.summary.count + ' 个进行中';
+        body.innerHTML = data.items.length ? data.items.map(row).join('') : empty();
+      })
+      .catch(function () {});
+  }
+  setInterval(refresh, 2000);
+})();
+</script>
+
+
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/app.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/theme.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.js?v=1.9.11"></script>
+</body>
+</html>

@@ -5,20 +5,20 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.9-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.11-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-836%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-889%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.9-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.11-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（43 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.9.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（46 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.11.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -88,6 +88,7 @@
 - **用户管理、限速与实时传输**（1.9.7）：账号可设有效期，到期后无法登录并由后台维护自动禁用、写审计；账号页可一键生成 1 / 7 / 30 / 90 天临时账号，用户名密码自动生成、只显示一次；上传与下载可分别限速（KB/s），SFTP 与 FTP 都按块节流；总览新增「实时传输」卡片，按 2 秒轮询显示正在传输的文件、进度、速度、预计剩余与限速值
 - **版本历史、配额预留与 SHA-256**（1.9.9）：覆盖前的旧版本快照登记进数据库，管理台新增「版本历史」页，按账号组与路径筛选，可下载、恢复（恢复前先把当前内容再存一份）、单条清理，超出保留份数的旧快照连同登记行一起清掉；上传过程中的已写字节计入配额预留，SFTP 与 FTP 同一判定，两个大文件并发上传不再一起把配额写爆；版本历史页内置 SHA-256 校验，选账号组 + 相对路径即可与服务端对账，超 4 GB 或读失败显示「未计算」；对应 1.9.3 审查意见 #34 / #20 / #36
 - **运行监控与深色模式**（1.9.10）：总览新增「数据库与告警」卡，直接看数据库文件与 WAL 大小、空闲页占比、最近一次完整性检查、告警队列深度与失败次数；WAL 超 64 MB 或空闲页超 25% 会在卡上提示并建议截断检查点；后台维护新增每日 `quick_check`，异常写进维护日志；告警出口固定 200 条上限、重复合并、失败重试 2 次；管理台支持跟随系统 / 浅色 / 深色三态切换，刷新不闪白
+- **账号批量操作与权限模板**（1.9.11）：账号列表支持勾选后批量启用、禁用、强制下线、改分组、改权限，一次提交逐账号执行并给出失败名单（批量禁用会顺带断开在线会话，不做批量删除）；新增「权限模板」页，把权限模式、权限位、防护开关、协议开关、并发与上下行限速存成可复用模板，也能从现有账号直接复制一个；套用是拷贝应用不是活绑定，之后改模板不会回头改在用账号；不可生效的字段（如模板要求仅公钥登录但账号没配公钥）会跳过并在页面提示；对应 1.9.3 审查意见 #27 / #28
 - **审计与配额可靠性**（1.9.8）：写库失败的审计事件现在会在启动时按事件唯一标识回读入库，重复启动不会重复入库；补写改成「提交成功才算成功」，事务失败不再丢事件；应急落盘失败单独计数、不再虚报已保存，轮转保留 5 代；配额判定改为三态（已超额 / 统计中 / 完成），扫描未完成时不再一律放行，SFTP 与 FTP 结论一致；版本快照按创建时间保留，同组内前缀相同的文件名各自留档
 - **审计可靠写入**（1.9.4）：写库失败不再静默——总览红条显示失败次数、待补写条数与队列积压，同时落盘 `audit_fail.log`，库恢复后自动按顺序补写；后台队列有上限（5000 条），溢出转落盘而不是无限吃内存；关停时先停连接、再清队列，没写完的落盘并计数
 - 日志按天保留、gzip 归档、CSV 导出（含公式注入清洗）
@@ -166,7 +167,7 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.9.exe`，右键以管理员身份运行
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.11.exe`，右键以管理员身份运行
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**

@@ -155,8 +155,30 @@ CREATE TABLE IF NOT EXISTS version_snapshots (
     created_at  TEXT    NOT NULL
 );
 
+-- 1.9.11：账号权限模板。模板是“拷贝应用”，不和学习账号保持联动，
+-- 避免改模板时把一批在用的账号悄悄改掉。
+CREATE TABLE IF NOT EXISTS perm_templates (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL UNIQUE,
+    perm_mode       TEXT    NOT NULL DEFAULT 'inherit',
+    permissions     INTEGER NOT NULL DEFAULT 0,
+    deny_delete     INTEGER NOT NULL DEFAULT 0,
+    deny_rename     INTEGER NOT NULL DEFAULT 0,
+    deny_overwrite  INTEGER NOT NULL DEFAULT 0,
+    pubkey_only     INTEGER NOT NULL DEFAULT 0,
+    allow_sftp      INTEGER NOT NULL DEFAULT 1,
+    allow_ftp       INTEGER NOT NULL DEFAULT 0,
+    max_sessions    INTEGER NOT NULL DEFAULT 0,
+    upload_kbps     INTEGER NOT NULL DEFAULT 0,
+    download_kbps   INTEGER NOT NULL DEFAULT 0,
+    note            TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL,
+    updated_at      TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_version_path ON version_snapshots(group_id, vpath, id DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_perm_template_name ON perm_templates(name);
 -- 1.9.8：每条审计事件带唯一标识，补写与重启回读都按它去重，避免重复入库
 CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid
     ON audit_logs(event_uid) WHERE event_uid <> '';
@@ -501,6 +523,68 @@ def delete_user(user_id: int) -> None:
 def touch_login(username: str) -> None:
     with connect() as con:
         con.execute("UPDATE users SET last_login=? WHERE username=?", (now_str(), username))
+
+
+# ---------------------------------------------------------------- 1.9.11 权限模板
+# 模板只保存“权限与策略”这一组字段，账号名、密码、组、公钥、备注不在其中：
+# 应用模板不会把账号挪组，也不会覆盖已配置的公钥。
+TEMPLATE_FIELDS = ("perm_mode", "permissions", "deny_delete", "deny_rename",
+                   "deny_overwrite", "pubkey_only", "allow_sftp", "allow_ftp",
+                   "max_sessions", "upload_kbps", "download_kbps")
+
+
+def save_perm_template(name: str, template_id: int = 0, **fields: Any) -> int:
+    """按名称 upsert 模板；template_id>0 时按 ID 更新（名称冲突则报错由调用方处理）。"""
+    name = str(name or "").strip()
+    if not name:
+        raise ValueError("模板名称不能为空")
+    data = {k: fields[k] for k in TEMPLATE_FIELDS if k in fields}
+    stamp = now_str()
+    with connect() as con:
+        if template_id:
+            sets = ", ".join(f"{k}=?" for k in data)
+            if sets:
+                con.execute(f"UPDATE perm_templates SET {sets}, updated_at=? WHERE id=?",
+                            (*data.values(), stamp, template_id))
+            else:
+                con.execute("UPDATE perm_templates SET name=?, updated_at=? WHERE id=?",
+                            (name, stamp, template_id))
+            return int(template_id)
+        cols = ["name", *data.keys(), "created_at", "updated_at"]
+        marks = ",".join("?" * len(cols))
+        cur = con.execute(f"INSERT INTO perm_templates({','.join(cols)}) VALUES({marks})",
+                          (name, *data.values(), stamp, stamp))
+        return int(cur.lastrowid)
+
+
+def list_perm_templates() -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute("SELECT * FROM perm_templates ORDER BY name").fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_perm_template(template_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM perm_templates WHERE id=?", (template_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_perm_template_by_name(name: str) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM perm_templates WHERE name=?", (name,)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_perm_template(template_id: int) -> bool:
+    with connect() as con:
+        cur = con.execute("DELETE FROM perm_templates WHERE id=?", (template_id,))
+        return cur.rowcount > 0
+
+
+def template_payload(template: dict[str, Any]) -> dict[str, Any]:
+    """把模板行转成 update_user 能直接吃的字段（剔除 id / name / 时间戳）。"""
+    return {k: template[k] for k in TEMPLATE_FIELDS if k in template}
+
 
 
 # ---------------------------------------------------------------- 日志

@@ -113,6 +113,9 @@ jobs:
       # 1.9.10 新增：数据库 / WAL 健康、告警出口上限与重试、深色模式
       - name: DB health / alert queue / dark mode (37)
         run: python tests/test_1910_health.py
+      # 1.9.11 新增：账号批量操作、权限模板
+      - name: Batch account ops / permission templates (53)
+        run: python tests/test_1911_batch.py
 
   # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
   compat313:
@@ -137,6 +140,7 @@ jobs:
           python -c "import app.web, app.sftp_server, app.ftp_server, app.alerts; print('imports ok')"
           python tests/test_169_features.py
           python tests/test_1910_health.py
+          python tests/test_1911_batch.py
           python tests/test_197_users.py
           python tests/test_199_versions.py
           python tests/test_admin_backup.py

@@ -48,6 +48,18 @@ db.create_user("cust_hongguo", hash_password("DemoPass123"), g1, "inherit", 1, 1
 db.create_user("tmp122601", hash_password("DemoPass123"), g2, "inherit", 2, 1, "", 1,
                "7 天临时账号", expires_at=_expired)
 
+# 1.9.11：演示权限模板（截图与说明书用，字段与真实模板一致）
+db.save_perm_template("只读下载", perm_mode="custom", permissions=1,
+                      deny_delete=1, deny_rename=1, deny_overwrite=1,
+                      pubkey_only=0, allow_sftp=1, allow_ftp=1,
+                      max_sessions=2, upload_kbps=0, download_kbps=4096,
+                      note="外包对账单下发：只能读与下载，禁删禁改，下行 4 MB/s")
+db.save_perm_template("仅上传归档", perm_mode="custom", permissions=1,
+                      deny_delete=1, deny_rename=1, deny_overwrite=1,
+                      pubkey_only=0, allow_sftp=1, allow_ftp=0,
+                      max_sessions=1, upload_kbps=2048, download_kbps=0,
+                      note="服务端归档：只开 SFTP，上行限 1 MB/s，不允许覆盖同名文件")
+
 for ev, user, ip, path, detail in [
     ("login_ok", "finance_li", "192.168.1.52", "", "SFTP 登录成功"),
     ("ftp_conn", "", "45.148.10.71", "", "FTP 连接建立"),
@@ -210,7 +222,7 @@ transfers.update(t2, 96 * 1024 * 1024)
 transfers.update(t3, 1024 * 1024)
 
 for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "settings"),
-                   ("/logs", "logs"), ("/users", "users"),
+                   ("/logs", "logs"), ("/users", "users"), ("/templates", "templates"),
                    ("/backup", "backup"), ("/admins", "admins")]:
     grab(path, name)
 

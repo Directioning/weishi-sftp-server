@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>审计日志 · 唯识科技SFTP</title>
+  <script>
+    /* 1.9.10 深色模式：首屏前定主题，避免闪白。默认跟随系统，可在右上角手动切换。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem("weishi-theme") || "auto";
+        var dark = saved === "dark" || (saved === "auto" &&
+          window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+        document.documentElement.setAttribute("data-theme-mode", saved);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/style.css?v=1.9.11">
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.css?v=1.9.11">
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">唯</span>
+      <div>
+        <div class="brand-name">唯识科技SFTP</div>
+        <div class="brand-sub">Enterprise File Transfer</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">管理</div>
+      <a href="/" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+        总览
+      </a>
+      
+      <a href="/groups" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        账号组
+      </a>
+      
+      
+      <a href="/users" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.5c2.8-.3 4.5 1.4 4.5 4"/></svg>
+        账号管理
+      </a>
+      <a href="/users/import" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        批量导入
+      </a>
+      <a href="/templates" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v4H4z"/><path d="M4 13h7v6H4z"/><path d="M13 13h7v6h-7z"/></svg>
+        权限模板
+      </a>
+      
+      <div class="nav-label">系统</div>
+      <a href="/logs" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14a1 1 0 0 1 1 1v15H4V5a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        审计日志
+      </a>
+      <a href="/security/bans" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 5 6v5c0 4.6 3 7.6 7 10 4-2.4 7-5.4 7-10V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>
+        安全封禁
+      </a>
+      
+      <a href="/versions" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+        版本历史
+      </a>
+      <a href="/recycle" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M7 7l1 13h8l1-13"/><path d="M9 7V4h6v3"/></svg>
+        回收站
+      </a>
+      <a href="/settings" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        系统设置
+      </a>
+      
+      
+      <a href="/admins" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><path d="M16 8.5h5M18.5 6v5"/></svg>
+        管理员
+      </a>
+      <a href="/backup" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+        数据备份
+      </a>
+      
+      <a href="/help" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 1 1 4.6 2.6c-.9.6-1.8 1.1-1.8 2.2"/><circle cx="12" cy="17.2" r=".9"/></svg>
+        功能说明
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      版本 1.9.11 · 本地管理台<br>
+      2026-12-27 08:30
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb"><span class="crumb-root">管理台</span><span class="crumb-sep">/</span><strong>审计日志</strong></div>
+      <div class="topbar-right">
+        <span class="status-pill on" title="0.0.0.0:2222" data-server-status>
+          <span class="dot"></span>
+          <span data-status-label>运行中</span>
+        </span>
+        <div class="user-chip">
+          <span class="avatar">A</span>
+          <span class="user-meta"><b>admin</b><small>admin</small></span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="theme-toggle" id="themeToggle" title="在浅色 / 深色之间切换（跟随系统设置可选）" aria-label="切换主题">
+            <span id="themeIcon">◐</span><span id="themeLabel">主题</span>
+          </button>
+          <a class="btn btn-ghost btn-sm" href="/account/profile">管理员身份</a>
+          <a class="btn btn-ghost btn-sm" href="/account/totp">双因素</a>
+          <a class="btn btn-ghost btn-sm" href="/account/password">修改密码</a>
+          <form method="post" action="/logout" class="inline-form">
+            <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+            <button class="btn btn-ghost btn-sm" type="submit">退出</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <div class="content">
+      
+        
+      
+      
+<div class="page-head">
+  <div>
+    <h1>审计日志</h1>
+    <div class="sub">登录、文件传输、删除、拒绝访问与封禁事件全部留痕，按时间倒序显示。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/logs/export.csv?event=&amp;username=&amp;ip=&amp;path=&amp;date_from=&amp;date_to=&amp;failed=">导出当前结果</a>
+    
+    <form method="post" action="/logs/verify" class="inline-form">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <button class="btn btn-sm" type="submit">校验哈希链</button>
+    </form>
+    <form method="post" action="/logs/prune" class="inline-form"
+          data-confirm="按保留策略清理过期日志？当前策略见系统设置。">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <button class="btn btn-sm" type="submit">清理过期日志</button>
+    </form>
+    <form method="post" action="/logs/clear" class="inline-form"
+          data-confirm="确定清空全部审计日志？此操作不可恢复，建议先“导出当前结果”或“归档日志”。清空后会新增一条“手动清空”记录。">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <button class="btn btn-sm btn-danger" type="submit">清空全部日志</button>
+    </form>
+    
+  </div>
+</div>
+
+<div id="archive-progress" class="alert alert-info" style="display:none"></div>
+
+<section class="card">
+  <div class="card-body tight">
+    <form method="post" action="/logs/archive" class="toolbar archive-form"
+          data-confirm="把指定范围内的审计日志归档为 gzip CSV？归档不会删除在线记录，完成后会写 sha256 校验文件。">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <strong style="font-size:13px;color:#475467">归档日志</strong>
+      <label class="hint" style="display:flex;align-items:center;gap:6px">起始
+        <input type="date" name="date_from" value="" title="归档起始日期（留空=最早）" style="width:150px">
+      </label>
+      <label class="hint" style="display:flex;align-items:center;gap:6px">结束
+        <input type="date" name="date_to" value="" title="归档结束日期（留空=最新）" style="width:150px">
+      </label>
+      <input type="number" name="part_rows" value="0" min="0" step="100" title="每个分卷行数，0=不分卷"
+             style="width:110px" placeholder="分卷行数">
+      <button class="btn btn-sm" type="submit">开始归档</button>
+      <span class="hint">日期留空=不限范围；分卷行数 0=不分卷；不会删除在线记录</span>
+    </form>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <form method="get" action="/logs" class="toolbar">
+      <select name="event" style="width:170px">
+        <option value="">全部事件</option>
+        
+          <option value="login" >登录成功</option>
+        
+          <option value="login_denied" >登录失败</option>
+        
+          <option value="upload" >上传</option>
+        
+          <option value="download" >下载</option>
+        
+          <option value="delete" >删除文件</option>
+        
+          <option value="rmdir" >删除目录</option>
+        
+          <option value="mkdir" >新建目录</option>
+        
+          <option value="rename" >重命名</option>
+        
+          <option value="deny" >权限拒绝</option>
+        
+          <option value="ip_ban" >IP 封禁</option>
+        
+          <option value="geo_block" >地域拒绝</option>
+        
+          <option value="geo_block_summary" >地域拒绝汇总</option>
+        
+          <option value="account_lock" >账号锁定</option>
+        
+          <option value="version_backup_fail" >旧版本备份失败</option>
+        
+          <option value="security_release" >解除封禁</option>
+        
+          <option value="timeout" >空闲断开</option>
+        
+          <option value="server_start" >服务启动</option>
+        
+          <option value="server_stop" >服务停止</option>
+        
+          <option value="admin_login" >管理台登录</option>
+        
+          <option value="admin_logout" >管理台退出</option>
+        
+          <option value="admin_password" >管理员改密</option>
+        
+          <option value="settings_update" >修改设置</option>
+        
+          <option value="user_create" >新建账号</option>
+        
+          <option value="user_update" >更新账号</option>
+        
+          <option value="user_delete" >删除账号</option>
+        
+          <option value="group_create" >新建账号组</option>
+        
+          <option value="import" >批量导入</option>
+        
+          <option value="export" >导出账号</option>
+        
+      </select>
+      <input type="text" name="username" value="" placeholder="账号过滤" style="width:150px">
+      <input type="text" name="ip" value="" placeholder="来源 IP（支持前缀）" style="width:160px">
+      <input type="text" name="path" value="" placeholder="路径或详情关键字" style="width:190px">
+      <input type="date" name="date_from" value="" title="起始日期" style="width:150px">
+      <input type="date" name="date_to" value="" title="结束日期" style="width:150px">
+      <label class="check" style="font-size:12.5px">
+        <input type="checkbox" name="failed" value="1" > 仅看失败
+      </label>
+      <button class="btn btn-sm" type="submit">筛选</button>
+      
+    </form>
+    <span class="hint">共 11 条</span>
+  </div>
+  <div class="card-body tight">
+    
+    <table class="table">
+      <thead><tr><th style="width:150px">时间</th><th style="width:110px">事件</th><th>账号</th><th>来源 IP</th><th>路径</th><th>详情</th><th style="width:70px">结果</th><th style="width:120px">来源白名单</th></tr></thead>
+      <tbody>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:04</td>
+          <td>admin_login</td>
+          <td>admin</td>
+          <td class="mono">127.0.0.1</td>
+          <td class="mono">—</td>
+          <td class="muted">管理界面登录</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>settings</td>
+          <td>admin</td>
+          <td class="mono">127.0.0.1</td>
+          <td class="mono">—</td>
+          <td class="muted">geo_mode: off -&gt; cn</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>delete</td>
+          <td>finance_li</td>
+          <td class="mono">192.168.1.52</td>
+          <td class="mono">\凭证\2025 旧凭证.xlsx</td>
+          <td class="muted">进入回收站</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>ban_add</td>
+          <td>—</td>
+          <td class="mono">185.220.101.9</td>
+          <td class="mono">—</td>
+          <td class="muted">第 5 次失败，写入防火墙封禁 15 分钟</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>auth_fail</td>
+          <td>—</td>
+          <td class="mono">185.220.101.9</td>
+          <td class="mono">—</td>
+          <td class="muted">账号或密码错误</td>
+          <td><span class="badge badge-delete">失败</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>upload</td>
+          <td>backup_sync</td>
+          <td class="mono">192.168.1.60</td>
+          <td class="mono">\每日增量\db_20261224.bak</td>
+          <td class="muted">写入 1.8 GB</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>geo_block</td>
+          <td>—</td>
+          <td class="mono">45.148.10.71</td>
+          <td class="mono">—</td>
+          <td class="muted">来源不在白名单 geo_allow.txt 内（FTP 5621）</td>
+          <td><span class="badge badge-delete">失败</span></td>
+          
+          <td class="nowrap">
+            
+            <form method="post" action="/logs/geo-allow" class="inline-form">
+              <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+              <input type="hidden" name="ip" value="45.148.10.71">
+              <input type="hidden" name="next" value="/logs?event=&amp;username=&amp;ip=&amp;path=&amp;date_from=&amp;date_to=&amp;failed=">
+              <button class="btn btn-sm" type="submit" name="scope" value="ip"
+                      title="把该来源地址以 /32 加入服务级来源白名单 geo_allow.txt"
+                      data-confirm="把 45.148.10.71 加入服务级来源白名单 geo_allow.txt？只放行这一个地址，加入后立即生效。">加本 IP</button>
+              <button class="btn btn-ghost btn-sm" type="submit" name="scope" value="cidr24"
+                      title="把该来源所在的 /24 整段加入，适合出口 IP 会变的情况"
+                      data-confirm="把 45.148.10.71 所在的 /24 整段加入来源白名单？范围更大，请确认该网段都属于你方出口。">加 /24</button>
+            </form>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>geo_block</td>
+          <td>—</td>
+          <td class="mono">103.94.108.14</td>
+          <td class="mono">—</td>
+          <td class="muted">来源不在白名单 geo_allow.txt 内（SFTP 2222）</td>
+          <td><span class="badge badge-delete">失败</span></td>
+          
+          <td class="nowrap">
+            
+            <form method="post" action="/logs/geo-allow" class="inline-form">
+              <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+              <input type="hidden" name="ip" value="103.94.108.14">
+              <input type="hidden" name="next" value="/logs?event=&amp;username=&amp;ip=&amp;path=&amp;date_from=&amp;date_to=&amp;failed=">
+              <button class="btn btn-sm" type="submit" name="scope" value="ip"
+                      title="把该来源地址以 /32 加入服务级来源白名单 geo_allow.txt"
+                      data-confirm="把 103.94.108.14 加入服务级来源白名单 geo_allow.txt？只放行这一个地址，加入后立即生效。">加本 IP</button>
+              <button class="btn btn-ghost btn-sm" type="submit" name="scope" value="cidr24"
+                      title="把该来源所在的 /24 整段加入，适合出口 IP 会变的情况"
+                      data-confirm="把 103.94.108.14 所在的 /24 整段加入来源白名单？范围更大，请确认该网段都属于你方出口。">加 /24</button>
+            </form>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>ftp_conn</td>
+          <td>—</td>
+          <td class="mono">45.148.10.71</td>
+          <td class="mono">—</td>
+          <td class="muted">同来源 1 小时内已发生多次（汇总）</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>ftp_conn</td>
+          <td>—</td>
+          <td class="mono">45.148.10.71</td>
+          <td class="mono">—</td>
+          <td class="muted">FTP 连接建立</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+        <tr>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>login_ok</td>
+          <td>finance_li</td>
+          <td class="mono">192.168.1.52</td>
+          <td class="mono">—</td>
+          <td class="muted">SFTP 登录成功</td>
+          <td><span class="badge badge-on">成功</span></td>
+          
+          <td class="nowrap">
+            
+              <span class="hint">—</span>
+            
+          </td>
+          
+        </tr>
+      
+      </tbody>
+    </table>
+    
+  </div>
+  <div class="card-foot">
+    <span class="hint">
+      共 11 条，本页 11 条
+      <span class="muted">（按 ID 游标翻页，翻到第几页都不会变慢）</span>
+    </span>
+    <div class="pagination">
+      <a class="page-num" href="/logs?event=&amp;username=&amp;ip=&amp;path=&amp;date_from=&amp;date_to=&amp;failed=">最新</a>
+      
+      
+    </div>
+  </div>
+</section>
+
+    </div>
+    <footer>唯识科技SFTP · 仅限授权用户访问 · 所有文件操作均记录审计日志</footer>
+  </main>
+</div>
+
+
+<script>
+(function () {
+  var box = document.getElementById('archive-progress');
+  if (!box) { return; }
+  var reloaded = false;
+  function paint(job) {
+    if (!job || job.state === 'idle') { box.style.display = 'none'; return; }
+    box.style.display = 'flex';
+    if (job.state === 'running') {
+      box.textContent = '正在归档：' + job.done + ' / ' + job.total + ' 条（' + job.percent +
+        '%），已写文件 ' + (job.files || []).length + ' 个，目录 ' + job.dir;
+    } else if (job.state === 'done') {
+      box.textContent = '归档完成：' + job.done + ' / ' + job.total + ' 条，文件 ' +
+        (job.files || []).join('、') + '（sha256 已写入同名 .sha256）';
+    } else {
+      box.className = 'alert alert-error';
+      box.textContent = '归档失败：' + (job.error || '未知原因');
+    }
+  }
+  function tick() {
+    fetch('/logs/archive/status', {headers: {'X-Requested-With': 'fetch'}})
+      .then(function (r) { return r.json(); })
+      .then(function (job) {
+        paint(job);
+        if (job.state === 'running') { setTimeout(tick, 1500); }
+        else if (job.state === 'done' && !reloaded) { reloaded = true; setTimeout(function () { location.reload(); }, 1200); }
+      })
+      .catch(function () { setTimeout(tick, 4000); });
+  }
+  tick();
+})();
+</script>
+
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/app.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/theme.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.js?v=1.9.11"></script>
+</body>
+</html>

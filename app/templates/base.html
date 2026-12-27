@@ -52,6 +52,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
         批量导入
       </a>
+      <a href="{{ url_for('templates') }}" class="{{ 'active' if active == 'templates' }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v4H4z"/><path d="M4 13h7v6H4z"/><path d="M13 13h7v6h-7z"/></svg>
+        权限模板
+      </a>
       {% endif %}
       <div class="nav-label">系统</div>
       <a href="{{ url_for('logs') }}" class="{{ 'active' if active == 'logs' }}">

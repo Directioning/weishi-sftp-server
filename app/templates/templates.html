@@ -1,0 +1,157 @@
+{% extends "base.html" %}
+{% block title %}权限模板{% endblock %}
+{% block crumb %}权限模板{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>权限模板</h1>
+    <div class="sub">把常用的一套权限与策略存成模板，新建或批量调整账号时直接套用，不用每次重新勾。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('users') }}">返回账号管理</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>新建模板</h2>
+    <span class="hint">模板是「拷贝应用」：套用后账号不再和模板联动，改模板不会影响已经在用的账号</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('template_save') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="tpl-name">模板名称 <span class="req">*</span></label>
+          <input id="tpl-name" name="name" type="text" required maxlength="40"
+                 placeholder="例如：只读审计 / 备份同步 / 外包只上传">
+          <div class="hint">同名模板不允许重复创建；要改已有模板就直接用同名保存。</div>
+        </div>
+        <div class="field">
+          <label for="tpl-from">从已有账号复制（可选）</label>
+          <select id="tpl-from" name="from_user_id">
+            <option value="0">— 手工配置下面的字段 —</option>
+            {% for u in users %}
+            <option value="{{ u.id }}">{{ u.username }}{% if u.group_name %}（{{ u.group_name }}）{% endif %}</option>
+            {% endfor %}
+          </select>
+          <div class="hint">选账号后以该账号当前的权限、防护、协议、并发与限速为准，下面手工填的字段会被忽略。</div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>权限模式</label>
+          <div class="check-row">
+            <label class="check"><input type="radio" name="perm_mode" value="inherit" checked> 继承账号组权限</label>
+            <label class="check"><input type="radio" name="perm_mode" value="custom"> 自定义权限（覆盖组）</label>
+          </div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>自定义权限（仅「自定义」时生效）</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" name="full" value="1"> 完全控制</label>
+            <label class="check"><input type="checkbox" name="read" value="1"> 读</label>
+            <label class="check"><input type="checkbox" name="write" value="1"> 写</label>
+            <label class="check"><input type="checkbox" name="delete" value="1"> 删</label>
+          </div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>接入协议</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" name="allow_sftp" value="1" checked> SFTP</label>
+            <label class="check"><input type="checkbox" name="allow_ftp" value="1"> FTP / FTPS</label>
+            <label class="check"><input type="checkbox" name="pubkey_only" value="1"> 仅公钥登录</label>
+          </div>
+          <div class="hint">仅公钥登录会强制关闭 FTP；套用到没有公钥的账号时该字段自动跳过并提示。</div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>备份防篡改策略</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" name="deny_delete" value="1"> 禁止删除</label>
+            <label class="check"><input type="checkbox" name="deny_rename" value="1"> 禁止重命名</label>
+            <label class="check"><input type="checkbox" name="deny_overwrite" value="1"> 禁止覆盖</label>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="tpl-max">最大并发连接</label>
+          <input id="tpl-max" name="max_sessions" type="number" min="0" max="50" value="0">
+          <div class="hint">0 表示使用系统默认值。</div>
+        </div>
+        <div class="field">
+          <label for="tpl-up">上传限速（KB/s）</label>
+          <input id="tpl-up" name="upload_kbps" type="number" min="0" max="1048576" value="0">
+          <div class="hint">0 表示不限速。</div>
+        </div>
+        <div class="field">
+          <label for="tpl-down">下载限速（KB/s）</label>
+          <input id="tpl-down" name="download_kbps" type="number" min="0" max="1048576" value="0">
+          <div class="hint">0 表示不限速。</div>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">保存模板</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>已有模板</h2>
+    <span class="hint">共 {{ items|length }} 个 · 删除模板不会影响已经套用过的账号</span>
+  </div>
+  <div class="card-body tight">
+    {% if items %}
+    <table class="table">
+      <thead><tr><th>名称</th><th>权限</th><th>协议</th><th>防护</th><th>并发 / 限速</th><th>更新时间</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for t in items %}
+        <tr>
+          <td><strong>{{ t.name }}</strong></td>
+          <td>
+            {% if t.perm_mode == 'custom' %}
+              {{ t.permissions|perm_text }}<div class="muted">自定义（覆盖组）</div>
+            {% else %}
+              继承账号组
+            {% endif %}
+          </td>
+          <td>
+            {% if t.allow_sftp %}<span class="badge badge-on">SFTP</span>{% endif %}
+            {% if t.allow_ftp %}<span class="badge badge-read">FTP</span>{% endif %}
+            {% if t.pubkey_only %}<span class="badge badge-read">仅公钥</span>{% endif %}
+          </td>
+          <td>
+            {% if t.deny_delete %}禁删 {% endif %}
+            {% if t.deny_rename %}禁改名 {% endif %}
+            {% if t.deny_overwrite %}禁覆盖{% endif %}
+            {% if not t.deny_delete and not t.deny_rename and not t.deny_overwrite %}<span class="muted">未设置</span>{% endif %}
+          </td>
+          <td class="muted">
+            {{ t.max_sessions or '默认' }} / {{ (t.upload_kbps ~ '/' ~ t.download_kbps) if (t.upload_kbps or t.download_kbps) else '不限速' }}
+          </td>
+          <td class="mono nowrap">{{ t.updated_at }}</td>
+          <td>
+            <div class="table-actions">
+              <form method="post" action="{{ url_for('template_delete', template_id=t.id) }}" class="inline-form"
+                    data-confirm="删除模板「{{ t.name }}」？已套用的账号不受影响。">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>还没有权限模板</strong>把「只读审计」「备份同步只上传」这类常用组合存一次，之后批量套用。</div>
+    {% endif %}
+  </div>
+  <div class="card-foot">
+    <span class="hint">套用方式：账号管理页勾选账号 → 批量操作选择「套用权限模板」，或单行点「套用模板」。</span>
+  </div>
+</section>
+{% endblock %}

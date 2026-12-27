@@ -15,6 +15,33 @@
 </div>
 
 <section class="card">
+  <div class="card-head">
+    <h2>套用权限模板</h2>
+    <span class="hint">把模板里的权限、协议、防护、并发与限速一次拷到本账号；套用后可继续手工微调再保存</span>
+  </div>
+  <div class="card-body">
+    {% if user and templates %}
+    <form method="post" action="{{ url_for('user_apply_template', user_id=user.id) }}" class="toolbar"
+          data-confirm="用所选模板覆盖本账号的权限与策略？账号名、密码、所属组、公钥不会变。">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <select name="template_id" style="width:260px">
+        {% for t in templates %}
+        <option value="{{ t.id }}">{{ t.name }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn btn-sm" type="submit">立即套用到本账号</button>
+      <a class="btn btn-ghost btn-sm" href="{{ url_for('templates') }}">管理模板</a>
+    </form>
+    <div class="hint">套用只改权限相关字段：权限模式、权限位、SFTP/FTP、仅公钥、禁删/禁改名/禁覆盖、并发上限、上下行限速。</div>
+    {% elif user %}
+    <div class="hint">还没有权限模板。先到 <a href="{{ url_for('templates') }}">权限模板</a> 页把常用组合存下来，之后就能在这里一键套用。</div>
+    {% else %}
+    <div class="hint">模板在账号保存后才能套用；新建账号请直接在上面配置，或先保存再回来套模板。</div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
   <div class="card-body">
     <form method="post" action="{{ url_for('user_save') }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">

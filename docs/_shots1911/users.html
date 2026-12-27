@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>账号管理 · 唯识科技SFTP</title>
+  <script>
+    /* 1.9.10 深色模式：首屏前定主题，避免闪白。默认跟随系统，可在右上角手动切换。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem("weishi-theme") || "auto";
+        var dark = saved === "dark" || (saved === "auto" &&
+          window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+        document.documentElement.setAttribute("data-theme-mode", saved);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/style.css?v=1.9.11">
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.css?v=1.9.11">
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">唯</span>
+      <div>
+        <div class="brand-name">唯识科技SFTP</div>
+        <div class="brand-sub">Enterprise File Transfer</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">管理</div>
+      <a href="/" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+        总览
+      </a>
+      
+      <a href="/groups" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        账号组
+      </a>
+      
+      
+      <a href="/users" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.5c2.8-.3 4.5 1.4 4.5 4"/></svg>
+        账号管理
+      </a>
+      <a href="/users/import" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        批量导入
+      </a>
+      <a href="/templates" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v4H4z"/><path d="M4 13h7v6H4z"/><path d="M13 13h7v6h-7z"/></svg>
+        权限模板
+      </a>
+      
+      <div class="nav-label">系统</div>
+      <a href="/logs" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14a1 1 0 0 1 1 1v15H4V5a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        审计日志
+      </a>
+      <a href="/security/bans" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 5 6v5c0 4.6 3 7.6 7 10 4-2.4 7-5.4 7-10V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>
+        安全封禁
+      </a>
+      
+      <a href="/versions" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+        版本历史
+      </a>
+      <a href="/recycle" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M7 7l1 13h8l1-13"/><path d="M9 7V4h6v3"/></svg>
+        回收站
+      </a>
+      <a href="/settings" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        系统设置
+      </a>
+      
+      
+      <a href="/admins" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><path d="M16 8.5h5M18.5 6v5"/></svg>
+        管理员
+      </a>
+      <a href="/backup" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+        数据备份
+      </a>
+      
+      <a href="/help" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 1 1 4.6 2.6c-.9.6-1.8 1.1-1.8 2.2"/><circle cx="12" cy="17.2" r=".9"/></svg>
+        功能说明
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      版本 1.9.11 · 本地管理台<br>
+      2026-12-27 08:30
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb"><span class="crumb-root">管理台</span><span class="crumb-sep">/</span><strong>账号管理</strong></div>
+      <div class="topbar-right">
+        <span class="status-pill on" title="0.0.0.0:2222" data-server-status>
+          <span class="dot"></span>
+          <span data-status-label>运行中</span>
+        </span>
+        <div class="user-chip">
+          <span class="avatar">A</span>
+          <span class="user-meta"><b>admin</b><small>admin</small></span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="theme-toggle" id="themeToggle" title="在浅色 / 深色之间切换（跟随系统设置可选）" aria-label="切换主题">
+            <span id="themeIcon">◐</span><span id="themeLabel">主题</span>
+          </button>
+          <a class="btn btn-ghost btn-sm" href="/account/profile">管理员身份</a>
+          <a class="btn btn-ghost btn-sm" href="/account/totp">双因素</a>
+          <a class="btn btn-ghost btn-sm" href="/account/password">修改密码</a>
+          <form method="post" action="/logout" class="inline-form">
+            <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+            <button class="btn btn-ghost btn-sm" type="submit">退出</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <div class="content">
+      
+        
+      
+      
+<div class="page-head">
+  <div>
+    <h1>账号管理</h1>
+    <div class="sub">账号按组隔离目录；可在组权限基础上单独设置读、写、删或完全控制。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/users/export.csv">导出 CSV</a>
+    <a class="btn" href="/users/import">批量导入</a>
+    <a class="btn btn-primary" href="/users/new">新建账号</a>
+  </div>
+</div>
+
+<section class="card" id="temp-account">
+  <div class="card-head">
+    <h2>临时账号</h2>
+    <span class="hint">给临时协作的客户、外包或代维开一个会自动过期的账号，到期后无法登录并在下一次维护时自动禁用</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="/users/temp" class="toolbar"
+          data-confirm="立即创建临时账号？用户名与密码只在本页显示一次。">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <label class="muted" for="temp-group">账号组</label>
+      <select id="temp-group" name="group_id" style="width:200px">
+        
+        <option value="1">财务共享</option>
+        
+        <option value="2">备份同步</option>
+        
+      </select>
+      <label class="muted" for="temp-days">有效期</label>
+      <select id="temp-days" name="days" style="width:130px">
+        
+        <option value="1" >1 天</option>
+        
+        <option value="7" selected>7 天</option>
+        
+        <option value="30" >30 天</option>
+        
+        <option value="90" >90 天</option>
+        
+      </select>
+      <button class="btn btn-primary btn-sm" type="submit">一键生成临时账号</button>
+    </form>
+    <div class="hint">
+      生成的账号只开 SFTP、继承所选账号组的权限，密码为 14 位随机字母数字；
+      创建后提示条里会显示用户名与密码（只显示这一次），审计日志记录 <code>user_temp</code>。
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <form method="get" action="/users" class="toolbar">
+      <input type="text" name="q" value="" placeholder="搜索账号名或备注" style="width:240px">
+      <button class="btn btn-sm" type="submit">搜索</button>
+      
+    </form>
+    <span class="hint">共 5 个账号 · 在线 0 个连接</span>
+  </div>
+  <div class="card-body tight">
+    
+    <form method="post" action="/users/batch" id="batch-form">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <input type="hidden" name="q" value="">
+      <div class="batch-bar">
+        <label class="check"><input type="checkbox" id="batch-all"> 全选</label>
+        <span class="muted">已选 <b id="batch-count">0</b> 个</span>
+        <select name="action" id="batch-action" style="width:170px">
+          <option value="enable">批量启用</option>
+          <option value="disable">批量禁用（断开在线）</option>
+          <option value="kick">批量强制下线</option>
+          <option value="group">批量改账号组</option>
+          <option value="perm">批量改权限</option>
+          <option value="template">套用权限模板</option>
+        </select>
+        <select name="group_id" style="width:180px">
+          <option value="">（改分组时选）目标账号组</option>
+          
+          <option value="1">财务共享</option>
+          
+          <option value="2">备份同步</option>
+          
+        </select>
+        <select name="perm_mode" style="width:150px">
+          <option value="inherit">（改权限）继承组</option>
+          <option value="custom">（改权限）自定义</option>
+        </select>
+        <label class="check"><input type="checkbox" name="full" value="1"> 完全控制</label>
+        <label class="check"><input type="checkbox" name="read" value="1"> 读</label>
+        <label class="check"><input type="checkbox" name="write" value="1"> 写</label>
+        <label class="check"><input type="checkbox" name="delete" value="1"> 删</label>
+        <select name="template_id" style="width:170px">
+          <option value="">（套模板时选）权限模板</option>
+          
+          <option value="2">仅上传归档</option>
+          
+          <option value="1">只读下载</option>
+          
+        </select>
+        <button class="btn btn-sm btn-primary" type="submit"
+                data-confirm="对已勾选的账号执行所选批量操作？">执行</button>
+        <a class="btn btn-ghost btn-sm" href="/templates">管理模板</a>
+      </div>
+    </form>
+    <table class="table users-table">
+      <thead>
+        <tr><th class="batch-col"><span class="muted">选</span></th><th>账号</th><th>账号组 / 目录</th><th>生效权限</th><th>状态</th><th>有效期 / 限速</th><th>并发 / IP 白名单</th><th>协议</th><th>备份防护</th><th>最近登录</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+      
+        <tr>
+          <td class="batch-col"><input type="checkbox" name="user_ids" value="1"
+                                       form="batch-form" class="batch-user"></td>
+          <td>
+            <strong class="mono">finance_li</strong>
+            <div class="muted">财务小李</div>
+          </td>
+          <td>
+            财务共享
+            <div class="muted mono path" title="C:\ProgramData\WeishiFTP\SFTP\财务共享">C:\ProgramData\WeishiFTP\SFTP\财务共享</div>
+          </td>
+          <td>
+            <span class="badge badge-full">完全控制</span>
+            <div class="muted">
+              继承「财务共享」
+            </div>
+          </td>
+          <td>
+            <span class="badge badge-on">启用</span>
+            
+          </td>
+          <td>
+            <span class="badge muted">永久</span>
+            <div class="muted">不限速</div>
+          </td>
+          <td>
+            4
+            <div class="muted mono">不限来源 IP</div>
+          </td>
+          <td>
+            
+            <span class="badge badge-on">SFTP</span>
+            <span class="badge badge-read">FTP</span>
+            
+          </td>
+          <td>
+            
+            
+            
+            
+            
+              <span class="muted">未设置</span>
+            
+          </td>
+          <td class="muted">—</td>
+          <td>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="/users/1/edit">编辑</a>
+              
+              <form method="post" action="/users/1/delete" class="inline-form"
+                    data-confirm="删除账号「finance_li」？该账号的在线连接会被立即断开。">
+                <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="batch-col"><input type="checkbox" name="user_ids" value="2"
+                                       form="batch-form" class="batch-user"></td>
+          <td>
+            <strong class="mono">backup_sync</strong>
+            <div class="muted">备份同步专用</div>
+          </td>
+          <td>
+            备份同步
+            <div class="muted mono path" title="C:\ProgramData\WeishiFTP\SFTP\备份同步">C:\ProgramData\WeishiFTP\SFTP\备份同步</div>
+          </td>
+          <td>
+            <span class="badge badge-write">写</span>
+            <div class="muted">
+              继承「备份同步」
+            </div>
+          </td>
+          <td>
+            <span class="badge badge-on">启用</span>
+            
+          </td>
+          <td>
+            <span class="badge muted">永久</span>
+            <div class="muted">不限速</div>
+          </td>
+          <td>
+            2
+            <div class="muted mono">不限来源 IP</div>
+          </td>
+          <td>
+            
+            <span class="badge badge-on">SFTP</span>
+            
+            
+          </td>
+          <td>
+            
+            <span class="badge badge-read">禁删</span>
+            <span class="badge badge-read">禁改名</span>
+            <span class="badge badge-read">禁覆盖</span>
+            
+          </td>
+          <td class="muted">—</td>
+          <td>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="/users/2/edit">编辑</a>
+              
+              <form method="post" action="/users/2/delete" class="inline-form"
+                    data-confirm="删除账号「backup_sync」？该账号的在线连接会被立即断开。">
+                <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="batch-col"><input type="checkbox" name="user_ids" value="3"
+                                       form="batch-form" class="batch-user"></td>
+          <td>
+            <strong class="mono">audit_viewer</strong>
+            <div class="muted">只读审计账号</div>
+          </td>
+          <td>
+            财务共享
+            <div class="muted mono path" title="C:\ProgramData\WeishiFTP\SFTP\财务共享">C:\ProgramData\WeishiFTP\SFTP\财务共享</div>
+          </td>
+          <td>
+            <span class="badge badge-read">读</span>
+            <div class="muted">
+              自定义（覆盖组权限）
+            </div>
+          </td>
+          <td>
+            <span class="badge badge-on">启用</span>
+            
+          </td>
+          <td>
+            <span class="badge muted">永久</span>
+            <div class="muted">不限速</div>
+          </td>
+          <td>
+            2
+            <div class="muted mono">192.168.1.0/24</div>
+          </td>
+          <td>
+            
+            <span class="badge badge-on">SFTP</span>
+            
+            
+          </td>
+          <td>
+            
+            
+            
+            
+            
+              <span class="muted">未设置</span>
+            
+          </td>
+          <td class="muted">—</td>
+          <td>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="/users/3/edit">编辑</a>
+              
+              <form method="post" action="/users/3/delete" class="inline-form"
+                    data-confirm="删除账号「audit_viewer」？该账号的在线连接会被立即断开。">
+                <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="batch-col"><input type="checkbox" name="user_ids" value="4"
+                                       form="batch-form" class="batch-user"></td>
+          <td>
+            <strong class="mono">cust_hongguo</strong>
+            <div class="muted">红果外包，仅下载对账单，到期自动失效</div>
+          </td>
+          <td>
+            财务共享
+            <div class="muted mono path" title="C:\ProgramData\WeishiFTP\SFTP\财务共享">C:\ProgramData\WeishiFTP\SFTP\财务共享</div>
+          </td>
+          <td>
+            <span class="badge badge-full">完全控制</span>
+            <div class="muted">
+              继承「财务共享」
+            </div>
+          </td>
+          <td>
+            <span class="badge badge-on">启用</span>
+            
+          </td>
+          <td>
+            <span class="badge badge-warn">2026-12-29（剩 1 天）</span>
+            <div class="muted">上 512 KB/s / 下 4096 KB/s</div>
+          </td>
+          <td>
+            2
+            <div class="muted mono">不限来源 IP</div>
+          </td>
+          <td>
+            
+            <span class="badge badge-on">SFTP</span>
+            
+            
+          </td>
+          <td>
+            
+            
+            
+            
+            
+              <span class="muted">未设置</span>
+            
+          </td>
+          <td class="muted">—</td>
+          <td>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="/users/4/edit">编辑</a>
+              
+              <form method="post" action="/users/4/delete" class="inline-form"
+                    data-confirm="删除账号「cust_hongguo」？该账号的在线连接会被立即断开。">
+                <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      
+        <tr>
+          <td class="batch-col"><input type="checkbox" name="user_ids" value="5"
+                                       form="batch-form" class="batch-user"></td>
+          <td>
+            <strong class="mono">tmp122601</strong>
+            <div class="muted">7 天临时账号</div>
+          </td>
+          <td>
+            备份同步
+            <div class="muted mono path" title="C:\ProgramData\WeishiFTP\SFTP\备份同步">C:\ProgramData\WeishiFTP\SFTP\备份同步</div>
+          </td>
+          <td>
+            <span class="badge badge-write">写</span>
+            <div class="muted">
+              继承「备份同步」
+            </div>
+          </td>
+          <td>
+            <span class="badge badge-on">启用</span>
+            
+          </td>
+          <td>
+            <span class="badge badge-delete">已到期</span>
+            <div class="muted">不限速</div>
+          </td>
+          <td>
+            1
+            <div class="muted mono">不限来源 IP</div>
+          </td>
+          <td>
+            
+            <span class="badge badge-on">SFTP</span>
+            
+            
+          </td>
+          <td>
+            
+            
+            
+            
+            
+              <span class="muted">未设置</span>
+            
+          </td>
+          <td class="muted">—</td>
+          <td>
+            <div class="table-actions">
+              <a class="btn btn-sm" href="/users/5/edit">编辑</a>
+              
+              <form method="post" action="/users/5/delete" class="inline-form"
+                    data-confirm="删除账号「tmp122601」？该账号的在线连接会被立即断开。">
+                <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      
+      </tbody>
+    </table>
+    
+  </div>
+  <div class="card-foot">
+    <span class="hint">密码以 scrypt 加盐哈希存储，任何页面都不会回显明文。</span>
+    <a class="btn btn-ghost btn-sm" href="/users/template.csv">下载导入模板</a>
+  </div>
+</section>
+
+    </div>
+    <footer>唯识科技SFTP · 仅限授权用户访问 · 所有文件操作均记录审计日志</footer>
+  </main>
+</div>
+
+
+<script>
+(function () {
+  var all = document.getElementById('batch-all');
+  var boxes = Array.prototype.slice.call(document.querySelectorAll('.batch-user'));
+  var count = document.getElementById('batch-count');
+  function refresh() {
+    var n = boxes.filter(function (b) { return b.checked; }).length;
+    if (count) { count.textContent = n; }
+    if (all) { all.checked = n > 0 && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length; }
+  }
+  if (all) { all.addEventListener('change', function () { boxes.forEach(function (b) { b.checked = all.checked; }); refresh(); }); }
+  boxes.forEach(function (b) { b.addEventListener('change', refresh); });
+  refresh();
+})();
+</script>
+
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/app.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/theme.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.js?v=1.9.11"></script>
+</body>
+</html>

@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>权限模板 · 唯识科技SFTP</title>
+  <script>
+    /* 1.9.10 深色模式：首屏前定主题，避免闪白。默认跟随系统，可在右上角手动切换。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem("weishi-theme") || "auto";
+        var dark = saved === "dark" || (saved === "auto" &&
+          window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+        document.documentElement.setAttribute("data-theme-mode", saved);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/style.css?v=1.9.11">
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.css?v=1.9.11">
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">唯</span>
+      <div>
+        <div class="brand-name">唯识科技SFTP</div>
+        <div class="brand-sub">Enterprise File Transfer</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">管理</div>
+      <a href="/" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+        总览
+      </a>
+      
+      <a href="/groups" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        账号组
+      </a>
+      
+      
+      <a href="/users" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.5c2.8-.3 4.5 1.4 4.5 4"/></svg>
+        账号管理
+      </a>
+      <a href="/users/import" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        批量导入
+      </a>
+      <a href="/templates" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v4H4z"/><path d="M4 13h7v6H4z"/><path d="M13 13h7v6h-7z"/></svg>
+        权限模板
+      </a>
+      
+      <div class="nav-label">系统</div>
+      <a href="/logs" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14a1 1 0 0 1 1 1v15H4V5a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        审计日志
+      </a>
+      <a href="/security/bans" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 5 6v5c0 4.6 3 7.6 7 10 4-2.4 7-5.4 7-10V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>
+        安全封禁
+      </a>
+      
+      <a href="/versions" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+        版本历史
+      </a>
+      <a href="/recycle" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M7 7l1 13h8l1-13"/><path d="M9 7V4h6v3"/></svg>
+        回收站
+      </a>
+      <a href="/settings" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        系统设置
+      </a>
+      
+      
+      <a href="/admins" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><path d="M16 8.5h5M18.5 6v5"/></svg>
+        管理员
+      </a>
+      <a href="/backup" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+        数据备份
+      </a>
+      
+      <a href="/help" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 1 1 4.6 2.6c-.9.6-1.8 1.1-1.8 2.2"/><circle cx="12" cy="17.2" r=".9"/></svg>
+        功能说明
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      版本 1.9.11 · 本地管理台<br>
+      2026-12-27 08:30
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb"><span class="crumb-root">管理台</span><span class="crumb-sep">/</span><strong>权限模板</strong></div>
+      <div class="topbar-right">
+        <span class="status-pill on" title="0.0.0.0:2222" data-server-status>
+          <span class="dot"></span>
+          <span data-status-label>运行中</span>
+        </span>
+        <div class="user-chip">
+          <span class="avatar">A</span>
+          <span class="user-meta"><b>admin</b><small>admin</small></span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="theme-toggle" id="themeToggle" title="在浅色 / 深色之间切换（跟随系统设置可选）" aria-label="切换主题">
+            <span id="themeIcon">◐</span><span id="themeLabel">主题</span>
+          </button>
+          <a class="btn btn-ghost btn-sm" href="/account/profile">管理员身份</a>
+          <a class="btn btn-ghost btn-sm" href="/account/totp">双因素</a>
+          <a class="btn btn-ghost btn-sm" href="/account/password">修改密码</a>
+          <form method="post" action="/logout" class="inline-form">
+            <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+            <button class="btn btn-ghost btn-sm" type="submit">退出</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <div class="content">
+      
+        
+      
+      
+<div class="page-head">
+  <div>
+    <h1>权限模板</h1>
+    <div class="sub">把常用的一套权限与策略存成模板，新建或批量调整账号时直接套用，不用每次重新勾。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/users">返回账号管理</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>新建模板</h2>
+    <span class="hint">模板是「拷贝应用」：套用后账号不再和模板联动，改模板不会影响已经在用的账号</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="/templates/save">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <div class="form-grid">
+        <div class="field">
+          <label for="tpl-name">模板名称 <span class="req">*</span></label>
+          <input id="tpl-name" name="name" type="text" required maxlength="40"
+                 placeholder="例如：只读审计 / 备份同步 / 外包只上传">
+          <div class="hint">同名模板不允许重复创建；要改已有模板就直接用同名保存。</div>
+        </div>
+        <div class="field">
+          <label for="tpl-from">从已有账号复制（可选）</label>
+          <select id="tpl-from" name="from_user_id">
+            <option value="0">— 手工配置下面的字段 —</option>
+            
+            <option value="1">finance_li（财务共享）</option>
+            
+            <option value="2">backup_sync（备份同步）</option>
+            
+            <option value="3">audit_viewer（财务共享）</option>
+            
+            <option value="4">cust_hongguo（财务共享）</option>
+            
+            <option value="5">tmp122601（备份同步）</option>
+            
+          </select>
+          <div class="hint">选账号后以该账号当前的权限、防护、协议、并发与限速为准，下面手工填的字段会被忽略。</div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>权限模式</label>
+          <div class="check-row">
+            <label class="check"><input type="radio" name="perm_mode" value="inherit" checked> 继承账号组权限</label>
+            <label class="check"><input type="radio" name="perm_mode" value="custom"> 自定义权限（覆盖组）</label>
+          </div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>自定义权限（仅「自定义」时生效）</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" name="full" value="1"> 完全控制</label>
+            <label class="check"><input type="checkbox" name="read" value="1"> 读</label>
+            <label class="check"><input type="checkbox" name="write" value="1"> 写</label>
+            <label class="check"><input type="checkbox" name="delete" value="1"> 删</label>
+          </div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>接入协议</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" name="allow_sftp" value="1" checked> SFTP</label>
+            <label class="check"><input type="checkbox" name="allow_ftp" value="1"> FTP / FTPS</label>
+            <label class="check"><input type="checkbox" name="pubkey_only" value="1"> 仅公钥登录</label>
+          </div>
+          <div class="hint">仅公钥登录会强制关闭 FTP；套用到没有公钥的账号时该字段自动跳过并提示。</div>
+        </div>
+
+        <div class="field" style="grid-column:1/-1">
+          <label>备份防篡改策略</label>
+          <div class="check-row">
+            <label class="check"><input type="checkbox" name="deny_delete" value="1"> 禁止删除</label>
+            <label class="check"><input type="checkbox" name="deny_rename" value="1"> 禁止重命名</label>
+            <label class="check"><input type="checkbox" name="deny_overwrite" value="1"> 禁止覆盖</label>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="tpl-max">最大并发连接</label>
+          <input id="tpl-max" name="max_sessions" type="number" min="0" max="50" value="0">
+          <div class="hint">0 表示使用系统默认值。</div>
+        </div>
+        <div class="field">
+          <label for="tpl-up">上传限速（KB/s）</label>
+          <input id="tpl-up" name="upload_kbps" type="number" min="0" max="1048576" value="0">
+          <div class="hint">0 表示不限速。</div>
+        </div>
+        <div class="field">
+          <label for="tpl-down">下载限速（KB/s）</label>
+          <input id="tpl-down" name="download_kbps" type="number" min="0" max="1048576" value="0">
+          <div class="hint">0 表示不限速。</div>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">保存模板</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>已有模板</h2>
+    <span class="hint">共 2 个 · 删除模板不会影响已经套用过的账号</span>
+  </div>
+  <div class="card-body tight">
+    
+    <table class="table">
+      <thead><tr><th>名称</th><th>权限</th><th>协议</th><th>防护</th><th>并发 / 限速</th><th>更新时间</th><th>操作</th></tr></thead>
+      <tbody>
+      
+        <tr>
+          <td><strong>仅上传归档</strong></td>
+          <td>
+            
+              读<div class="muted">自定义（覆盖组）</div>
+            
+          </td>
+          <td>
+            <span class="badge badge-on">SFTP</span>
+            
+            
+          </td>
+          <td>
+            禁删 
+            禁改名 
+            禁覆盖
+            
+          </td>
+          <td class="muted">
+            1 / 2048/0
+          </td>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>
+            <div class="table-actions">
+              <form method="post" action="/templates/2/delete" class="inline-form"
+                    data-confirm="删除模板「仅上传归档」？已套用的账号不受影响。">
+                <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      
+        <tr>
+          <td><strong>只读下载</strong></td>
+          <td>
+            
+              读<div class="muted">自定义（覆盖组）</div>
+            
+          </td>
+          <td>
+            <span class="badge badge-on">SFTP</span>
+            <span class="badge badge-read">FTP</span>
+            
+          </td>
+          <td>
+            禁删 
+            禁改名 
+            禁覆盖
+            
+          </td>
+          <td class="muted">
+            2 / 0/4096
+          </td>
+          <td class="mono nowrap">2026-12-27 08:30:03</td>
+          <td>
+            <div class="table-actions">
+              <form method="post" action="/templates/1/delete" class="inline-form"
+                    data-confirm="删除模板「只读下载」？已套用的账号不受影响。">
+                <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      
+      </tbody>
+    </table>
+    
+  </div>
+  <div class="card-foot">
+    <span class="hint">套用方式：账号管理页勾选账号 → 批量操作选择「套用权限模板」，或单行点「套用模板」。</span>
+  </div>
+</section>
+
+    </div>
+    <footer>唯识科技SFTP · 仅限授权用户访问 · 所有文件操作均记录审计日志</footer>
+  </main>
+</div>
+
+
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/app.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/theme.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.js?v=1.9.11"></script>
+</body>
+</html>

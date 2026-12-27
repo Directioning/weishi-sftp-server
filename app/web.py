@@ -7,6 +7,7 @@ import hashlib
 import io
 import hmac
 import ipaddress
+import logging
 import os
 import re
 import secrets
@@ -37,6 +38,7 @@ from .security import (LoginGuard, check_password_policy, decrypt_secret, encryp
                        verify_password, verify_totp)
 
 PAGE_SIZE = 40
+log = logging.getLogger(__name__)
 # 1.9.0 数据恢复上传上限（备份含数据库，需比普通导入宽）
 RESTORE_MAX_BYTES = 128 * 1024 * 1024
 PUBLIC_ENDPOINTS = {"login", "healthz", "static"}
@@ -44,7 +46,7 @@ PUBLIC_ENDPOINTS = {"login", "healthz", "static"}
 AUDITOR_SELF_ENDPOINTS = {"login", "logout", "change_password",
                           "account_profile", "account_totp"}
 # 只读审计员允许访问的查看类页面
-AUDITOR_READ_PAGES = {"dashboard", "logs", "logs_export", "security_bans", "help_page",
+AUDITOR_READ_PAGES = {"dashboard", "logs", "logs_export", "security_bans", "help_page", "templates",
                       "static"}
 SESSION_IDLE_SECONDS = 4 * 60 * 60
 ADMIN_PASSWORD_MIN_LEN = 12
@@ -827,7 +829,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             item["speed_text"] = _speed_label(item)
         return render_template("users.html", users=items, keyword=keyword, active="users",
                                sessions=sessions, online_counts=online_counts,
-                               presets=accounts.PRESETS, groups=db.list_groups())
+                               presets=accounts.PRESETS, groups=db.list_groups(),
+                               templates=db.list_perm_templates())
 
     @app.route("/users/new")
     @login_required
@@ -848,7 +851,8 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         user["public_keys_text"] = "\n".join(
             f"{item['key_type']} {item['key_data']} {item.get('comment','')}".strip()
             for item in db.list_user_public_keys(user_id))
-        return render_template("user_form.html", user=user, groups=db.list_groups(), active="users")
+        return render_template("user_form.html", user=user, groups=db.list_groups(), active="users",
+                               templates=db.list_perm_templates())
 
     @app.route("/users/save", methods=["POST"])
     @login_required
@@ -1042,6 +1046,201 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
             n = sftp_app.kick_user(user["username"])
             flash(f"已断开 {n} 个在线会话。" if n else "该账号当前没有在线会话。", "success")
         return redirect(url_for("users"))
+
+    # ------------------------------------------------------------ 1.9.11 批量操作与权限模板
+    def _batch_user_ids() -> list[int]:
+        ids: list[int] = []
+        for raw in request.form.getlist("user_ids"):
+            try:
+                value = int(str(raw).strip())
+            except (TypeError, ValueError):
+                continue
+            if value > 0 and value not in ids:
+                ids.append(value)
+        return ids
+
+    def _apply_template_to_user(user: dict, template: dict) -> list[str]:
+        """把模板字段拷到账号上；不能生效的字段跳过并返回提示，绝不半途改一半。"""
+        fields = db.template_payload(template)
+        warns: list[str] = []
+        if "perm_mode" in fields:
+            fields["perm_mode"] = "custom" if fields["perm_mode"] == "custom" else "inherit"
+        if not int(fields.get("allow_sftp") or 0) and not int(fields.get("allow_ftp") or 0):
+            fields["allow_sftp"] = 1
+            warns.append("模板没开任何协议，已保留 SFTP")
+        if int(fields.get("pubkey_only") or 0) and not db.list_user_public_keys(user["id"]):
+            fields.pop("pubkey_only", None)
+            warns.append("模板要求仅公钥登录，但该账号没有公钥，已跳过该字段")
+        if fields:
+            db.update_user(int(user["id"]), **fields)
+        return warns
+
+    @app.route("/users/batch", methods=["POST"])
+    @login_required
+    def users_batch():
+        action = (request.form.get("action") or "").strip()
+        ids = _batch_user_ids()
+        if not ids:
+            flash("请先勾选要操作的账号。", "error")
+            return redirect(url_for("users"))
+        users = [u for u in (db.get_user(i) for i in ids) if u]
+        if not users:
+            flash("勾选的账号已不存在。", "error")
+            return redirect(url_for("users"))
+
+        labels = {
+            "enable": "批量启用", "disable": "批量禁用", "kick": "批量断开在线",
+            "group": "批量改分组", "perm": "批量改权限", "template": "批量套用权限模板",
+        }
+        if action not in labels:
+            flash("未知的批量操作。", "error")
+            return redirect(url_for("users"))
+
+        fields: dict[str, Any] = {}
+        detail_extra = ""
+        if action == "enable":
+            fields = {"enabled": 1}
+        elif action == "disable":
+            fields = {"enabled": 0}
+        elif action == "group":
+            group_id = _form_int("group_id", 0)
+            group = db.get_group(group_id) if group_id else None
+            if not group:
+                flash("请选择有效的目标账号组。", "error")
+                return redirect(url_for("users"))
+            fields = {"group_id": group_id}
+            detail_extra = f" → 「{group['name']}」"
+        elif action == "perm":
+            mode = (request.form.get("perm_mode") or "inherit").strip()
+            if mode == "custom":
+                fields = {"perm_mode": "custom", "permissions": _form_perms()}
+                detail_extra = " → 自定义 " + perm_text(int(fields["permissions"]))
+            else:
+                fields = {"perm_mode": "inherit", "permissions": 0}
+                detail_extra = " → 继承账号组"
+        elif action == "template":
+            template = db.get_perm_template(_form_int("template_id", 0))
+            if not template:
+                flash("请选择有效的权限模板。", "error")
+                return redirect(url_for("users"))
+            detail_extra = f" → 模板「{template['name']}」"
+
+        done: list[str] = []
+        skipped: list[str] = []
+        for user in users:
+            try:
+                if action == "kick":
+                    sftp_app.kick_user(user["username"])
+                elif action == "template":
+                    _apply_template_to_user(user, template)
+                else:
+                    db.update_user(int(user["id"]), **fields)
+                done.append(user["username"])
+            except Exception as exc:  # noqa: BLE001
+                log.warning("批量操作失败 action=%s user=%s：%s", action, user["username"], exc)
+                skipped.append(user["username"])
+        if action == "disable":
+            for user in users:
+                if user["username"] in done:
+                    sftp_app.kick_user(user["username"])
+
+        detail = f"{labels[action]}{detail_extra}：成功 {len(done)} 个" + (
+            f"，失败 {len(skipped)} 个（{'、'.join(skipped)}）" if skipped else "")
+        db.audit("user_batch", username=session["admin"], ip=_client_ip(),
+                 detail=(detail + "：" + "、".join(done[:30]))[:500], success=not skipped)
+        if skipped:
+            flash(f"{labels[action]}完成 {len(done)} 个，失败 {len(skipped)} 个："
+                  f"{'、'.join(skipped)}", "error")
+        else:
+            flash(f"{labels[action]}完成，共 {len(done)} 个账号{detail_extra}", "success")
+        return redirect(url_for("users", q=request.form.get("q", "")))
+
+    @app.route("/users/<int:user_id>/apply_template", methods=["POST"])
+    @login_required
+    def user_apply_template(user_id: int):
+        user = db.get_user(user_id)
+        template = db.get_perm_template(_form_int("template_id", 0))
+        if not user:
+            flash("账号不存在。", "error")
+        elif not template:
+            flash("请选择有效的权限模板。", "error")
+        else:
+            warns = _apply_template_to_user(user, template)
+            db.audit("template_apply", username=session["admin"], ip=_client_ip(),
+                     detail=f"账号 {user['username']} 套用模板「{template['name']}」"
+                            + ("；" + "；".join(warns) if warns else ""))
+            flash(f"已把模板「{template['name']}」应用到 {user['username']}。"
+                  + ("注意：" + "；".join(warns) if warns else ""),
+                  "error" if warns else "success")
+        return redirect(url_for("users"))
+
+    @app.route("/templates")
+    @login_required
+    def templates():
+        return render_template("templates.html", items=db.list_perm_templates(),
+                               users=db.list_users(), active="templates")
+
+    @app.route("/templates/save", methods=["POST"])
+    @login_required
+    def template_save():
+        name = (request.form.get("name") or "").strip()
+        template_id = _form_int("template_id", 0)
+        from_user = _form_int("from_user_id", 0)
+        if not name:
+            flash("请填写模板名称。", "error")
+            return redirect(url_for("templates"))
+        if not template_id and db.get_perm_template_by_name(name):
+            flash(f"模板「{name}」已存在，请换个名称或直接改用它。", "error")
+            return redirect(url_for("templates"))
+        if from_user:
+            user = db.get_user(from_user)
+            if not user:
+                flash("要复制的账号不存在。", "error")
+                return redirect(url_for("templates"))
+            payload: dict[str, Any] = {k: int(user.get(k) or 0)
+                                       for k in db.TEMPLATE_FIELDS if k != "perm_mode"}
+            payload["perm_mode"] = "custom" if user.get("perm_mode") == "custom" else "inherit"
+            payload["permissions"] = int(user.get("permissions") or 0)
+        else:
+            mode = "custom" if (request.form.get("perm_mode") or "inherit") == "custom" else "inherit"
+            payload = {
+                "perm_mode": mode,
+                "permissions": _form_perms() if mode == "custom" else 0,
+                "deny_delete": 1 if request.form.get("deny_delete") else 0,
+                "deny_rename": 1 if request.form.get("deny_rename") else 0,
+                "deny_overwrite": 1 if request.form.get("deny_overwrite") else 0,
+                "pubkey_only": 1 if request.form.get("pubkey_only") else 0,
+                "allow_sftp": 1 if request.form.get("allow_sftp") else 0,
+                "allow_ftp": 1 if request.form.get("allow_ftp") else 0,
+                "max_sessions": max(0, _form_int("max_sessions", 0)),
+                "upload_kbps": max(0, _form_int("upload_kbps", 0)),
+                "download_kbps": max(0, _form_int("download_kbps", 0)),
+            }
+            if not payload["allow_sftp"] and not payload["allow_ftp"]:
+                payload["allow_sftp"] = 1
+                flash("模板至少要开一种协议，已默认保留 SFTP。", "error")
+        try:
+            db.save_perm_template(name, template_id, **payload)
+        except Exception as exc:  # noqa: BLE001
+            flash(f"保存模板失败：{exc}", "error")
+            return redirect(url_for("templates"))
+        db.audit("template_save", username=session["admin"], ip=_client_ip(),
+                 detail=f"{'更新' if template_id else '新建'}权限模板「{name}」"
+                        f"（{'复制自账号 ' + str(from_user) if from_user else '手工配置'}）")
+        flash(f"权限模板「{name}」已保存。", "success")
+        return redirect(url_for("templates"))
+
+    @app.route("/templates/<int:template_id>/delete", methods=["POST"])
+    @login_required
+    def template_delete(template_id: int):
+        template = db.get_perm_template(template_id)
+        if template and db.delete_perm_template(template_id):
+            db.audit("template_delete", username=session["admin"], ip=_client_ip(),
+                     detail=f"删除权限模板「{template['name']}」")
+            flash(f"模板「{template['name']}」已删除（已套用的账号不受影响）。", "success")
+        else:
+            flash("模板不存在。", "error")
+        return redirect(url_for("templates"))
 
     # ------------------------------------------------------------ 导入导出
     @app.route("/users/export.csv")
@@ -2620,3 +2819,6 @@ def _import_users(rows: list[dict[str, str]]) -> dict[str, Any]:
                            allow_sftp, allow_ftp)
             result["created"] += 1
     return result
+
+
+

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>数据备份 · 唯识科技SFTP</title>
+  <script>
+    /* 1.9.10 深色模式：首屏前定主题，避免闪白。默认跟随系统，可在右上角手动切换。 */
+    (function () {
+      try {
+        var saved = localStorage.getItem("weishi-theme") || "auto";
+        var dark = saved === "dark" || (saved === "auto" &&
+          window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+        document.documentElement.setAttribute("data-theme-mode", saved);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/style.css?v=1.9.11">
+  <link rel="stylesheet" href="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.css?v=1.9.11">
+</head>
+<body>
+
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">唯</span>
+      <div>
+        <div class="brand-name">唯识科技SFTP</div>
+        <div class="brand-sub">Enterprise File Transfer</div>
+      </div>
+    </div>
+    <nav class="nav">
+      <div class="nav-label">管理</div>
+      <a href="/" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="7" height="7" rx="1.6"/><rect x="14" y="3" width="7" height="7" rx="1.6"/><rect x="3" y="14" width="7" height="7" rx="1.6"/><rect x="14" y="14" width="7" height="7" rx="1.6"/></svg>
+        总览
+      </a>
+      
+      <a href="/groups" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        账号组
+      </a>
+      
+      
+      <a href="/users" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><circle cx="17.5" cy="9.5" r="2.4"/><path d="M16 14.5c2.8-.3 4.5 1.4 4.5 4"/></svg>
+        账号管理
+      </a>
+      <a href="/users/import" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v12"/><path d="M7.5 10.5 12 15l4.5-4.5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+        批量导入
+      </a>
+      <a href="/templates" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v4H4z"/><path d="M4 13h7v6H4z"/><path d="M13 13h7v6h-7z"/></svg>
+        权限模板
+      </a>
+      
+      <div class="nav-label">系统</div>
+      <a href="/logs" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14a1 1 0 0 1 1 1v15H4V5a1 1 0 0 1 1-1z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>
+        审计日志
+      </a>
+      <a href="/security/bans" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3 5 6v5c0 4.6 3 7.6 7 10 4-2.4 7-5.4 7-10V6l-7-3z"/><path d="m9 12 2 2 4-4"/></svg>
+        安全封禁
+      </a>
+      
+      <a href="/versions" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>
+        版本历史
+      </a>
+      <a href="/recycle" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h16M7 7l1 13h8l1-13"/><path d="M9 7V4h6v3"/></svg>
+        回收站
+      </a>
+      <a href="/settings" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        系统设置
+      </a>
+      
+      
+      <a href="/admins" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3.1 2.5-5 5.5-5s5.5 1.9 5.5 5"/><path d="M16 8.5h5M18.5 6v5"/></svg>
+        管理员
+      </a>
+      <a href="/backup" class="active">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><ellipse cx="12" cy="6" rx="7.5" ry="3"/><path d="M4.5 6v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3V6"/><path d="M4.5 12v6c0 1.7 3.4 3 7.5 3s7.5-1.3 7.5-3v-6"/></svg>
+        数据备份
+      </a>
+      
+      <a href="/help" class="">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 1 1 4.6 2.6c-.9.6-1.8 1.1-1.8 2.2"/><circle cx="12" cy="17.2" r=".9"/></svg>
+        功能说明
+      </a>
+    </nav>
+    <div class="sidebar-foot">
+      版本 1.9.11 · 本地管理台<br>
+      2026-12-27 08:30
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="crumb"><span class="crumb-root">管理台</span><span class="crumb-sep">/</span><strong>数据备份</strong></div>
+      <div class="topbar-right">
+        <span class="status-pill on" title="0.0.0.0:2222" data-server-status>
+          <span class="dot"></span>
+          <span data-status-label>运行中</span>
+        </span>
+        <div class="user-chip">
+          <span class="avatar">A</span>
+          <span class="user-meta"><b>admin</b><small>admin</small></span>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="theme-toggle" id="themeToggle" title="在浅色 / 深色之间切换（跟随系统设置可选）" aria-label="切换主题">
+            <span id="themeIcon">◐</span><span id="themeLabel">主题</span>
+          </button>
+          <a class="btn btn-ghost btn-sm" href="/account/profile">管理员身份</a>
+          <a class="btn btn-ghost btn-sm" href="/account/totp">双因素</a>
+          <a class="btn btn-ghost btn-sm" href="/account/password">修改密码</a>
+          <form method="post" action="/logout" class="inline-form">
+            <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+            <button class="btn btn-ghost btn-sm" type="submit">退出</button>
+          </form>
+        </div>
+      </div>
+    </header>
+
+    <div class="content">
+      
+        
+      
+      
+
+
+<section class="card">
+  <div class="card-head"><h2>生成备份</h2></div>
+  <div class="card-body">
+    <div class="form-grid">
+      <div class="field">
+        <label>数据库</label>
+        <div class="mono">124.0 KB</div>
+        <div class="hint">数据目录：<span class="mono">C:\ProgramData\WeishiFTP</span></div>
+      </div>
+      <div class="field">
+        <label>上次备份</label>
+        <div class="mono">尚未备份</div>
+        
+        <div class="hint">建议每周至少一次，并在恢复演练前先备份。</div>
+        
+      </div>
+    </div>
+    <div class="hint">
+      备份包含数据库、SSH 主机密钥、审计哈希链密钥（secret.key）、来源白名单与证书。
+      主机密钥和 secret.key 属于凭证级文件：拿到备份即可冒充本服务器，请按密级保管。
+    </div>
+    <form method="post" action="/backup/create" class="inline-form">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <button class="btn btn-primary" type="submit">生成并下载备份</button>
+    </form>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>从备份恢复</h2><span class="badge badge-off">高危操作</span></div>
+  <div class="card-body">
+    <form method="post" action="/backup/restore" enctype="multipart/form-data"
+          data-confirm="确认用该备份替换现有数据？服务重启后生效。">
+      <input type="hidden" name="_csrf" value="vrNvnoi_7EsOIi-suyYNkjnPCZ1Ibau1qJyJzFOmmYQ">
+      <div class="form-grid one">
+        <div class="field">
+          <label for="file">备份文件（.wftpbackup）</label>
+          <input id="file" name="file" type="file" accept=".wftpbackup,.zip" required>
+          <div class="hint">上传后会逐文件校验 SHA256，校验不通过不会落地。最大 128 MB。</div>
+        </div>
+        <div class="field">
+          <label for="confirm">输入 RESTORE 确认</label>
+          <input id="confirm" name="confirm" type="text" placeholder="RESTORE" autocomplete="off">
+        </div>
+      </div>
+      <button class="btn btn-danger" type="submit">上传并暂存恢复</button>
+    </form>
+    <div class="hint">
+      恢复采用「重启生效」：当前进程不替换正在使用的数据库文件，避免恢复过程被写入打断。
+      恢复后如需回退，到数据目录的 <span class="mono">restore_rollback_时间戳\</span> 取回原文件。
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head"><h2>最近一次恢复</h2></div>
+  <div class="card-body">
+    
+      <div class="empty"><strong>尚未执行过恢复</strong>该服务器从未用备份覆盖过数据。</div>
+    
+  </div>
+</section>
+
+    </div>
+    <footer>唯识科技SFTP · 仅限授权用户访问 · 所有文件操作均记录审计日志</footer>
+  </main>
+</div>
+
+
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/app.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/theme.js?v=1.9.11"></script>
+<script src="file:///C:/Users/EDY/Doubao/chats/2026-11-24/new-chat/SFTP-Server/app/static/folder-picker.js?v=1.9.11"></script>
+</body>
+</html>

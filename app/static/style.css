@@ -869,8 +869,69 @@ html[data-theme="dark"] .hint,
 html[data-theme="dark"] .sub{color:var(--muted)}
 html[data-theme="dark"] .login-page{background:#0b1220}
 
+/* 深色模式：把带硬编码浅底/深字的组件统一到暗色面板，避免“黑底黑字” */
+html[data-theme="dark"] .card-head{background:transparent;border-bottom-color:var(--line)}
+html[data-theme="dark"] .card-body{background:transparent}
+html[data-theme="dark"] .card-foot{background:#141c2b;border-top-color:var(--line)}
+html[data-theme="dark"] .card-foot .hint{color:var(--muted)}
+html[data-theme="dark"] .stat{background:var(--panel);border-color:var(--line)}
+html[data-theme="dark"] .sec-item,
+html[data-theme="dark"] .res-head,
+html[data-theme="dark"] .res-head b,
+html[data-theme="dark"] .res-foot b,
+html[data-theme="dark"] .drive-line>b,
+html[data-theme="dark"] .stat .label,
+html[data-theme="dark"] .stat .value,
+html[data-theme="dark"] .table td,
+html[data-theme="dark"] .table .mono,
+html[data-theme="dark"] .field label,
+html[data-theme="dark"] .crumb strong,
+html[data-theme="dark"] .empty strong,
+html[data-theme="dark"] .chart-empty strong,
+html[data-theme="dark"] .user-meta b{color:var(--text)}
+html[data-theme="dark"] .badge-none,
+html[data-theme="dark"] .badge-off,
+html[data-theme="dark"] .badge-inherit{background:#2a3448;color:var(--muted)}
+html[data-theme="dark"] .progress{background:rgba(255,255,255,.12)}
+html[data-theme="dark"] .chart-track{border-left-color:var(--line);
+  background-image:repeating-linear-gradient(to top,rgba(255,255,255,.07) 0,rgba(255,255,255,.07) 1px,transparent 1px,transparent 25%)}
+html[data-theme="dark"] .chart-track .chart-zero{background:#3a4760}
+html[data-theme="dark"] .chart-empty{background:#141c2c;border-color:var(--line);color:var(--muted)}
+html[data-theme="dark"] .chart-xlabel,
+html[data-theme="dark"] .chart-note{color:var(--muted)}
+html[data-theme="dark"] .chart-bar.nodata{border-top-color:var(--line)}
+html[data-theme="dark"] .range-tab{color:var(--muted)}
+html[data-theme="dark"] .range-tab:hover{background:#243052;color:var(--text)}
+html[data-theme="dark"] .range-tab.active{background:#243052;color:#c8ceff}
+html[data-theme="dark"] .live-chip{background:var(--green-soft);color:var(--green)}
+html[data-theme="dark"] .alert-warning{background:#3a2c17;border-color:#6b5320;color:#f7d08a}
+html[data-theme="dark"] .disk-space.unknown{background:#2a3448;border-color:var(--line);color:var(--muted)}
+
 /* 主题切换按钮 */
 .theme-toggle{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border-radius:9px;
   border:1px solid var(--line);background:#fff;color:var(--muted);cursor:pointer;font-size:12.5px}
 .theme-toggle:hover{color:var(--brand)}
 html[data-theme="dark"] .theme-toggle{background:#1b2437;color:#b9c6dd}
+
+/* 1.9.11：账号页批量操作条与勾选列 */
+.batch-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 10px;margin:0 0 8px;
+  border:1px solid var(--line,#e3e8ee);border-radius:8px;background:var(--surface-2,#f7f9fb)}
+.batch-bar select,.batch-bar input[type="number"]{padding:4px 6px;border-radius:6px}
+.users-table .batch-col{width:36px;text-align:center;padding-left:6px;padding-right:0}
+/* 多了「选」列之后列宽要重排，否则 100% + 36px 会把表格顶出容器 */
+.users-table{min-width:1180px}
+.users-table th:nth-child(1){width:36px}
+.users-table th:nth-child(2){width:8.5%}
+.users-table th:nth-child(3){width:15.5%}
+.users-table th:nth-child(4){width:9.5%}
+.users-table th:nth-child(5){width:6.5%}
+.users-table th:nth-child(6){width:14%}
+.users-table th:nth-child(7){width:8.5%}
+.users-table th:nth-child(8){width:10%}
+.users-table th:nth-child(9){width:8%}
+.users-table th:nth-child(10){width:12%}
+.users-table td:nth-child(5){min-width:0}
+.users-table td:nth-child(6){min-width:120px}
+.users-table td:nth-child(2){max-width:none}
+.users-table td:nth-child(3){max-width:168px}
+html[data-theme="dark"] .batch-bar{background:#1b2430;border-color:#2b3644}
