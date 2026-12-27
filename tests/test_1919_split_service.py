@@ -151,11 +151,9 @@ def case_quota():
         storage.reset_for_tests()
         check("写入 3MB 后超过 1MB 配额", svc.quota_exceeded() is True)
 
-    # 磁盘保护：把阈值调到 1TB，任何写入都应被拦
-    from app import database as db
-    old = db.get_setting("min_free_mb", "2048")
-    db.set_settings({"min_free_mb": str(1024 * 1024)})
-    diskguard.reset_for_tests()
+    # 磁盘保护：直接让 diskguard 报告「空间不足」，不触碰数据库设置
+    original_check = diskguard.check_write
+    diskguard.check_write = lambda root, *a, **k: (False, "磁盘剩余空间不足")
     try:
         with tempfile.TemporaryDirectory() as tmp:
             svc = FileService({"root": tmp, "perms": PERM_READ | PERM_WRITE})
@@ -166,7 +164,7 @@ def case_quota():
                 check("磁盘不足时 pre_write 抛 Denied", "磁盘" in str(exc) or "空间" in str(exc),
                       str(exc))
     finally:
-        db.set_settings({"min_free_mb": old or "2048"})
+        diskguard.check_write = original_check
         diskguard.reset_for_tests()
 
 
@@ -242,16 +240,15 @@ def case_bulk_counter():
     print("\n[8] 批量破坏性操作计数（跨协议共享）")
     FileService({"username": "bulk-u"}).reset_bulk_state()
     ctx = {"username": "bulk-u", "ip": "9.9.9.9"}
-    from app import database as db
-    old_t = db.get_setting("bulk_op_threshold", "50")
-    db.set_settings({"bulk_op_threshold": "3", "bulk_op_window_sec": "600"})
     try:
         counts = [FileService(ctx).note_destructive("删除", "/a") for _ in range(3)]
         check("同账号计数累加", counts == [1, 2, 3], counts)
         check("换协议也计入同一账号", FileService(ctx).note_destructive("覆盖", "/b") == 4)
+        check("换账号各自独立", FileService({"username": "bulk-v", "ip": "9.9.9.9"})
+              .note_destructive("删除", "/c") == 1)
     finally:
-        db.set_settings({"bulk_op_threshold": old_t or "50"})
         FileService({"username": "bulk-u"}).reset_bulk_state()
+        FileService({"username": "bulk-v"}).reset_bulk_state()
 
 
 def main():
