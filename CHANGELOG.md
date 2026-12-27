@@ -1,5 +1,29 @@
 # 更新日志
 
+## 2.0.7（2026-12-27）
+
+**依赖分层与打包冒烟（工程化补课）**
+
+以前 `requirements.txt` 一份文件混装运行、打包、测试、老系统四类依赖：生产机上装着 PyInstaller，
+CI 一条线装全套，出了问题分不清是代码坏了还是装错了版本。2.0.7 把它拆干净，并给打包链加上「跑不起来就不许出包」的门。
+
+- **依赖分五层**（`requirements/`）：`runtime.txt`（运行必需，生产只装这份）、`build.txt`（= runtime + PyInstaller 及其依赖）、
+  `test.txt`（= runtime，测试不额外要包）、`production.txt`（= runtime，并明确禁止装 build/test）、
+  `legacy.txt`（3.8 老轮子）。**版本一个不改，只是按「谁需要它」重新归类**：
+  `runtime ∪ build` 与 `requirements-312.txt` 包集合完全一致，`legacy` 与 `requirements.txt` 逐条一致，老文件原样保留。
+- **锁定文件**：`requirements/lock-312.txt` 与 `lock-38.txt` 由构建当前 exe 的两个解释器现场 `pip freeze` 产出
+  （排除 pip / setuptools），随 Release 附件公开，`pip install -r requirements/lock-312.txt` 即可复现同一套构建环境。
+- **打包后冒烟**：`tools/build_exe.py` 在出安装包前自动执行 `WeishiFTP.exe --version` 与
+  `--init-only --data-dir <临时目录>`，版本串不对、退出码非 0、或没建出数据库都直接让打包失败；
+  调试可用 `--skip-smoke`（发版禁止）。
+- **CI 拆三条独立作业**：严格线（只装 runtime+test，3.11 / 3.12 / 3.13 跑全量用例）、
+  兼容线（3.8 + legacy pin，用 `tools/run_tests.py` 跑同一套脚本）、打包线（build 依赖真的打一次 exe，
+  含冒烟）。三条线各自报告，任一条红都不会被另一条掩盖；安装验证同步改用 `requirements/build.txt`。
+- **测试**：新增 `tests/test_207_packaging.py`（73 项）：清单完整性、分层与老口径逐包一致、
+  **代码里 import 的第三方包必须在 runtime 里**、锁文件可解析且不矛盾、冒烟步骤位置与失败语义、
+  CI 三线各自装对应层、README 分层说明。
+- 全量套件 42 个脚本 / 2134 项，Python 3.8.10 与 3.12.10 双运行时全绿。
+
 ## 2.0.6（2026-12-27）
 
 可观测性与告警分级：服务状态变成监控平台能直接消费的数字，告警从「有就发」变成「分级、可抑制、有留痕」。

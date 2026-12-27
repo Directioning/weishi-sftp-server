@@ -5,7 +5,7 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-2.0.6-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-2.0.7-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Tests" src="https://img.shields.io/badge/tests-1%2C637%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
@@ -14,11 +14,11 @@
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v2.0.6-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v2.0.7-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.12-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（77 页 PDF）](docs/唯识科技SFTP-使用说明书-2.0.6.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（80 页 PDF）](docs/唯识科技SFTP-使用说明书-2.0.7.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -112,6 +112,7 @@
 - **审计与合规报表**（2.0.3）：登录 / 越权 / 删除 / 下载 / 账号变更 / 封禁六类动作按周、月、季、年或自定义区间
   一键汇总为 Excel + HTML + PDF；每条记录只归一类、加总对得上，高风险单独汇总；支持每月定时生成并复用告警渠道投递，
   失败重试三次并留死信，命令行也能直接出报表
+- **依赖分层与 CI 三线**（2.0.7）：`requirements/` 按「谁需要它」拆成 runtime / build / test / production / legacy 五份清单，版本一个不改、只重新归类；`lock-312.txt` / `lock-38.txt` 是从构建当前 exe 的那两个解释器现场 `pip freeze` 出的锁文件，随 Release 附件公开，照它装就能复现同一套环境；CI 拆成严格线（只装 runtime+test，最小依赖跑全量回归）/ 兼容线（3.8 + legacy pin 跑同一套脚本）/ 打包线（build 依赖真的打一次 exe）三条独立作业，任一条红都不会被别的线掩盖；`build_exe.py` 打完自动冒烟——`--version` 与 `--init-only` 跑不过就直接失败，不允许「打出来了但跑不起来」的包进 Release
 - **3.12 打包链**（2.0.2）：exe 改由 Python 3.12 构建，依赖换成 3.12 口径的 `requirements-312.txt`（3.8 的旧 pin 没有 cp312 轮子，两份不混用）；打包收成 `tools/build_exe.py` 一条命令（PyInstaller → 签名（无证书明确跳过）→ 写 build_info.json → Inno Setup），带环境预检与产物体积/哈希输出，`--legacy` 可打 3.8 兼容包；CI 与安装验证同步切到 3.12 口径
 - **限速与并发治理**（2.0.1）：限速从「按连接」改成「按账号 / 按账号组共享一份配额」——同一账号多开连接不再翻倍，账号组可设 `max_kbps` 作为组的总出口，组内连接按票据轮转接近均分（令牌桶 + 0.5 秒突发额度，短突发不被打断）；并发满时先排队等空位再决定是否拒绝（新设置项 `admission_wait_seconds`，默认 5 秒，0 = 旧的立刻拒绝），超时原因写明等待时长；总览新增「限速与队列」卡片，看得到池数量、在等连接、生效次数与放行量
 - **常用筛选一键复用**（1.9.17）：账号管理与审计日志支持把当前筛选条件存成命名预设（最多 12 条），下次点名字直接重查，单条可删；存在浏览器本地，属「这台电脑这位管理员」的习惯；对应 1.9.3 审查意见 #53
@@ -216,8 +217,8 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-2.0.6.exe`，右键以管理员身份运行
-   - 1.9.21 起每个 Release 都附带 `SHA256SUMS.txt`，可先核对哈希再安装：`Get-FileHash .\WeishiFTP-Setup-2.0.6.exe -Algorithm SHA256`
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-2.0.7.exe`，右键以管理员身份运行
+   - 1.9.21 起每个 Release 都附带 `SHA256SUMS.txt`，可先核对哈希再安装：`Get-FileHash .\WeishiFTP-Setup-2.0.7.exe -Algorithm SHA256`
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**
@@ -231,7 +232,7 @@ git clone https://github.com/Directioning/weishi-sftp-server.git
 cd weishi-sftp-server
 python -m venv .venv
 .\.venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements/runtime.txt
 
 # 前台运行，管理台 http://127.0.0.1:8080
 python run.py
@@ -312,12 +313,12 @@ weishi-sftp-server/
 │   ├── data/cn_ip_list.txt  # 中国大陆 IPv4 段（离线数据）
 │   ├── static/              # 样式与前端脚本
 │   └── templates/           # Jinja2 页面
-├── tests/                   # 1637 项自动化测试（35 个脚本，与 CI 同口径）
+├── tests/                   # 2134 项自动化测试（42 个脚本，与 CI 同口径）
 ├── tools/                   # 打包、品牌替换、服务加固、预览生成
 ├── docs/                    # 使用说明书与截图
 ├── build.spec               # PyInstaller 打包脚本
 ├── installer.iss            # Inno Setup 安装脚本
-├── requirements.txt
+├── requirements/            # 依赖分层：runtime / build / test / production / legacy + 锁文件
 └── run.py                   # 本地运行入口
 ```
 
@@ -486,10 +487,10 @@ python tools\run_tests.py
 2.0.2 起**一条命令**即可，默认用 **Python 3.12** 打包（3.8 保留为 legacy）：
 
 ```powershell
-# 0. 装打包依赖（3.12 口径；老系统用 requirements.txt 走 3.8）
-python -m pip install -r requirements-312.txt
+# 0. 装打包依赖（3.12 口径；3.8 老系统用 requirements/legacy.txt）
+python -m pip install -r requirements/build.txt
 
-# 1. 打包 exe → 签名（没证书会明确跳过）→ 写 build_info.json → 出安装包
+# 1. 打包 exe → 签名（没证书会明确跳过）→ 写 build_info.json → 产物冒烟 → 出安装包
 python tools/build_exe.py
 
 # 需要兼容老系统（Windows Server 2012 R2 等）时，用 3.8 打一份 legacy exe
@@ -497,6 +498,19 @@ tools\py38\python.exe tools/build_exe.py --legacy
 
 # 只要 exe、不要安装包
 python tools/build_exe.py --no-installer
+
+# 调试时可以跳过产物冒烟（发版不要用）
+python tools/build_exe.py --skip-smoke
+
+依赖怎么装，看你要干什么（2.0.7 起分层，版本与老的 requirements 文件完全一致）：
+
+| 场景 | 安装命令 | 说明 |
+| --- | --- | --- |
+| 生产部署 / 源码运行 | `pip install -r requirements/production.txt` | 只有运行必需，不带 PyInstaller |
+| 跑测试 | `pip install -r requirements/test.txt` | 等同 runtime，测试不额外要包 |
+| 打 exe / 安装包 | `pip install -r requirements/build.txt` | runtime + PyInstaller 及其依赖 |
+| 3.8 老系统 | `pip install -r requirements/legacy.txt` | 老轮子，与 3.12 口径不通用 |
+| 复现官方构建环境 | `pip install -r requirements/lock-312.txt` | 与当前 exe 完全一致的现场 |
 
 # 可选：换客户品牌后重打包
 .\tools\build-brand.ps1 -ProductName "示例文件交换平台" -Company "示例科技" -Build

@@ -1,0 +1,20 @@
+# 唯识科技SFTP —— build —— 打包 exe / 安装包（Python 3.12）
+#
+# 2.0.7 起依赖分四层，任何一层都不该再出现「顺手装个打包工具」：
+#   runtime.txt    运行必需（生产机器只装这一层）
+#   build.txt      打 exe / 安装包用（= runtime + PyInstaller 及其依赖）
+#   test.txt       跑测试用（= runtime，测试脚本只用标准库 + 运行期依赖）
+#   production.txt 生产部署（= runtime，且明确禁止装 build/test）
+#   legacy.txt     3.8 老环境全量 pin（老系统 / 老轮子，与 3.12 口径不通用）
+#
+# 版本来源：runtime/build 取自 requirements-312.txt（3.12 实测），legacy 取自 requirements.txt。
+# 锁定文件（与当前 exe 完全一致的现场）见 lock-312.txt / lock-38.txt。
+-r runtime.txt
+
+# 仅打包期需要：PyInstaller 及其依赖
+altgraph==0.17.5
+packaging==26.4
+pefile==2024.8.26
+pyinstaller==6.22.3
+pyinstaller-hooks-contrib==2026.11
+pywin32-ctypes==0.2.3

@@ -9,7 +9,8 @@
 
 1. **默认 3.12**（推荐运行时），`--legacy` 走 3.8 打旧包，用来兼容老系统；
 2. **解释器先校验**：没装 PyInstaller 就先说清楚装哪份 requirements，不要跑到一半才炸；
-3. **顺序固定**：PyInstaller → 签名（没证书就明确跳过）→ 写 build_info.json → ISCC 出安装包；
+3. **顺序固定**：PyInstaller → 签名（没证书就明确跳过）→ 写 build_info.json →
+   **产物冒烟（2.0.7 起：`--version` + `--init-only`，跑不起来直接失败）** → ISCC 出安装包；
 4. **结束时打印产物与 SHA-256**，要粘进说明书/Release 正文时不用再手动算。
 
 用法::
@@ -17,6 +18,7 @@
     python tools/build_exe.py                  # 3.12 打包（默认）
     python tools/build_exe.py --legacy         # 3.8 打包（兼容老系统）
     python tools/build_exe.py --no-installer    # 只出 exe
+    python tools/build_exe.py --skip-smoke     # 跳过产物冒烟（仅调试用）
     python tools/build_exe.py --python C:\\Python312\\python.exe
 
 退出码：0 成功；2 环境不满足（解释器/依赖/ISCC 缺失）；1 某一步失败。
@@ -83,10 +85,64 @@ def _check_env(py: Path) -> None:
     if probe.returncode != 0:
         raise SystemExit(
             "解释器 %s 不满足打包条件：需要 PyInstaller。\n"
-            "  3.12：python -m pip install -r requirements-312.txt\n"
-            "  3.8 ：python -m pip install -r requirements.txt\n"
+            "  3.12：python -m pip install -r requirements/build.txt\n"
+            "        （等价于老的 python -m pip install -r requirements-312.txt）\n"
+            "  3.8 ：python -m pip install -r requirements/legacy.txt\n"
+            "        （等价于老的 python -m pip install -r requirements.txt）\n"
             "原始错误：%s" % (py, (probe.stderr or "").strip()[:300]))
     print("解释器：%s（Python %s）" % (py, probe.stdout.strip()))
+
+
+def _expected_version() -> str:
+    """从 app/config.py 读 APP_VERSION，冒烟时用「版本号」比，而不是比中文串。
+
+    Windows 控制台编码不一定是 UTF-8，产物输出的中文可能被解成乱码；
+    版本号是纯 ASCII，跨编码仍然可靠。
+    """
+    text = (ROOT / "app" / "config.py").read_text(encoding="utf-8")
+    for line in text.splitlines():
+        if line.strip().startswith("APP_VERSION"):
+            return line.split("=")[1].strip().strip('"').strip("'")
+    raise SystemExit("app/config.py 里找不到 APP_VERSION")
+
+
+def _smoke_check(exe: Path) -> int:
+    """2.0.7：产物冒烟 —— 打完的 exe 必须能跑，否则这条打包链就是废的。
+
+    只做两件不碰现场数据的事：
+      1. `--version` 必须退出 0 且版本串与 app/config.py 同源；
+      2. `--init-only --data-dir <临时目录>` 必须退出 0 并真的建出数据库。
+    任何一步失败都返回 1，让打包直接失败，不允许「打出来了但跑不起来」的包进 Release。
+    """
+    import tempfile
+    print("\n>>> 产物冒烟（--version / --init-only）")
+    want = _expected_version()
+    ver = subprocess.run([str(exe), "--version"], capture_output=True, text=True,
+                         encoding="utf-8", errors="replace")
+    out = (ver.stdout or "") + (ver.stderr or "")
+    if ver.returncode != 0 or want not in out:
+        print("!! --version 失败（退出码 %s，期望版本 %s）：%s"
+              % (ver.returncode, want, out.strip()[:300]))
+        return 1
+    print("    --version → %s" % out.strip().splitlines()[0])
+
+    tmp = Path(tempfile.mkdtemp(prefix="wftp-smoke-"))
+    try:
+        ini = subprocess.run([str(exe), "--init-only", "--data-dir", str(tmp)],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if ini.returncode != 0:
+            print("!! --init-only 失败（退出码 %s）：%s"
+                  % (ini.returncode, ((ini.stdout or "") + (ini.stderr or "")).strip()[:500]))
+            return 1
+        db = list(tmp.rglob("*.db"))
+        if not db:
+            print("!! --init-only 退出 0 但没建出数据库：%s" % tmp)
+            return 1
+        print("    --init-only → 建库成功（%s）" % db[0].name)
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -94,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--legacy", action="store_true", help="用 Python 3.8 打包（兼容老系统）")
     parser.add_argument("--python", help="指定解释器路径（默认自动找 3.12 / 3.8）")
     parser.add_argument("--no-installer", action="store_true", help="只出 exe，不跑 Inno Setup")
+    parser.add_argument("--skip-smoke", action="store_true",
+                        help="跳过产物冒烟（--version / --init-only）；CI 与发版不要用")
     parser.add_argument("--clean", action="store_true", default=True, help="PyInstaller 前清缓存（默认开启）")
     args = parser.parse_args(argv)
 
@@ -118,6 +176,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # 3) 构建信息
     if _run([str(py), "tools/write_build_info.py", str(DIST)], "写入 build_info.json") != 0:
+        return 1
+
+    # 3.5) 产物冒烟：跑不起来就不许出包
+    if args.skip_smoke:
+        print("\n（--skip-smoke：跳过产物冒烟）")
+    elif _smoke_check(exe) != 0:
         return 1
 
     # 4) 安装包

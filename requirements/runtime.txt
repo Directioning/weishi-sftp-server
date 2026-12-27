@@ -1,0 +1,32 @@
+# 唯识科技SFTP —— runtime —— 运行必需（Python 3.12）
+#
+# 2.0.7 起依赖分四层，任何一层都不该再出现「顺手装个打包工具」：
+#   runtime.txt    运行必需（生产机器只装这一层）
+#   build.txt      打 exe / 安装包用（= runtime + PyInstaller 及其依赖）
+#   test.txt       跑测试用（= runtime，测试脚本只用标准库 + 运行期依赖）
+#   production.txt 生产部署（= runtime，且明确禁止装 build/test）
+#   legacy.txt     3.8 老环境全量 pin（老系统 / 老轮子，与 3.12 口径不通用）
+#
+# 版本来源：runtime/build 取自 requirements-312.txt（3.12 实测），legacy 取自 requirements.txt。
+# 锁定文件（与当前 exe 完全一致的现场）见 lock-312.txt / lock-38.txt。
+bcrypt==5.1.0
+blinker==1.9.0
+cffi==2.1.1
+click==8.5.1
+cryptography==51.0.1
+et_xmlfile==2.0.0
+flask==3.1.3
+itsdangerous==2.2.0
+jinja2==3.1.6
+markupsafe==3.0.4
+openpyxl==3.1.5
+paramiko==5.1.0
+pyasynchat==1.0.5
+pyasyncore==1.0.5
+pycparser==3.12
+pyftpdlib==2.2.0
+pynacl==1.6.2
+pyopenssl==26.5.1
+pywin32==312
+waitress==3.0.2
+werkzeug==3.1.9

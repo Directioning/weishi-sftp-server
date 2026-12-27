@@ -8,12 +8,9 @@ on:
   workflow_dispatch:
 
 jobs:
-  test:
-    # 1.9.21（审查意见 #64）：从「单点 Python 3.8」扩成 Python × Windows 组合矩阵，
-    # 覆盖 3.8（最低支持线）/ 3.11（过渡）/ 3.13（最新），以及 windows-2022 与最新镜像。
-    # 2.0.0：基线抬到 3.12（新增该组合），3.8 仍保留以证明老环境可跑。
-    # fail-fast: false —— 一条挂了不影响其他组合继续跑，便于一次看清哪些组合真有问题。
-    name: Windows ${{ matrix.os }} / Python ${{ matrix.python }}
+  # ── 2.0.7 严格线：只装 requirements/test.txt（= runtime），证明「最小依赖就能跑通功能」 ──
+  strict:
+    name: 严格线 / Windows ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -21,15 +18,12 @@ jobs:
       matrix:
         include:
           - os: windows-2022
-            python: "3.8"
-          - os: windows-2022
             python: "3.11"
           - os: windows-2022
             python: "3.12"
           - os: windows-latest
             python: "3.13"
     env:
-      # 测试脚本输出中文；runner 默认控制台代码页不是 UTF-8，必须显式指定
       PYTHONIOENCODING: utf-8
       PYTHONUTF8: "1"
 
@@ -42,12 +36,14 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
 
-      - name: Install dependencies
-        # 3.13 上个别固定版本可能没有 wheel，先按 requirements 装，失败再退回不锁版本
+      - name: Install strict deps (runtime + test only)
+        # 2.0.7：严格线只装运行必需依赖，装不上就意味着「代码悄悄依赖了打包期包」。
+        # 3.13 上个别 pin 可能还没 wheel，此时回退到不锁版本，先证明代码可跑再谈版本。
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r requirements/test.txt
           if ($LASTEXITCODE -ne 0) {
+            Write-Host "pinned install failed, falling back to unpinned"
             pip install flask paramiko pyftpdlib werkzeug waitress openpyxl pywin32 bcrypt cryptography pyopenssl
           }
 
@@ -194,3 +190,64 @@ jobs:
       # 2.0.6 新增：Prometheus 指标文本 / 真实健康探针 / 告警分级与静默、轨迹与死信
       - name: Metrics, health probe & alert severity (2.0.6)
         run: python tests/test_206_metrics.py
+      # 2.0.7 新增：依赖分层（runtime/build/test/production/legacy + 锁文件）、打包后冒烟、CI 三线自检
+      - name: Dependency layers & post-build smoke (2.0.7)
+        run: python tests/test_207_packaging.py
+
+  # ── 2.0.7 兼容线：3.8 + legacy pin，一条命令跑完同一套脚本 ──
+  compat:
+    name: 兼容线 / Windows 2022 / Python 3.8 (legacy)
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.8
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"
+          cache: pip
+
+      - name: Install legacy deps
+        run: |
+          python -m pip install --upgrade "pip<24"
+          pip install -r requirements/legacy.txt
+
+      - name: Compile check
+        run: python -m compileall -q app tests
+
+      - name: Full suite on legacy runtime
+        run: python tools/run_tests.py
+
+
+  # ── 2.0.7 打包线：build 依赖 + 真的打一次 exe，产物跑不起来就失败 ──
+  packaging:
+    name: 打包线 / Windows 2022 / Python 3.12
+    runs-on: windows-2022
+    timeout-minutes: 30
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install build deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements/build.txt
+
+      - name: Build exe (with post-build smoke)
+        # build_exe.py 自带冒烟：--version 与 --init-only 不通过则本步骤直接失败
+        run: python tools/build_exe.py --no-installer
+
