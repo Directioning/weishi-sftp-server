@@ -119,6 +119,9 @@ jobs:
       # 1.9.12 新增：账号流量统计、三级并发限制
       - name: Account traffic stats / 3-level concurrency caps (56)
         run: python tests/test_1912_traffic.py
+      # 1.9.13 新增：运行体检（端口 / 磁盘 / 数据库 / 证书 / 在线连接）
+      - name: Runtime health checks (59)
+        run: python tests/test_1913_health.py
 
   # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
   compat313:
@@ -145,6 +148,7 @@ jobs:
           python tests/test_1910_health.py
           python tests/test_1911_batch.py
           python tests/test_1912_traffic.py
+          python tests/test_1913_health.py
           python tests/test_197_users.py
           python tests/test_199_versions.py
           python tests/test_admin_backup.py

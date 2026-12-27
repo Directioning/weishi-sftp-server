@@ -28,7 +28,7 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from . import database as db
 from . import firewall
 from . import alerts
-from . import accounts, autobackup, diskguard, geo, limits, policy, protection, transfers
+from . import accounts, autobackup, diskguard, geo, health, limits, policy, protection, transfers
 from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
@@ -506,8 +506,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         data = db.stats()
         status = sftp_app.status()
         ftp_status = ftp_app.status()
-        sessions = sftp_app.online_sessions() + ftp_app.online_sessions()
-        sessions.sort(key=lambda item: item.get("created", 0), reverse=True)
+        sessions = health.session_rows(sftp_app.online_sessions() + ftp_app.online_sessions())
         logs, _total = db.list_logs(page=1, per_page=10)
         guard_stats = guard.snapshot()
         data.update(status)
@@ -553,6 +552,34 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                                root_warnings=root_warning, active="dashboard",
                                metrics=METRICS.snapshot(), drives=drives,
                                ftp=ftp_status, ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
+
+    @app.route("/health")
+    @login_required
+    def health_page():
+        """1.9.13（#43/#44/#45/#42）：运行体检页——端口、存储、数据库、证书与在线连接明细。"""
+        sftp_status = sftp_app.status()
+        ftp_status = ftp_app.status()
+        roots = []
+        try:
+            for group in db.list_groups():
+                roots.append((f"账号组「{group['name']}」", str(group["root_dir"])))
+        except Exception:  # noqa: BLE001 - 组目录读不到不影响体检
+            log.debug("读取账号组目录失败", exc_info=True)
+        web_host, web_port = "0.0.0.0", 0
+        if runtime is not None:
+            web_host = str(getattr(runtime, "web_host", "0.0.0.0") or "0.0.0.0")
+            web_port = int(getattr(runtime, "web_port", 0) or 0)
+        if not web_port:
+            host_text, _, port_text = str(request.host or "").rpartition(":")
+            web_host = host_text or "0.0.0.0"
+            web_port = int(port_text) if port_text.isdigit() else 0
+        report = health.snapshot(sftp_status, ftp_status, web_host, web_port,
+                                 db.get_setting("web_https", "0") == "1",
+                                 group_roots=roots, runtime=runtime)
+        sessions = health.session_rows(sftp_app.online_sessions() + ftp_app.online_sessions())
+        return render_template("health.html", report=report, sessions=sessions,
+                               active="health", sftp=sftp_status, ftp=ftp_status,
+                               ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
 
     @app.route("/api/status")
     @login_required

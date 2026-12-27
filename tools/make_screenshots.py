@@ -7,6 +7,7 @@
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -111,7 +112,16 @@ class FakeSFTP:
         pass
 
     def online_sessions(self):
-        return []
+        # 1.9.13：体检页与总览页要展示在线连接明细（纯演示数据）
+        now = time.time()
+        return [
+            {"sid": "demo-sid-0", "username": "finance_li", "ip": "10.10.6.24",
+             "protocol": "SFTP", "created": now - 5120, "bytes_in": 8 * 1024 * 1024,
+             "bytes_out": 42 * 1024 * 1024, "idle_text": "2 分钟"},
+            {"sid": "demo-sid-2", "username": "audit_viewer", "ip": "10.10.6.51",
+             "protocol": "SFTP", "created": now - 860, "bytes_in": 0,
+             "bytes_out": 3 * 1024 * 1024, "idle_text": "刚刚"},
+        ]
 
     # 1.9.12：流量页要读全站并发上限
     max_sessions_global = 0
@@ -128,11 +138,19 @@ class FakeFTP:
         pass
 
     def online_sessions(self):
-        return []
+        return [
+            {"sid": "demo-sid-1", "username": "backup_sync", "ip": "10.10.7.8",
+             "protocol": "FTP", "created": time.time() - 240, "bytes_in": 1 * 1024 * 1024,
+             "bytes_out": 0, "idle_text": "刚刚"},
+        ]
 
 
 class FakeMaintenanceRuntime:
     """文档截图用：演示「维护线程在跑、四个任务都有结果」的状态。"""
+
+    # 1.9.13：体检页要读管理台监听地址与端口
+    web_host = "127.0.0.1"
+    web_port = 8080
 
     def maintenance_status(self):
         return {
@@ -252,7 +270,8 @@ for _i, (_u, _g, _p) in enumerate([("finance_li", g1, "SFTP"), ("backup_sync", g
 
 for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "settings"),
                    ("/logs", "logs"), ("/users", "users"), ("/templates", "templates"),
-                   ("/backup", "backup"), ("/admins", "admins"), ("/traffic", "traffic")]:
+                   ("/backup", "backup"), ("/admins", "admins"), ("/traffic", "traffic"),
+                   ("/health", "health")]:
     grab(path, name)
 
 # 单独出一张「临时账号」卡片（1.9.7 新增），供 README 做局部截图
@@ -292,5 +311,15 @@ _only_accounts = (
 (OUT / "traffic-accounts.html").write_text(
     _html_traffic.replace("</head>", _only_accounts), encoding="utf-8")
 print("saved traffic-accounts")
+
+# 1.9.13：只留「在线连接明细」这一张表，供说明书做局部截图
+_html_health = (OUT / "health.html").read_text(encoding="utf-8")
+_only_sessions = (
+    '<style>main .page-head, main .stat-grid,'
+    ' main .card:not(#health-sessions){ display: none !important; }</style></head>'
+)
+(OUT / "health-sessions.html").write_text(
+    _html_health.replace("</head>", _only_sessions), encoding="utf-8")
+print("saved health-sessions")
 
 print("临时数据目录：", TMP)

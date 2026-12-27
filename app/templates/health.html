@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}运行体检{% endblock %}
+{% block crumb %}运行体检{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>运行体检</h1>
+    <div class="sub">一次性检查监听端口、实际绑定地址、磁盘余量、数据库健康与 HTTPS 证书有效期。页面每次打开都实时重算，不写库、不改配置。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('health_page') }}">重新检查</a>
+    <a class="btn btn-ghost" href="{{ url_for('logs') }}">查看审计日志</a>
+  </div>
+</div>
+
+<div class="stat-grid">
+  <div class="stat">
+    <div class="label">总体状态</div>
+    <div class="value">{{ report.overall_text }}</div>
+    <span class="muted">检查于 {{ report.checked_at }}</span>
+  </div>
+  <div class="stat">
+    <div class="label">正常</div>
+    <div class="value">{{ report.counts.ok }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">注意</div>
+    <div class="value">{{ report.counts.warn }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">异常</div>
+    <div class="value">{{ report.counts.bad }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">未知</div>
+    <div class="value">{{ report.counts.unknown }}</div>
+  </div>
+  <div class="stat">
+    <div class="label">在线连接</div>
+    <div class="value">{{ sessions|length }}</div>
+    <span class="muted">SFTP {{ sftp.sessions or 0 }} · FTP {{ ftp.sessions or 0 }}</span>
+  </div>
+</div>
+
+{% for group, items in report.groups.items() %}
+<section class="card" id="health-{{ loop.index }}">
+  <div class="card-head">
+    <h2>{{ group }}</h2>
+    <span class="hint">{{ items|length }} 项检查</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th style="width:220px">检查项</th><th style="width:110px">状态</th><th>结果</th><th>说明</th></tr></thead>
+      <tbody>
+      {% for it in items %}
+        <tr>
+          <td>{{ it.name }}</td>
+          <td>
+            {% if it.status == 'ok' %}<span class="badge badge-on">{{ it.status_text }}</span>
+            {% elif it.status == 'warn' %}<span class="badge badge-warn">{{ it.status_text }}</span>
+            {% elif it.status == 'bad' %}<span class="badge badge-delete">{{ it.status_text }}</span>
+            {% else %}<span class="badge">{{ it.status_text }}</span>{% endif %}
+          </td>
+          <td>{{ it.value }}</td>
+          <td class="muted">{{ it.hint }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+
+<section class="card" id="health-sessions">
+  <div class="card-head">
+    <h2>在线连接明细</h2>
+    <span class="badge badge-read">{{ sessions|length }} 个连接</span>
+  </div>
+  <div class="card-body">
+    {% if sessions %}
+    <table class="table">
+      <thead><tr><th style="width:150px">账号</th><th style="width:90px">协议</th><th style="width:150px">来源 IP</th>
+        <th style="width:150px">已连接时长</th><th style="width:110px">空闲</th><th>上传 / 下载</th></tr></thead>
+      <tbody>
+      {% for s in sessions %}
+        <tr>
+          <td>{{ s.username }}</td>
+          <td><span class="badge">{{ s.protocol }}</span></td>
+          <td>{{ s.ip }}</td>
+          <td>{{ s.duration }}</td>
+          <td>{{ s.idle_text or '—' }}</td>
+          <td>{{ s.bytes_in|human_size }} / {{ s.bytes_out|human_size }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty"><strong>当前没有在线连接</strong>客户端连上来后会显示账号、协议、来源 IP 与已连接时长。</div>
+    {% endif %}
+  </div>
+  <div class="card-foot">
+    <span class="hint">端口检查读取系统监听表；拿不到监听表时会退化为「回环探测」，显示为「注意」。</span>
+    <a class="btn btn-ghost btn-sm" href="{{ url_for('dashboard') }}">返回总览</a>
+  </div>
+</section>
+{% endblock %}
