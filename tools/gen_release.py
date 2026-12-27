@@ -59,8 +59,22 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def collect(assets: list) -> list:
-    """返回 [{path, name, size, sha256}]。"""
+def upload_name(name: str, version: str) -> str:
+    """上传用的附件名必须是 ASCII：说明书这类中文名换成 manual-<版本>.pdf。
+
+    GitHub 的 assets?name= 参数对非 ASCII 处理不可靠（实测中文被替换成 `SFTP-.-1.9.21.pdf`），
+    所以上传一律用 ASCII 名，并让 SHA256SUMS 用同一个名字，避免清单和附件对不上。
+    """
+    if all(ord(ch) < 128 for ch in name):
+        return name
+    if name.lower().endswith('.pdf'):
+        return 'manual-%s.pdf' % version
+    safe = re.sub(r'[^0-9A-Za-z._-]+', '-', name)
+    return safe
+
+
+def collect(assets: list, version: str = '') -> list:
+    """返回 [{path, name, upload_name, size, sha256}]。"""
     out = []
     for a in assets:
         p = Path(a)
@@ -69,12 +83,12 @@ def collect(assets: list) -> list:
         if not p.exists():
             raise SystemExit('附件不存在：%s' % p)
         out.append({'path': p, 'name': p.name, 'size': p.stat().st_size,
-                    'sha256': sha256(p)})
+                    'sha256': sha256(p), 'upload_name': upload_name(p.name, version)})
     return out
 
 
 def checksums_text(files: list) -> str:
-    lines = ['%s  %s' % (f['sha256'], f['name']) for f in files]
+    lines = ['%s  %s' % (f['sha256'], f.get('upload_name') or f['name']) for f in files]
     return '\n'.join(lines) + '\n'
 
 
@@ -87,7 +101,8 @@ def build_body(version: str, files: list, checksums_name: str = 'SHA256SUMS.txt'
     section = changelog_section(version, changelog)
     rows = []
     for f in files:
-        rows.append('| `%s` | %s 字节 | `%s` |' % (f['name'], _human(f['size']), f['sha256']))
+        shown = f.get('upload_name') or f['name']
+        rows.append('| `%s` | %s 字节 | `%s` |' % (shown, _human(f['size']), f['sha256']))
     table = '| 文件 | 大小 | SHA256 |\n| --- | --- | --- |\n' + '\n'.join(rows)
     body = []
     body.append('# 唯识科技 SFTP %s\n' % version)
@@ -150,7 +165,8 @@ def publish(version: str, tag: str, body: str, files: list, sums_path: Path,
             'body': body, 'draft': False, 'prerelease': False}, token=token)
 
     existing = {a['name']: a for a in rel.get('assets', [])}
-    uploads = [(f['path'], f['name']) for f in files] + [(sums_path, sums_path.name)]
+    uploads = [(f['path'], f.get('upload_name') or f['name']) for f in files]
+    uploads.append((sums_path, sums_path.name))
     for path, name in uploads:
         if name in existing:
             print('  附件已存在，跳过：%s' % name)
@@ -159,10 +175,12 @@ def publish(version: str, tag: str, body: str, files: list, sums_path: Path,
             print('  [dry-run] 将上传 %s' % name)
             continue
         blob = path.read_bytes()
+        # name 已经是 ASCII（见 upload_name），直接拼进 URL；仍 quote 一次防空格
         url = 'https://uploads.github.com/repos/%s/%s/releases/%d/assets?name=%s' % (
-            OWNER, NAME, rel['id'], urllib.parse.quote(name))
+            OWNER, NAME, rel['id'], urllib.parse.quote(name, safe=''))
         info = api('POST', url, token=token, raw=blob, ctype='application/octet-stream')
         print('  已上传 %s（%d 字节，asset %s）' % (info['name'], info['size'], info['id']))
+        existing[name] = info
     return rel
 
 
@@ -188,7 +206,7 @@ def main(argv=None) -> int:
         print('[警告] --version %s 与 config.APP_VERSION %s 不一致' % (version, APP_VERSION))
     tag = args.tag or ('v' + version)
 
-    files = collect(args.assets)
+    files = collect(args.assets, version)
     sums = checksums_text(files)
     sums_path = BASE / 'dist' / 'SHA256SUMS.txt'
     sums_path.parent.mkdir(parents=True, exist_ok=True)

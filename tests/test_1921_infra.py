@@ -84,6 +84,16 @@ def case_release_body():
           all(len(l.split('  ')[0]) == 64 for l in lines), lines[0][:20])
     check('校验文件以换行结尾', sums.endswith('\n'))
 
+    # 附件名必须是 ASCII：中文名上传到 GitHub 会被替换成乱码，统一映射成 manual-<版本>.pdf
+    check('中文名 PDF 映射成 manual-<版本>.pdf',
+          gen.upload_name('唯识科技SFTP-使用说明书-1.9.21.pdf', '1.9.21') == 'manual-1.9.21.pdf',
+          gen.upload_name('唯识科技SFTP-使用说明书-1.9.21.pdf', '1.9.21'))
+    check('ASCII 名原样保留', gen.upload_name('WeishiFTP.exe', '1.9.21') == 'WeishiFTP.exe')
+    check('SHA256SUMS 用上传名而不是中文名',
+          'manual-1.9.21.pdf' in gen.checksums_text(
+              [{'sha256': '0' * 64, 'name': '唯识科技SFTP-使用说明书-1.9.21.pdf',
+                'upload_name': 'manual-1.9.21.pdf'}]))
+
     body = gen.build_body(APP_VERSION, collected, changelog=changelog)
     check('正文带版本标题', ('# 唯识科技 SFTP %s' % APP_VERSION) in body, body[:40])
     check('正文含 CHANGELOG 段落', section.split('\n')[0] in body)

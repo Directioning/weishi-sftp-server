@@ -162,5 +162,5 @@ jobs:
         run: python tests/test_1920_recovery_migrate.py
 
       # 1.9.21 新增：发版自动化 / 安装验证 / 性能基线 / CI 矩阵自检
-      - name: Release automation, install-verify, benchmark & CI matrix (63)
+      - name: Release automation, install-verify, benchmark & CI matrix (66)
         run: python tests/test_1921_infra.py
