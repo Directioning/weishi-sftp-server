@@ -198,6 +198,12 @@ ITEMS = [
          hint="/metrics 与 /healthz 供 Prometheus、负载均衡探针拉取。令牌留空表示不校验（内网可用）；填写后需带 ?token=xxx 或 Authorization: Bearer xxx。",
          recommend="留空", effect="live"),
 
+    # ---------------- 配额与并发（2.0.8） ----------------
+    dict(key="quota_mode", group="配额与并发", label="配额判定口径",
+         hint="账号组空间配额怎么判：宽松（超了也放行并记告警，适合「先别断业务」）、"
+              "标准（默认，统计还没扫完时保守放行）、严格（统计没扫完就直接拒绝写入，杜绝写超）。",
+         recommend="standard", effect="live"),
+
     # ---------------- 审计与合规报表（2.0.3） ----------------
     dict(key="report_dir", group="审计与合规报表", label="报表存放目录",
          hint="生成好的 Excel / HTML / PDF 落在数据目录下的这个子目录，管理台「审计报表」页可直接下载。",

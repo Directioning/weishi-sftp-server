@@ -15,6 +15,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from . import storage
 from .config import APP_VERSION
 
 _START = time.time()
@@ -197,6 +198,19 @@ def render(runtime: Any = None) -> str:
     doc.add("wftp_alert_silenced", "gauge", "当前是否处于静默窗口（1 是 / 0 否）", [
         _sample("wftp_alert_silenced", value=1 if alert.get("silenced_until", 0) > time.time() else 0)])
 
+    # 2.0.8：配额判定计数（按口径分别可见）
+    q = storage.stats()
+    doc.add("wftp_quota_mode", "gauge", "当前配额判定口径（1 表示生效）", [
+        _sample("wftp_quota_mode", {"mode": m}, 1 if q.get("mode") == m else 0)
+        for m in storage.MODES])
+    doc.add("wftp_quota_rejected_total", "counter", "配额判定拒绝的写入次数",
+            [_sample("wftp_quota_rejected_total", value=q.get("rejected", 0))])
+    doc.add("wftp_quota_admitted_total", "counter", "配额判定放行的写入次数",
+            [_sample("wftp_quota_admitted_total", value=q.get("admitted", 0))])
+    doc.add("wftp_quota_loose_allowed_total", "counter", "宽松口径下超额放行的次数",
+            [_sample("wftp_quota_loose_allowed_total", value=q.get("loose_allowed", 0))])
+    doc.add("wftp_quota_strict_guarded_total", "counter", "严格口径下因统计未完成被拦的次数",
+            [_sample("wftp_quota_strict_guarded_total", value=q.get("strict_guarded", 0))])
     doc.add("wftp_group_disk_free_bytes", "gauge", "账号组目录所在盘的剩余空间",
             [_sample("wftp_group_disk_free_bytes", {"group": g.get("name") or ""}, g.get("free", 0))
              for g in data.get("groups") or []])

@@ -9,7 +9,7 @@ from typing import Any
 
 import paramiko
 
-from .. import mounts
+from .. import mounts, storage
 from ..fileservice import Denied, FileService
 from ..security import (PERM_DELETE, PERM_READ, PERM_WRITE, contains_traversal, has_perm,
                         normalize_virtual_path)
@@ -98,6 +98,17 @@ class SFTPInterface(paramiko.SFTPServerInterface):
     def _quota_exceeded(self, pending: int = 0) -> bool:
         """1.9.8：三态配额判定（实现在 app.fileservice，与 FTP 共用一套口径）。"""
         return self.fs.quota_exceeded(pending)
+
+    def _admit_upload(self, token: str, nbytes: int) -> dict:
+        """2.0.8：写入前的原子配额申请（判定 + 预留一次完成）。
+
+        与 `_quota_exceeded` 的区别：这里把本次要写的字节直接登记成预留，
+        两个并发上传不会各自看到旧用量、一起把配额写爆。
+        """
+        quota_mb = self.fs.quota_mb()
+        if quota_mb <= 0:
+            return {"ok": True, "state": "unlimited", "mode": storage.get_mode()}
+        return storage.admit(token, self.fs.root(), quota_mb, nbytes)
 
     def _note_destructive(self, action: str, vpath: str) -> None:
         """同一账号短时间内大量删除/改名/覆盖时写一条批量告警（跨协议共享计数）。"""

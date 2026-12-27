@@ -245,6 +245,20 @@ def build(app, ctx):
                 for err in errors:
                     flash(err, "error")
                 return redirect(url_for("settings"))
+            # 2.0.6 / 2.0.8：模板里的枚举与开关型字段（此前只加了界面，没接进保存逻辑）
+            alert_min_severity = (request.form.get("alert_min_severity") or "P3").strip().upper()
+            if alert_min_severity not in ("P1", "P2", "P3"):
+                errors.append("最低告警等级只能是 P1 / P2 / P3。")
+            metrics_token = (request.form.get("metrics_token") or "").strip()
+            if len(metrics_token) > 128:
+                errors.append("/metrics 访问令牌最长 128 个字符。")
+            quota_mode = (request.form.get("quota_mode") or "standard").strip().lower()
+            if quota_mode not in storage.MODES:
+                errors.append("配额判定口径只能是 loose / standard / strict。")
+            if errors:
+                for err in errors:
+                    flash(err, "error")
+                return redirect(url_for("settings"))
             old_values = db.get_settings()
             saved = {
                 "sftp_host": sftp_host, "sftp_port": str(sftp_port),
@@ -302,8 +316,12 @@ def build(app, ctx):
                 "geo_log_policy": geo_log_policy,
                 "brand_product": brand_product, "brand_company": brand_company,
                 "brand_tagline": brand_tagline, "brand_kicker": brand_kicker,
+                "alert_min_severity": alert_min_severity,
+                "metrics_token": metrics_token,
+                "quota_mode": quota_mode,
             }
             db.set_settings(saved)
+            storage.set_mode(saved.get("quota_mode") or "standard")
             policy.reset()
             geo.get_filter().reload(force=True)
             db.audit("settings_update", username=session["admin"], detail="修改系统设置")

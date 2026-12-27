@@ -116,33 +116,110 @@ def over_quota(root: str, quota_mb: int) -> tuple[bool, int]:
 
 # 扫描未完成时最多等这么久，等后台补全结果再判定；超时则按“已知量 + 保守标记”处理
 QUOTA_WAIT = 2.0
-# 已知量未超、但统计尚未完成时，为“新数据可能把余量吃掉”预留的比例
+
+# ── 2.0.8 配额模式 ────────────────────────────────────────────────────────────
+# 之前只有一种口径：用量贴近上限时按超额处理，统计没扫完（counting）先放行。
+# 现场对「宁可写不进、也不要写超」和「统计慢点也别打断业务」的要求不一样，
+# 2.0.8 把它做成可配置的三档：
+#   loose    宽松：超额只告警放行（写审计事件），统计未完成照常放行；
+#   standard 标准：现有口径（默认，行为与 1.9.8 起完全一致）；
+#   strict   严格：统计未完成一律拒绝新增写入，且不留 headroom 放行。
+MODE = "standard"
+MODES = ("loose", "standard", "strict")
+MODE_TEXT = {"loose": "宽松（超额放行并告警）",
+             "standard": "标准（统计未完成时保守放行）",
+             "strict": "严格（统计未完成即拒绝）"}
+# 已知量未超、但统计尚未完成时，为「新数据可能把余量吃掉」预留的比例
 QUOTA_HEADROOM = 0.02
+
+STATS = {"admitted": 0, "rejected": 0, "loose_allowed": 0, "strict_guarded": 0}
+_stats_lock = threading.RLock()
+
+
+def set_mode(mode: str) -> str:
+    """切换配额模式；非法值回落到 standard 并返回实际生效值。"""
+    global MODE
+    value = str(mode or "").strip().lower()
+    if value not in MODES:
+        value = "standard"
+    MODE = value
+    return MODE
+
+
+def get_mode() -> str:
+    return MODE
+
+
+def _bump(key: str, n: int = 1) -> None:
+    with _stats_lock:
+        STATS[key] = int(STATS.get(key, 0)) + int(n)
+
+
+def stats() -> dict:
+    with _stats_lock:
+        return dict(STATS, mode=MODE)
+
+
+def reset_stats() -> None:
+    with _stats_lock:
+        for k in ("admitted", "rejected", "loose_allowed", "strict_guarded"):
+            STATS[k] = 0
+
 
 # 1.9.9（审查意见 20）：上传开始时先“预留”字节数，完成后结算。
 # 之前两个大文件同时上传时，各自看到的都是上传前的用量，一起把配额写爆；
 # 现在在途字节计入 pending，配额检查把它们算进去。
+# 2.0.8 把「申请 → 预留 → 结算」做成原子序列：admit() 在锁内一次判定并登记预留，
+# 判定通过后才允许写这一块；写完 commit()，放弃则 release()，结束 end_upload()。
 _reserve_lock = threading.RLock()
-_reservations: dict[str, list] = {}   # token -> [root, bytes]
+_reservations: dict[str, dict] = {}   # token -> {"root": str, "used": int, "reserved": int}
 
 
 def begin_upload(root: str) -> str:
     """开始一次上传：返回预留令牌。调用方必须在完成/中断时 end_upload。"""
     token = os.urandom(8).hex()
     with _reserve_lock:
-        _reservations[token] = [str(root or ""), 0]
+        _reservations[token] = {"root": str(root or ""), "used": 0, "reserved": 0}
     return token
 
 
-def add_upload(token: str, nbytes: int) -> int:
-    """登记已写入的字节，返回该上传累计预留量。"""
+def reserve(token: str, nbytes: int) -> int:
+    """申请块级预留（还没落盘）。返回该令牌当前预留量。"""
     n = max(0, int(nbytes or 0))
     with _reserve_lock:
         entry = _reservations.get(token)
         if entry is None:
             return 0
-        entry[1] += n
-        return int(entry[1])
+        entry["reserved"] = int(entry["reserved"]) + n
+        return int(entry["reserved"])
+
+
+def release(token: str, nbytes: int) -> int:
+    """放弃块级预留（写失败/客户端取消）。返回剩余预留量。"""
+    n = max(0, int(nbytes or 0))
+    with _reserve_lock:
+        entry = _reservations.get(token)
+        if entry is None:
+            return 0
+        entry["reserved"] = max(0, int(entry["reserved"]) - n)
+        return int(entry["reserved"])
+
+
+def commit(token: str, nbytes: int) -> int:
+    """预留转实写：预留减少、已写增加。返回该令牌累计实写量。"""
+    n = max(0, int(nbytes or 0))
+    with _reserve_lock:
+        entry = _reservations.get(token)
+        if entry is None:
+            return 0
+        entry["reserved"] = max(0, int(entry["reserved"]) - n)
+        entry["used"] = int(entry["used"]) + n
+        return int(entry["used"])
+
+
+def add_upload(token: str, nbytes: int) -> int:
+    """兼容老调用方：直接登记「已写入」字节，返回累计量。"""
+    return commit(token, nbytes)
 
 
 def end_upload(token: str) -> None:
@@ -152,23 +229,88 @@ def end_upload(token: str) -> None:
 
 
 def pending(root: str) -> int:
-    """该目录下所有在途上传已写入的字节数合计。"""
+    """该目录下所有在途上传的（已写 + 已预留）字节数合计。"""
     root = str(root or "")
     total = 0
     with _reserve_lock:
-        for item_root, used in _reservations.values():
-            if item_root == root:
-                total += int(used)
+        for item in _reservations.values():
+            if item["root"] == root:
+                total += int(item["used"]) + int(item["reserved"])
     return total
 
 
 def describe_reservations(root: str = "") -> dict:
     root = str(root or "")
     with _reserve_lock:
-        items = [(r, int(u)) for r, u in _reservations.values()]
+        items = [(it["root"], int(it["used"]), int(it["reserved"]))
+                 for it in _reservations.values()]
     if root:
         items = [it for it in items if it[0] == root]
-    return {"count": len(items), "bytes": sum(u for _r, u in items)}
+    return {"count": len(items),
+            "bytes": sum(u + r for _root, u, r in items),
+            "used": sum(u for _root, u, _r in items),
+            "reserved": sum(r for _root, _u, r in items)}
+
+
+def admit(token: str, root: str, quota_mb: int, nbytes: int, mode: str | None = None) -> dict:
+    """写入前的原子判定 + 预留。
+
+    一次锁内完成「算出含本块的在途量 → 按模式判定 → 通过则登记预留」，
+    避免两个并发上传各自判定通过后一起把配额写爆。
+    返回 dict：``ok`` / ``state`` / ``used`` / ``limit`` / ``reason``。
+    """
+    n = max(0, int(nbytes or 0))
+    quota = int(quota_mb or 0)
+    root = str(root or "")
+    use_mode = (mode or MODE)
+    if quota <= 0:
+        return {"ok": True, "state": "unlimited", "used": 0, "limit": 0, "pending": 0,
+                "mode": use_mode, "reason": ""}
+    limit = quota * 1024 * 1024
+    entry = usage(root)
+    complete = bool(entry.get("complete", True))
+    with _reserve_lock:
+        inflight = 0
+        for item in _reservations.values():
+            if item["root"] == root:
+                inflight += int(item["used"]) + int(item["reserved"])
+        used = int(entry.get("bytes") or 0) + inflight + n
+        if use_mode == "strict" and not complete:
+            _bump("rejected")
+            _bump("strict_guarded")
+            return {"ok": False, "state": "counting_strict", "used": used, "limit": limit,
+                    "pending": inflight + n, "mode": use_mode,
+                    "reason": "严格模式：用量统计未完成，暂不接收写入"}
+        if used >= limit:
+            if use_mode == "loose":
+                _bump("loose_allowed")
+                if token:
+                    item = _reservations.get(token)
+                    if item is not None:
+                        item["reserved"] = int(item["reserved"]) + n
+                return {"ok": True, "state": "over_loose", "used": used, "limit": limit,
+                        "pending": inflight + n, "mode": use_mode,
+                        "reason": "宽松模式：已超配额，放行并告警"}
+            _bump("rejected")
+            return {"ok": False, "state": "over", "used": used, "limit": limit,
+                    "pending": inflight + n, "mode": use_mode,
+                    "reason": "账号组空间配额已满"}
+        if not complete and used >= limit * (1 - QUOTA_HEADROOM):
+            if use_mode == "loose":
+                _bump("loose_allowed")
+            else:
+                _bump("rejected")
+                return {"ok": False, "state": "over", "used": used, "limit": limit,
+                        "pending": inflight + n, "mode": use_mode,
+                        "reason": "已知量贴近配额上限且统计未完成，按超额处理"}
+        if token:
+            item = _reservations.get(token)
+            if item is not None:
+                item["root"] = root
+                item["reserved"] = int(item["reserved"]) + n
+        _bump("admitted")
+        return {"ok": True, "state": "ok" if complete else "counting", "used": used,
+                "limit": limit, "pending": inflight + n, "mode": use_mode, "reason": ""}
 
 
 def check_quota(root: str, quota_mb: int, pending_bytes: int | None = None,
@@ -197,8 +339,13 @@ def check_quota(root: str, quota_mb: int, pending_bytes: int | None = None,
     complete = bool(entry.get("complete", True))
     used = int(entry.get("bytes") or 0) + total_pending
     limit = quota * 1024 * 1024
-    if used >= limit:
+    mode = MODE
+    if mode == "strict" and not complete:
         state = "over"
+    elif used >= limit:
+        state = "over"
+        if mode == "loose":
+            state = "over_loose"
     elif not complete and used >= limit * (1 - QUOTA_HEADROOM):
         # 统计没扫完但已知量已经贴近上限：宁可按超额处理，也不要写超
         state = "over"
@@ -206,8 +353,9 @@ def check_quota(root: str, quota_mb: int, pending_bytes: int | None = None,
         state = "counting"
     else:
         state = "ok"
-    return {"state": state, "over": state == "over", "used": used, "pending": total_pending,
-            "quota": quota, "limit": limit, "complete": complete,
+    over = state in ("over",)
+    return {"state": state, "over": over, "used": used, "pending": total_pending,
+            "quota": quota, "limit": limit, "complete": complete, "mode": mode,
             "scanning": bool(entry.get("scanning"))}
 
 
@@ -243,3 +391,5 @@ def reset_for_tests() -> None:
         _last_error.clear()
     with _reserve_lock:
         _reservations.clear()
+    reset_stats()
+    set_mode("standard")

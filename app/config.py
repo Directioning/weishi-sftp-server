@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.0.7"
+APP_VERSION = "2.0.8"
 
 
 def _base_dir() -> Path:
@@ -114,6 +114,8 @@ DEFAULT_SETTINGS = {
     "max_sessions_global": "0",    # 全站并发连接上限（SFTP+FTP 合计），0 表示不限制
     # 2.0.1：并发超额时先排队等空位再决定放行/拒绝，0 表示像以前一样立刻拒绝
     "admission_wait_seconds": "5",
+    # 2.0.8：配额口径 loose（超额放行并告警）/ standard（默认，统计未完成时保守放行）/ strict（统计未完成即拒绝）
+    "quota_mode": "standard",
     "upload_limit_mb": "10240",   # 单文件上传上限（MB），0 表示不限制
     "allow_password_auth": "1",
     "min_password_len": "8",

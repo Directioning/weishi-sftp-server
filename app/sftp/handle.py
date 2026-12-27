@@ -95,10 +95,12 @@ class SFTPHandle(paramiko.SFTPHandle):
         # 这样两个并发上传不会各自看到旧用量、一起把配额写爆。
         if self._reserve_root:
             try:
-                if self.interface._quota_exceeded(pending=len(data)):
+                # 2.0.8：判定与预留一次完成（admit），并发上传不会各自通过后一起写爆
+                decision = self.interface._admit_upload(self._reserve_token, len(data))
+                if not decision.get("ok", True):
                     self.upload_denied = True
                     _audit("deny", self.interface.ctx, self.vpath,
-                           "账号组空间配额已满（写入时判定）", ok=False)
+                           decision.get("reason") or "账号组空间配额已满（写入时判定）", ok=False)
                     return paramiko.SFTP_FAILURE
             except Exception:  # noqa: BLE001
                 log.debug("写入时配额判定失败", exc_info=True)
@@ -112,7 +114,8 @@ class SFTPHandle(paramiko.SFTPHandle):
             self._write_pos = offset + len(data)
             self.bytes_written += len(data)
             if self._reserve_token:
-                storage.add_upload(self._reserve_token, len(data))
+                # 预留转实写（未走 admit 的路径也能正确结算）
+                storage.commit(self._reserve_token, len(data))
             self.interface.server_obj.add_bytes(self.interface.ctx.get("sid", ""),
                                                 uploaded=len(data))
             # 1.9.7：上传限速与实时进度

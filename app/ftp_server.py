@@ -171,16 +171,17 @@ class _TrackedFile:
 
     def write(self, data):
         if self._quota_mb > 0 and self._root and self._service is not None:
-            if self._service.quota_exceeded(len(data)):
-                # 让 pyftpdlib 把这次传输按失败结束，而不是默默写超配额
+            # 2.0.8：判定 + 预留原子完成，避免并发写超
+            decision = storage.admit(self._reserve, self._root, self._quota_mb, len(data))
+            if not decision.get("ok", True):
                 self._ok = False
-                raise OSError("账号组存储配额已满（写入时判定）")
+                raise OSError(decision.get("reason") or "账号组存储配额已满（写入时判定）")
         written = self._f.write(data)
         size = len(data) if written is None else written
         if size:
             self._bytes_in += size
             if self._reserve:
-                storage.add_upload(self._reserve, size)
+                storage.commit(self._reserve, size)
             self._throttle.wait(size)
             transfers.update(self._tid, size)
         return written

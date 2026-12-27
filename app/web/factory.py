@@ -131,6 +131,11 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         static_url_path="/static",
     )
     app.secret_key = load_or_create_secret(SECRET_KEY_PATH)
+    # 2.0.8：配额口径按库里的设置生效（保存设置时也会立即切，见 routes/settings.py）
+    try:
+        storage.set_mode(db.get_settings().get("quota_mode") or "standard")
+    except Exception:  # noqa: BLE001 - 启动期配置读不出来不应该拦住管理台
+        storage.set_mode("standard")
     if ftp_app is None:
         from ..ftp_server import FTPServerApp
         ftp_app = FTPServerApp(guard)

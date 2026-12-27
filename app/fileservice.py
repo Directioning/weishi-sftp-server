@@ -135,9 +135,15 @@ class FileService:
         if quota_mb <= 0:
             return False
         info = storage.check_quota(self.root(), quota_mb, pending_bytes=pending_bytes)
-        if info["state"] == "counting":
+        state = info.get("state")
+        if state == "counting":
             log.info("配额统计未完成（user=%s root=%s 已知=%s 字节），先用保守判定",
                      self.username, self.root(), info["used"])
+        elif state == "over_loose":
+            # 2.0.8 宽松口径：放行但要让运维看见，否则「盘写满了没人知道」
+            log.warning("宽松口径超额放行（user=%s root=%s 已用=%s 上限=%s）",
+                        self.username, self.root(), info["used"], info["limit"])
+            storage._bump("loose_allowed")
         return bool(info["over"])
 
     # ---------------------------------------------------------------- 写入前检查
