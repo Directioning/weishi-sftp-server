@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}审计报表 · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>审计与合规报表</h1>
+  <p class="subtle">按周期把审计事件整理成可以直接交给客户或审计方的成品：Excel 明细 + 可打印 HTML + PDF。</p>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>生成报表</h2>
+    <span class="badge badge-read">2.0.3</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('reports_generate') }}" class="inline-form">
+      <label for="period" class="subtle">周期</label>
+      <select id="period" name="period">
+        <option value="week">本周（周一起）</option>
+        <option value="month" selected>本月（1 号起）</option>
+        <option value="quarter">本季度（季初起）</option>
+        <option value="year">本年度（1 月 1 日起）</option>
+      </select>
+      <button class="btn btn-primary" type="submit">立即生成</button>
+    </form>
+    <p class="hint">
+      生成内容包括：概览与要点、六类事件统计（登录 / 越权 / 删除 / 下载外发 / 账号与权限变更 / 封禁）、
+      按日趋势、失败登录来源 IP、活跃账号、高风险明细（最多 5000 条）。
+      每条审计记录只归一类，所以「总数 = 各类之和 + 未归类」。
+    </p>
+    <p class="hint">
+      当前已有 {{ summary.count }} 份报表{% if summary.latest %}，最近一份：{{ summary.latest }}（{{ summary.latest_at }}）{% endif %}；
+      存放目录：<span class="mono">{{ summary.dir }}</span>。
+      PDF 需要本机装有 Edge 或 Chrome；没有时只出 Excel 与 HTML，并会明确提示。
+    </p>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>定时生成与投递</h2>
+    <span class="badge {{ 'badge-ok' if state.enabled else 'badge-read' }}">
+      {{ '已启用' if state.enabled else '未启用' }}
+    </span>
+  </div>
+  <div class="card-body">
+    <p class="subtle">
+      周期：{{ state.period }}{% if state.period == 'week' %}（周一起）{% elif state.period == 'month' %}（1 号起）{% elif state.period == 'quarter' %}（季初起）{% else %}（1 月 1 日起）{% endif %} ·
+      生成日：每月 {{ state.day }} 号 ·
+      上次生成：{{ state.last_run or '从未' }} ·
+      投递通道复用「系统设置 → 安全告警」里的 SMTP / Webhook。
+    </p>
+    <form method="post" action="{{ url_for('reports_run_schedule') }}" class="inline-form">
+      <button class="btn" type="submit" data-confirm="现在按定时配置生成一份并投递？">按定时配置立即生成</button>
+      <a class="btn btn-ghost" href="{{ url_for('settings') }}#report_dir">去配置定时与通道</a>
+    </form>
+    {% if not state.enabled %}
+    <p class="hint">定时生成默认关闭；打开后每月到生成日会自动生成并投递，跨重启不会重复生成（按日期标记）。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>已生成的报表</h2><span class="badge badge-read">{{ items|length }} 份</span></div>
+  <div class="card-body">
+    {% if items %}
+    <table class="table">
+      <thead>
+        <tr><th>报表</th><th>文件</th><th>大小</th><th>生成时间</th><th>操作</th></tr>
+      </thead>
+      <tbody>
+        {% for item in items %}
+        <tr>
+          <td class="mono">{{ item.name }}</td>
+          <td>
+            {% for fmt, info in item.files.items() %}
+            <a href="{{ url_for('reports_download', name=item.name, fmt=fmt) }}">{{ fmt|upper }}</a>{% if not loop.last %} · {% endif %}
+            {% endfor %}
+          </td>
+          <td>{{ (item.size / 1024)|round(1) }} KB</td>
+          <td>{{ item.mtime_text }}</td>
+          <td>
+            <form method="post" action="{{ url_for('reports_deliver') }}" class="inline-form">
+              <input type="hidden" name="name" value="{{ item.name }}">
+              <button class="btn btn-sm" type="submit">投递</button>
+            </form>
+            <form method="post" action="{{ url_for('reports_delete') }}" class="inline-form">
+              <input type="hidden" name="name" value="{{ item.name }}">
+              <button class="btn btn-sm btn-danger" type="submit"
+                      data-confirm="删除这份报表的全部文件？审计记录本身不受影响。">删除</button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="subtle">还没有生成过报表。选一个周期点「立即生成」即可。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>最近投递轨迹</h2><span class="badge badge-read">最多 20 条</span></div>
+  <div class="card-body">
+    {% if deliveries %}
+    <table class="table">
+      <thead><tr><th>时间</th><th>报表</th><th>通道</th><th>结果</th><th>说明</th></tr></thead>
+      <tbody>
+        {% for d in deliveries %}
+        <tr>
+          <td>{{ d.ts }}</td>
+          <td class="mono">{{ d.name }}</td>
+          <td>{{ (d.attempts or [])|join(' + ') or '-' }}</td>
+          <td>{{ '成功' if d.ok else '失败' }}</td>
+          <td class="subtle">{{ (d.errors or [])|join('；')[:200] or '-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">投递失败会重试 3 次（0 / 1 / 3 秒退避），仍失败则落一条死信到数据目录 <span class="mono">report_dead_letter.jsonl</span>，便于事后排查。</p>
+    {% else %}
+    <p class="subtle">还没有投递记录。</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

@@ -256,10 +256,24 @@ class Runtime:
             return (f"清理记录 {result['records']} 条、残留文件 {result['files']} 个"
                     f"（保留 {days} 天{'，自动删文件' if auto else '，只删记录'}）")
 
+        def scheduled_report() -> str:
+            # 2.0.3：到生成日自动出一份审计报表并按已配通道投递，跨重启按日期标记去重
+            from . import report
+            result = report.run_scheduled()
+            if result.get("skipped"):
+                return f"跳过：{result.get('reason', '')}"
+            if not result.get("ok"):
+                raise RuntimeError("；".join(result.get("errors") or ["报表生成失败"])[:200])
+            delivered = result.get("delivered") or {}
+            note = f"已生成 {result.get('name', '')}"
+            note += "，已投递" if delivered.get("ok") else "，投递未完成"
+            return note
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
                 ("check_disk", check_disk), ("recover_audit", recover_audit),
-                ("db_integrity", db_integrity), ("cleanup_pending", cleanup_pending)]
+                ("db_integrity", db_integrity), ("cleanup_pending", cleanup_pending),
+                ("scheduled_report", scheduled_report)]
 
     def maintenance_status(self) -> dict[str, Any]:
         try:

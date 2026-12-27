@@ -58,8 +58,8 @@ def main():
         ok("#58 存在 web/%s" % name, os.path.exists(os.path.join(WEB, name)))
     route_mods = sorted(f[:-3] for f in os.listdir(os.path.join(WEB, "routes")) if f.endswith(".py"))
     expected_mods = ["__init__", "api", "auth", "dashboard", "files", "groups", "logs",
-                     "ops", "security", "settings", "users"]
-    ok("#58 路由按业务分 10 组", route_mods == expected_mods, str(route_mods))
+                     "ops", "reports", "security", "settings", "users"]
+    ok("#58 路由按业务分 11 组（2.0.3 新增 reports）", route_mods == expected_mods, str(route_mods))
 
     init_py = read(os.path.join(WEB, "__init__.py"))
     ok("#58 包入口仍暴露 create_app", "create_app" in init_py)
@@ -137,7 +137,8 @@ def main():
     snap = json.load(io.open(snap_path, encoding="utf-8"))
     expected = {r["endpoint"]: (r["rule"], tuple(r["methods"])) for r in snap["rules"]
                 if r["endpoint"] != "static"}
-    ok("#58 路由总数与 1.9.17 一致（86）", len(live) == 86 and len(expected) == 86,
+    # 1.9.17 基线 86 条；2.0.3 新增 6 条审计报表路由 → 92 条
+    ok("#58 路由总数与基线一致（92）", len(live) == 92 and len(expected) == 92,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

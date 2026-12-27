@@ -192,6 +192,20 @@ ITEMS = [
          hint="同类告警在该间隔内只发一次，避免爆破时把邮箱打爆。",
          recommend="300", effect="live"),
 
+    # ---------------- 审计与合规报表（2.0.3） ----------------
+    dict(key="report_dir", group="审计与合规报表", label="报表存放目录",
+         hint="生成好的 Excel / HTML / PDF 落在数据目录下的这个子目录，管理台「审计报表」页可直接下载。",
+         recommend="reports", effect="live"),
+    dict(key="report_schedule_enabled", group="审计与合规报表", label="定时生成报表",
+         hint="开启后，每月（或每周 / 每季度）在指定日期自动生成一份并投递到已配置的邮件或 Webhook。",
+         recommend="未启用时手工生成", effect="live"),
+    dict(key="report_schedule_period", group="审计与合规报表", label="定时报表周期",
+         hint="week=本周、month=本月、quarter=本季度；报表区间从周期起点到生成当天。",
+         recommend="month", effect="live"),
+    dict(key="report_schedule_day", group="审计与合规报表", label="定时生成日（1-28）",
+         hint="每月几号自动生成；建议错开月初 1 号，避免和自动备份抢磁盘 IO。",
+         recommend="1", effect="live"),
+
     # ---------------- 回收站 / 版本 / 扫描 ----------------
     dict(key="recycle_enabled", group="回收站、版本备份与上传扫描", label="启用回收站",
          hint="删除的文件先移入回收站，误删可恢复；关闭后删除即不可恢复。",

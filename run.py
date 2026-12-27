@@ -133,6 +133,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--console", action="store_true",
                         help="已安装服务时仍强制以当前进程前台运行（调试用）")
     parser.add_argument("--version", action="store_true", help="显示版本")
+    parser.add_argument("--report", choices=["week", "month", "quarter", "year", "custom"],
+                        help="生成一份审计报表后退出（2.0.3）")
+    parser.add_argument("--report-from", default="", help="--report custom 的起始日期 YYYY-MM-DD")
+    parser.add_argument("--report-to", default="", help="--report custom 的结束日期 YYYY-MM-DD")
+    parser.add_argument("--report-out", default="", help="报表输出目录（默认数据目录 reports）")
+    parser.add_argument("--report-no-pdf", action="store_true", help="只出 Excel / HTML，不尝试 PDF")
+    parser.add_argument("--report-deliver", action="store_true",
+                        help="生成后按已配置的 SMTP / Webhook 通道投递")
     return parser.parse_args()
 
 
@@ -163,7 +171,7 @@ def main() -> int:
             and service_is_installed()):
         return start_service_and_open()
 
-    from app.config import APP_NAME, APP_VERSION, DATA_DIR
+    from app.config import APP_NAME, APP_VERSION, DATA_DIR, DB_PATH
     from app.runtime import ADMIN_PASSWORD_FILE, Runtime
 
     if args.init_only:
@@ -194,6 +202,30 @@ def main() -> int:
         print(f"新的管理员密码：{runtime.reset_admin()}")
         print(f"密码文件：{ADMIN_PASSWORD_FILE}")
         return 0
+
+    if args.report:
+        # 2.0.3：命令行出报表，适合脚本 / 计划任务里直接出成品
+        from app import report as report_mod
+        from app.database import init_db
+        if not DB_PATH.exists():
+            print("数据库不存在，请先执行 --init-only。")
+            return 1
+        init_db()
+        result = report_mod.generate(args.report, start=args.report_from,
+                                     end=args.report_to,
+                                     out_dir=(args.report_out or None),
+                                     make_pdf=not args.report_no_pdf)
+        print(f"数据目录：{DATA_DIR}")
+        print(f"报表名：{result.get('name', '')}")
+        for path in result.get("files") or []:
+            print(f"  已生成：{path}")
+        for err in result.get("errors") or []:
+            print(f"  提示：{err}")
+        if args.report_deliver and result.get("ok"):
+            sent = report_mod.deliver(result["name"])
+            print("投递：成功" if sent.get("ok") else
+                  "投递失败：" + "；".join(sent.get("errors") or [])[:300])
+        return 0 if result.get("ok") else 1
 
     runtime = Runtime()
     print("=" * 64)

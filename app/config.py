@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.0.2"
+APP_VERSION = "2.0.3"
 
 
 def _base_dir() -> Path:
@@ -157,6 +157,11 @@ DEFAULT_SETTINGS = {
     "auto_backup_hour": "3",
     "auto_backup_keep": "7",
     "auto_backup_dir": "backups",
+    # 2.0.3：审计与合规报表（周期 / 落盘目录 / 定时生成与投递）
+    "report_dir": "reports",
+    "report_schedule_enabled": "0",
+    "report_schedule_period": "month",
+    "report_schedule_day": "1",
     # 品牌与外观（可在管理台修改，刷新页面即生效；安装包/服务名需用 tools/build-brand.ps1 重新打包）
     "brand_product": APP_NAME,
     "brand_company": "唯识科技",

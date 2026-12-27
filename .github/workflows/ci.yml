@@ -179,3 +179,7 @@ jobs:
       # 2.0.2 新增：3.12 打包链（依赖口径、构建脚本、spec 兼容、CI/安装验证口径）
       - name: Python 3.12 packaging chain (2.0.2)
         run: python tests/test_202_packaging.py
+
+      # 2.0.3 新增：审计与合规报表（周期口径、统计口径、导出渲染、投递与定时）
+      - name: Audit & compliance reports (2.0.3)
+        run: python tests/test_203_report.py

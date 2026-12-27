@@ -16,5 +16,6 @@ def route(app, rule, **options):
 
 
 from . import auth, dashboard, ops, security, api, settings, groups, users, logs, files  # noqa: E402
+from . import reports  # noqa: E402  2.0.3：审计与合规报表
 
-MODULES = [auth, dashboard, ops, security, api, settings, groups, users, logs, files]
+MODULES = [auth, dashboard, ops, security, api, settings, groups, users, logs, files, reports]
