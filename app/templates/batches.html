@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}批量治理{% endblock %}
+{% block crumb %}批量治理{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>批量治理批次</h1>
+    <div class="sub">每次按模板批量改账号都会留一条批次记录：改了什么、命中多少、还能不能回滚，全在这里。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('template_batch_preview') }}">按模板批量套用</a>
+    <a class="btn" href="{{ url_for('templates') }}">权限模板</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>批次记录</h2>
+    <span class="hint">共 {{ items|length }} 条 · 回滚只能做一次，回滚后不可再重复</span>
+  </div>
+  <div class="card-body tight">
+    {% if items %}
+    <table class="table" data-table-tools="batches-1">
+      <thead><tr><th>批次号</th><th>操作</th><th>操作人</th><th>命中 / 改动 / 失败</th><th>状态</th><th>时间</th></tr></thead>
+      <tbody>
+      {% for b in items %}
+        <tr>
+          <td class="mono nowrap"><a href="{{ url_for('batch_detail', batch_no=b.batch_no) }}">{{ b.batch_no }}</a></td>
+          <td>
+            {% if b.action == 'template' %}套用模板{% else %}{{ b.action }}{% endif %}
+            {% if b.template_name %}<div class="muted">{{ b.template_name }}</div>{% endif %}
+          </td>
+          <td>{{ b.admin }}</td>
+          <td>{{ b.target_count }} / {{ b.changed_count }} / {{ b.skipped_count }}</td>
+          <td>
+            {% if b.rolled_back %}
+              <span class="badge badge-read">已回滚</span>
+            {% else %}
+              <span class="badge badge-on">可回滚</span>
+            {% endif %}
+          </td>
+          <td class="mono nowrap">{{ b.created_at }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>还没有批次记录</strong>去「权限模板 → 批量套用」跑一次，这里就会出现可回滚的批次。</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

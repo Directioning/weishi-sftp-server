@@ -1,0 +1,131 @@
+{% extends "base.html" %}
+{% block title %}批量套用模板{% endblock %}
+{% block crumb %}权限模板 · 批量套用{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>批量套用模板：先看差异，再决定改不改</h1>
+    <div class="sub">按账号组或条件筛出账号，预览每个账号会被改动哪些字段；确认后才落一次批次快照，之后可一键回滚。</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('templates') }}">返回权限模板</a>
+    <a class="btn" href="{{ url_for('batches') }}">批次记录</a>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>筛选与预览</h2>
+    <span class="hint">条件为「且」关系；不填的条件不参与过滤</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('template_batch_preview') }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid">
+        <div class="field">
+          <label for="b-tpl">权限模板 <span class="req">*</span></label>
+          <select id="b-tpl" name="template_id" required>
+            <option value="">— 请选择 —</option>
+            {% for t in templates %}
+            <option value="{{ t.id }}" {{ 'selected' if template and t.id == template.id }}>{{ t.name }}</option>
+            {% endfor %}
+          </select>
+          <div class="hint">套用的字段：权限模式 / 权限位 / 禁删禁改名禁覆盖 / 仅公钥 / 协议 / 并发 / 上下行限速。</div>
+        </div>
+        <div class="field">
+          <label for="b-group">限定账号组</label>
+          <select id="b-group" name="group_id">
+            <option value="0">全部账号组</option>
+            {% for g in groups %}
+            <option value="{{ g.id }}" {{ 'selected' if filters.group_id == g.id }}>{{ g.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="b-exp">N 天内到期</label>
+          <input id="b-exp" name="expiring_days" type="number" min="0" max="3650"
+                 value="{{ filters.expiring_days or '' }}" placeholder="0 = 不限">
+          <div class="hint">只算有到期时间的账号；已过期的也会命中（它们更需要处理）。</div>
+        </div>
+        <div class="field">
+          <label for="b-proto">协议</label>
+          <select id="b-proto" name="protocol">
+            <option value="">不限</option>
+            <option value="sftp" {{ 'selected' if filters.protocol == 'sftp' }}>开了 SFTP</option>
+            <option value="ftp" {{ 'selected' if filters.protocol == 'ftp' }}>开了 FTP</option>
+            <option value="none" {{ 'selected' if filters.protocol == 'none' }}>两种协议都没开</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>并发区间</label>
+          <div class="row">
+            <input name="max_sessions_from" type="number" min="0" value="{{ filters.max_sessions_from or '' }}" placeholder="下限">
+            <input name="max_sessions_to" type="number" min="0" value="{{ filters.max_sessions_to or '' }}" placeholder="上限">
+          </div>
+          <div class="hint">0 / 空表示不限；上限只匹配「设了并发」的账号。</div>
+        </div>
+        <div class="field">
+          <label class="check">
+            <input type="checkbox" name="only_enabled" {{ 'checked' if filters.only_enabled }}>
+            只看已启用账号
+          </label>
+        </div>
+      </div>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit">生成差异预览</button>
+      </div>
+    </form>
+  </div>
+</section>
+
+{% if plan %}
+<section class="card">
+  <div class="card-head">
+    <h2>差异预览：模板「{{ plan.template }}」</h2>
+    <span class="hint">命中 {{ plan.count }} 个 · 会改动 {{ plan.changed }} 个 · 无变化 {{ plan.unchanged }} 个</span>
+  </div>
+  <div class="card-body tight">
+    {% if plan.items %}
+    <table class="table">
+      <thead><tr><th>账号</th><th>账号组</th><th>将被改动</th></tr></thead>
+      <tbody>
+      {% for item in plan.items %}
+        <tr>
+          <td><strong>{{ item.username }}</strong></td>
+          <td class="muted">{{ item.group_name or '—' }}</td>
+          <td>
+            {% if item.changes %}
+              {% for c in item.changes %}
+                <span class="badge badge-read">{{ c.label }}：{{ c.old }} → {{ c.new }}</span>
+              {% endfor %}
+            {% else %}
+              <span class="muted">已与模板一致</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>没有命中账号</strong>放宽筛选条件再试一次。</div>
+    {% endif %}
+  </div>
+  {% if plan.changed %}
+  <div class="card-foot">
+    <form method="post" action="{{ url_for('template_batch_apply') }}"
+          data-confirm="将按上面的预览改动 {{ plan.changed }} 个账号，并生成可回滚的批次快照。继续？">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="template_id" value="{{ template.id }}">
+      <input type="hidden" name="group_id" value="{{ filters.group_id or 0 }}">
+      <input type="hidden" name="expiring_days" value="{{ filters.expiring_days or 0 }}">
+      <input type="hidden" name="protocol" value="{{ filters.protocol or '' }}">
+      <input type="hidden" name="max_sessions_from" value="{{ filters.max_sessions_from or 0 }}">
+      <input type="hidden" name="max_sessions_to" value="{{ filters.max_sessions_to or 0 }}">
+      {% if filters.only_enabled %}<input type="hidden" name="only_enabled" value="1">{% endif %}
+      <button class="btn btn-primary" type="submit">确认执行（改动 {{ plan.changed }} 个账号）</button>
+    </form>
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

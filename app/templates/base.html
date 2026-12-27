@@ -56,6 +56,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 5h16v4H4z"/><path d="M4 13h7v6H4z"/><path d="M13 13h7v6h-7z"/></svg>
         权限模板
       </a>
+      <a href="{{ url_for('batches') }}" class="{{ 'active' if active == 'batches' }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 7h10"/><path d="M4 12h16"/><path d="M4 17h7"/><path d="M17 4v4"/><path d="M14 6h6"/></svg>
+        批量治理
+      </a>
       <a href="{{ url_for('traffic') }}" class="{{ 'active' if active == 'traffic' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>
         流量统计

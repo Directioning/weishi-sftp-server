@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}批次 {{ job.batch_no }}{% endblock %}
+{% block crumb %}批量治理 · 批次详情{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>批次 {{ job.batch_no }}</h1>
+    <div class="sub">{{ job.summary }}</div>
+  </div>
+  <div class="actions">
+    <a class="btn" href="{{ url_for('batches') }}">返回批次记录</a>
+    <a class="btn" href="{{ url_for('batch_items_csv', batch_no=job.batch_no) }}">导出逐账号明细（CSV）</a>
+    {% if not job.rolled_back and job.changed_count %}
+    <form method="post" action="{{ url_for('batch_rollback', batch_no=job.batch_no) }}" class="inline-form"
+          data-confirm="回滚会把本次改过的 {{ job.changed_count }} 个账号还原成改动前的值。继续？">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-danger" type="submit">一键回滚</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>概要</h2>
+    <span class="hint">{{ '已回滚' if job.rolled_back else '未回滚' }}</span>
+  </div>
+  <div class="card-body">
+    <div class="kv-grid">
+      <div><span class="muted">模板</span><div>{{ job.template or '—' }}</div></div>
+      <div><span class="muted">操作人</span><div>{{ job.admin }}</div></div>
+      <div><span class="muted">时间</span><div class="mono">{{ job.created_at }}</div></div>
+      <div><span class="muted">命中 / 改动 / 失败</span><div>{{ job.target_count }} / {{ job.changed_count }} / {{ job.skipped_count }}</div></div>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>逐账号变更（改前）</h2>
+    <span class="hint">这里显示的是每个账号被改动前的值，回滚就是把这些值写回去</span>
+  </div>
+  <div class="card-body tight">
+    {% if job.users %}
+    <table class="table">
+      <thead><tr><th>账号</th><th>改动字段（改前值）</th></tr></thead>
+      <tbody>
+      {% for u in job.users %}
+        <tr>
+          <td><strong>{{ u.username }}</strong></td>
+          <td>
+            {% for f in u.fields %}
+              <span class="badge badge-read">{{ f.label }}：{{ f.old }}</span>
+            {% endfor %}
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>这个批次没有改动任何账号</strong></div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

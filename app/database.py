@@ -229,6 +229,23 @@ CREATE TABLE IF NOT EXISTS user_roots (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_roots_user ON user_roots(user_id, name);
 CREATE INDEX IF NOT EXISTS idx_user_roots_user_id ON user_roots(user_id);
+-- 2.0.9：批量治理批次。一次批量操作一条记录，snapshot 存「改动前的字段值」，
+-- 回滚直接按快照写回，不依赖审计日志反解；rolled_back 置 1 后不允许重复回滚。
+CREATE TABLE IF NOT EXISTS batch_jobs (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    batch_no       TEXT    NOT NULL UNIQUE,
+    action         TEXT    NOT NULL,
+    admin          TEXT    NOT NULL DEFAULT '',
+    template_name  TEXT    NOT NULL DEFAULT '',
+    target_count   INTEGER NOT NULL DEFAULT 0,
+    changed_count  INTEGER NOT NULL DEFAULT 0,
+    skipped_count  INTEGER NOT NULL DEFAULT 0,
+    summary        TEXT    NOT NULL DEFAULT '',
+    snapshot       TEXT    NOT NULL DEFAULT '{}',
+    rolled_back    INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_batch_created ON batch_jobs(created_at DESC);
 """
 
 
@@ -665,6 +682,43 @@ def delete_perm_template(template_id: int) -> bool:
 def template_payload(template: dict[str, Any]) -> dict[str, Any]:
     """把模板行转成 update_user 能直接吃的字段（剔除 id / name / 时间戳）。"""
     return {k: template[k] for k in TEMPLATE_FIELDS if k in template}
+
+
+# ---------------------------------------------------------------- 2.0.9 批量批次
+def create_batch_job(batch_no: str, action: str, admin: str, target_count: int,
+                     changed_count: int, skipped_count: int, summary: str,
+                     snapshot: str, template_name: str = "") -> None:
+    """登记一次批量操作（快照随记录一起存，回滚靠它）。"""
+    with connect() as con:
+        con.execute(
+            "INSERT INTO batch_jobs(batch_no, action, admin, template_name, target_count,"
+            " changed_count, skipped_count, summary, snapshot, rolled_back, created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,0,?)",
+            (batch_no, action, admin, template_name, int(target_count),
+             int(changed_count), int(skipped_count), summary[:500], snapshot, now_str()))
+
+
+def list_batch_jobs(limit: int = 50) -> list[dict[str, Any]]:
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, batch_no, action, admin, template_name, target_count,"
+            " changed_count, skipped_count, summary, rolled_back, created_at"
+            " FROM batch_jobs ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_batch_job(batch_no: str) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM batch_jobs WHERE batch_no=?",
+                          (batch_no,)).fetchone()
+    return dict(row) if row else None
+
+
+def mark_batch_rolled_back(batch_no: str) -> bool:
+    with connect() as con:
+        cur = con.execute("UPDATE batch_jobs SET rolled_back=1 WHERE batch_no=?",
+                          (batch_no,))
+        return cur.rowcount > 0
 
 
 

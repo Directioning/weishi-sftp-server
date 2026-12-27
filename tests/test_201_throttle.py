@@ -235,9 +235,11 @@ def case_schema():
           any(r[1] == "max_kbps" and str(r[4]) == "0" for r in default))
     con.close()
 
-    check("结构版本已升到 2", dbmigrate.SCHEMA_VERSION == 2)
+    check("结构版本已升到 3（2.0.9 batch_jobs）", dbmigrate.SCHEMA_VERSION == 3,
+          dbmigrate.SCHEMA_VERSION)
     steps = {v: name for v, name, _fn in dbmigrate.STEPS}
     check("迁移步骤里登记了第 2 步", 2 in steps and "max_kbps" in steps[2], steps.get(2))
+    check("迁移步骤里登记了第 3 步", 3 in steps and "batch_jobs" in steps[3], steps.get(3))
 
     # 新库（init_db 建的这份）直接带列
     fresh = sqlite3.connect(os.path.join(str(cfg_mod.DB_PATH)))

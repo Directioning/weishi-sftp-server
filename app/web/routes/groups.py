@@ -12,6 +12,7 @@ from flask import (Response, abort, current_app, flash, g, jsonify, redirect,
 
 from . import route as _route
 from .. import helpers as _helpers
+from ... import batch
 
 
 def build(app, ctx):
@@ -222,3 +223,99 @@ def build(app, ctx):
         else:
             flash("模板不存在。", "error")
         return redirect(url_for("templates"))
+
+
+    # ------------------------------------------------------------ 2.0.9 批量治理
+    def _batch_filters() -> dict[str, Any]:
+        """从表单里取筛选条件（预览与执行共用同一套，避免「看到的」和「改到的」不一致）。"""
+        return {
+            "group_id": _form_int("group_id", 0),
+            "only_enabled": bool(request.form.get("only_enabled")),
+            "expiring_days": max(0, _form_int("expiring_days", 0)),
+            "protocol": (request.form.get("protocol") or "").strip().lower(),
+            "max_sessions_from": max(0, _form_int("max_sessions_from", 0)),
+            "max_sessions_to": max(0, _form_int("max_sessions_to", 0)),
+        }
+
+    def _batch_targets(template_id: int, filters: dict[str, Any]):
+        template = db.get_perm_template(template_id)
+        if not template:
+            return None, None, []
+        users = batch.select_users(db.list_users(), **filters)
+        return template, users, batch.preview(users, template)
+
+    @_route(app, "/templates/batch", methods=["GET", "POST"])
+    @login_required
+    def template_batch_preview():
+        template_id = _form_int("template_id", 0) or _form_int("tpl", 0)
+        filters = _batch_filters()
+        template, users, plan = _batch_targets(template_id, filters)
+        if not template:
+            flash("请选择有效的权限模板。", "error")
+            return redirect(url_for("templates"))
+        return render_template("batch_preview.html", templates=db.list_perm_templates(),
+                               groups=db.list_groups(), template=template,
+                               plan=plan, filters=filters, active="templates")
+
+
+    @_route(app, "/templates/batch/apply", methods=["POST"])
+    @login_required
+    def template_batch_apply():
+        template_id = _form_int("template_id", 0)
+        filters = _batch_filters()
+        template, users, plan = _batch_targets(template_id, filters)
+        if not template:
+            flash("请选择有效的权限模板。", "error")
+            return redirect(url_for("templates"))
+        if not plan["items"]:
+            flash("筛选条件下没有命中任何账号。", "error")
+            return redirect(url_for("templates"))
+        if not plan["changed"]:
+            flash(f"命中 {plan['count']} 个账号，但它们的权限已经与模板「{plan['template']}」一致，无需改动。",
+                  "success")
+            return redirect(url_for("batches"))
+        result = batch.apply_template(users, template, session["admin"], ip=_client_ip())
+        if result["failed"]:
+            flash(f"{result['summary']}（批次 {result['batch_no']}，可在批次记录里回滚）", "error")
+        else:
+            flash(f"{result['summary']}（批次 {result['batch_no']}，可在批次记录里一键回滚）", "success")
+        return redirect(url_for("batches"))
+
+
+    @_route(app, "/batches")
+    @login_required
+    def batches():
+        items = batch.list_batches(limit=100)
+        return render_template("batches.html", items=items, active="batches")
+
+
+    @_route(app, "/batches/<batch_no>")
+    @login_required
+    def batch_detail(batch_no: str):
+        job = batch.get_batch(batch_no)
+        if not job:
+            flash("批次不存在。", "error")
+            return redirect(url_for("batches"))
+        return render_template("batch_detail.html", job=batch.describe_batch(job),
+                               raw=job, active="batches")
+
+
+    @_route(app, "/batches/<batch_no>/rollback", methods=["POST"])
+    @login_required
+    def batch_rollback(batch_no: str):
+        result = batch.rollback(batch_no, session["admin"], ip=_client_ip())
+        flash(result.get("summary") or result.get("detail") or "回滚未执行。",
+              "success" if result.get("ok") and not result.get("failed") else "error")
+        return redirect(url_for("batch_detail", batch_no=batch_no))
+
+
+    @_route(app, "/batches/<batch_no>/items.csv")
+    @login_required
+    def batch_items_csv(batch_no: str):
+        job = batch.get_batch(batch_no)
+        if not job:
+            abort(404)
+        data = batch.items_csv(job).encode("utf-8-sig")
+        return Response(data, mimetype="text/csv; charset=utf-8", headers={
+            "Content-Disposition": 'attachment; filename="batch-%s.csv"' % batch_no})
+

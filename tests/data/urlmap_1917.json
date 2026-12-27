@@ -1,5 +1,5 @@
 {
-  "count": 99,
+  "count": 105,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -154,6 +154,34 @@
     {
       "endpoint": "backup_restore",
       "rule": "/backup/restore",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "batches",
+      "rule": "/batches",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "batch_detail",
+      "rule": "/batches/<batch_no>",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "batch_items_csv",
+      "rule": "/batches/<batch_no>/items.csv",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "batch_rollback",
+      "rule": "/batches/<batch_no>/rollback",
       "methods": [
         "POST"
       ]
@@ -556,6 +584,21 @@
     {
       "endpoint": "template_delete",
       "rule": "/templates/<int:template_id>/delete",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "template_batch_preview",
+      "rule": "/templates/batch",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "template_batch_apply",
+      "rule": "/templates/batch/apply",
       "methods": [
         "POST"
       ]

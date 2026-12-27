@@ -30,7 +30,7 @@ from .config import DATA_DIR, DB_PATH
 log = logging.getLogger("dbmigrate")
 
 # 当前代码期望的结构版本。新增结构变更时 +1，并在 STEPS 末尾追加对应步骤。
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 BACKUP_DIR = DATA_DIR / "db_backup"
 HISTORY_TABLE = "db_migrations"
@@ -51,10 +51,32 @@ def _add_group_max_kbps(con: sqlite3.Connection) -> list[str]:
     return done
 
 
+def _add_batch_jobs(con: sqlite3.Connection) -> list[str]:
+    """2.0.9：批量治理批次表（快照 + 回滚标记）。"""
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS batch_jobs ("
+        "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "batch_no TEXT NOT NULL UNIQUE,"
+        "action TEXT NOT NULL,"
+        "admin TEXT NOT NULL DEFAULT '',"
+        "template_name TEXT NOT NULL DEFAULT '',"
+        "target_count INTEGER NOT NULL DEFAULT 0,"
+        "changed_count INTEGER NOT NULL DEFAULT 0,"
+        "skipped_count INTEGER NOT NULL DEFAULT 0,"
+        "summary TEXT NOT NULL DEFAULT '',"
+        "snapshot TEXT NOT NULL DEFAULT '{}',"
+        "rolled_back INTEGER NOT NULL DEFAULT 0,"
+        "created_at TEXT NOT NULL DEFAULT '')")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_batch_created "
+                "ON batch_jobs(created_at DESC)")
+    return ["batch_jobs"]
+
+
 # (版本号, 说明, 执行函数)；"baseline" 表示由 database 注入的基线结构步骤
 STEPS: list[tuple[int, str, Any]] = [
     (1, "1.9.20 基线结构：建表、历史列补齐、默认设置", "baseline"),
     (2, "2.0.1 账号组带宽共享池：groups.max_kbps", _add_group_max_kbps),
+    (3, "2.0.9 批量治理批次表：batch_jobs", _add_batch_jobs),
 ]
 
 

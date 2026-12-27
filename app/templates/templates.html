@@ -9,6 +9,7 @@
   </div>
   <div class="actions">
     <a class="btn" href="{{ url_for('users') }}">返回账号管理</a>
+    <a class="btn btn-primary" href="{{ url_for('template_batch_preview') }}">按模板批量套用</a>
   </div>
 </div>
 
@@ -151,7 +152,8 @@
     {% endif %}
   </div>
   <div class="card-foot">
-    <span class="hint">套用方式：账号管理页勾选账号 → 批量操作选择「套用权限模板」，或单行点「套用模板」。</span>
+    <span class="hint">套用方式：账号管理页勾选账号 → 批量操作选择「套用权限模板」，或单行点「套用模板」；
+      要按组 / 条件一次改一批，用上面的「按模板批量套用」（先出差异预览，改完可在「批量治理」里一键回滚）。</span>
   </div>
 </section>
 {% endblock %}
