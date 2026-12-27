@@ -153,6 +153,7 @@ class Runtime:
         self.web_port = db.get_int_setting("web_port", 8080)
         start_samples()
         # 1.9.14：上一进程留下的 running 上传记录都是被中断的，先转成 broken 再展示
+        leftover = 0
         try:
             from . import pending
             leftover = pending.mark_restarted()
@@ -160,6 +161,13 @@ class Runtime:
                 log.info("发现 %d 条被中断的上传记录，已标记为未完成", leftover)
         except Exception:  # noqa: BLE001
             log.debug("重置未完成上传状态失败", exc_info=True)
+        # 1.9.20（#68）：启动自检（库完整性 / 磁盘余量 / 结构版本），任何问题都不阻断启动
+        try:
+            from . import recovery
+            self.recovery_report = recovery.startup_check(interrupted=leftover)
+        except Exception:  # noqa: BLE001
+            log.debug("启动自检异常", exc_info=True)
+            self.recovery_report = {}
         self.maintenance = MaintenanceLoop(self._maintenance_tasks(), interval=3600.0)
         self.maintenance.start()
 

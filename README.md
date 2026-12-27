@@ -5,20 +5,20 @@
 <p align="left">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Windows%208.1%20%7C%2010%20%7C%2011%20%7C%20Server%202012R2%2B-0078D6?logo=windows&logoColor=white">
   <img alt="Python" src="https://img.shields.io/badge/python-3.8-3776AB?logo=python&logoColor=white">
-  <img alt="Version" src="https://img.shields.io/badge/version-1.9.19-2ea44f">
+  <img alt="Version" src="https://img.shields.io/badge/version-1.9.20-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-32%20scripts%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-33%20scripts%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
 </p>
 
 <p align="left">
-  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.19-2ea44f?style=for-the-badge"></a>
+  <a href="https://github.com/Directioning/weishi-sftp-server/releases/latest"><img alt="Download" src="https://img.shields.io/badge/%E2%AC%87%20%E4%B8%8B%E8%BD%BD-Windows%20%E5%AE%89%E8%A3%85%E5%8C%85%20v1.9.20-2ea44f?style=for-the-badge"></a>
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.8-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（61 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.19.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（64 页 PDF）](docs/唯识科技SFTP-使用说明书-1.9.20.pdf) · 📋 [变更日志](CHANGELOG.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 
@@ -100,6 +100,7 @@
 - **统一报错与可见日志**（1.9.18）：接口失败按固定四种错误码返回（`validation_error` 400 / `permission_denied` 403 / `not_found` 404 / `conflict` 409），前端提示条直接显示 `message`，页面动作出错不再把整页刷成一段 JSON；未预料的 500 错误显示带编号的错误页，编号同步写入日志；散落在各模块的 70 处「出错就跳过」改为记一条 debug 日志（含堆栈）后继续，调高日志级别即可看到原先被静默吞掉的失败原因；对应 1.9.3 审查意见 #61
 - **两套协议同一套判定**（1.9.19）：路径归属、挂载根识别、权限、配额、磁盘余量、扩展名策略、覆盖前版本快照、回收站删除、批量破坏性操作计数全部收敛到 `app/fileservice.py` 的 `FileService`，SFTP 与 FTP / FTPS 只是调用方——同一账号同一路径在两种协议下被拦的原因与提示一致，FTP 覆盖不再漏做版本快照、删除同样先进回收站、上传途中的配额判定也在写入时生效；同时 SFTP 引擎由 1,276 行单文件拆为 `app/sftp/` 包（common / session / handle / interface / auth / transport / app），`app/sftp_server.py` 退化为约 30 行兼容入口，原有导出名全部保留；对应 1.9.3 审查意见 #59 与 #60
 - **管理台手机 / 平板布局**（1.9.17）：`style.css` 补 1100 / 980 / 860 / 560 / 400 五档断点与 `hover:none` 触屏适配；860 像素以下左侧导航收起为覆盖式抽屉（☰ 开关、`Esc` 关闭、点导航自动收起、拉宽自动复位），顶栏吸顶、表单单列、长表单操作条吸底、宽表格只在表格区域内横向滚动；对应 1.9.3 审查意见 #51
+- **故障恢复与数据库版本迁移**（1.9.20）：数据库结构改为带版本的迁移——升级前自动把当前库备份到`db_backup\db-v旧版本-时间戳.sqlite3`，每步变更在一个事务里执行并登记进 `db_migrations`（版本 / 名称 / 时间 / 备份 / 是否成功），失败自动还原备份，可用 `python -m app.dbmigrate status|upgrade|rollback` 在服务停止后自查与回退；启动时先做自检（SQLite `quick_check` 完整性、结构版本是否匹配、上次是否未正常停止、数据盘余量），结论写进审计与「故障诊断」页新增的「结构版本」「上次启动自检」卡片和自检明细卡；顺带修掉一个真实升级 bug——1.9.8 的 `idx_audit_uid` 唯一索引原先建在补 `event_uid` 列之前，导致 1.9.8 之前建库的老系统升级时报 `no such column: event_uid` 起不来，本版把索引挪到补列之后，老库可正常升级到结构 v1；对应 1.9.3 审查意见 #68 与 #70
 - **表格工具：自定义列、排序与列宽**（1.9.17）：账号、审计日志、账号组、版本历史等 13 处表格统一提供「列设置」复选框（勾掉不关心的列）、表头三态排序（数值按数字、日期按时间、中文按拼音，不是字符串比较）与拖拽列宽（双击复位），设置存浏览器 `localStorage` 的 `weishi:table:<页面>`，三列以内的表自动隐藏列设置；对应 1.9.3 审查意见 #52
 - **常用筛选一键复用**（1.9.17）：账号管理与审计日志支持把当前筛选条件存成命名预设（最多 12 条），下次点名字直接重查，单条可删；存在浏览器本地，属「这台电脑这位管理员」的习惯；对应 1.9.3 审查意见 #53
 - **全局快速搜索**（1.9.17）：顶栏搜索框支持 `Ctrl + K` 或 `/` 聚焦，边打边出结果，分账号（含所属组、启用状态、有效期，最多 8 条）、账号组（4 条）与固定页面（4 条）三组，`↑ ↓` 选择、`Enter` 打开、`Esc` 关闭；接口 `/api/quick-search` 带登录校验、关键字截断 48 字符；对应 1.9.3 审查意见 #54
@@ -203,7 +204,7 @@
 
 ### 方式一：安装包（推荐给生产环境）
 
-1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.19.exe`，右键以管理员身份运行
+1. 从 [Releases](https://github.com/Directioning/weishi-sftp-server/releases/latest) 下载 `WeishiFTP-Setup-1.9.20.exe`，右键以管理员身份运行
 2. 选择数据目录（建议服务器本地数据盘，如 `D:\WeishiFTPData`；**不要**放网络盘或同步盘）
 3. 选择管理台访问方式：仅本机（`127.0.0.1:8080`）或允许局域网
 4. 安装完成后用 `admin` + 初始密码登录管理台，**立即改密码并删除 `管理员初始密码.txt`**
@@ -298,7 +299,7 @@ weishi-sftp-server/
 │   ├── data/cn_ip_list.txt  # 中国大陆 IPv4 段（离线数据）
 │   ├── static/              # 样式与前端脚本
 │   └── templates/           # Jinja2 页面
-├── tests/                   # 1462 项自动化测试（32 个脚本，与 CI 同口径）
+├── tests/                   # 1521 项自动化测试（33 个脚本，与 CI 同口径）
 ├── tools/                   # 打包、品牌替换、服务加固、预览生成
 ├── docs/                    # 使用说明书与截图
 ├── build.spec               # PyInstaller 打包脚本

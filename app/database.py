@@ -192,9 +192,9 @@ CREATE TABLE IF NOT EXISTS traffic_daily (
     down_bytes  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (username, day)
 );
--- 1.9.8：每条审计事件带唯一标识，补写与重启回读都按它去重，避免重复入库
-CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid
-    ON audit_logs(event_uid) WHERE event_uid <> '';
+-- 1.9.8：每条审计事件带唯一标识，补写与重启回读都按它去重，避免重复入库。
+-- 1.9.20（#70）：这个索引不能放在 SCHEMA 里——老库的 audit_logs 还没有 event_uid 列，
+-- executescript 建索引会直接失败；改由 _apply_schema 在补列之后再建（见下面的 ALTER 段）。
 CREATE INDEX IF NOT EXISTS idx_audit_user ON audit_logs(username);
 CREATE INDEX IF NOT EXISTS idx_storage_drive_time ON storage_samples(drive, sampled_at);
 CREATE INDEX IF NOT EXISTS idx_security_bans_scope ON security_bans(scope, until);
@@ -248,92 +248,113 @@ def connect() -> Iterator[sqlite3.Connection]:
         con.close()
 
 
+def _apply_schema(con: sqlite3.Connection) -> None:
+    """1.9.20（审查意见 #70）：基线结构 = 建表 + 历史列补齐 + 默认设置。
+
+    整段保持幂等（CREATE IF NOT EXISTS、PRAGMA table_info 判断补列、默认值只在缺时写入），
+    因此在新库、老库、已迁移库上重复执行结果一致；它现在是迁移步骤 v1 的实现，
+    由 dbmigrate.upgrade() 负责记录版本与跑前备份。
+    """
+    con.executescript(SCHEMA)
+    # 兼容 1.2.x 及更早数据库：增加管理员密码变更时间，用于使旧会话失效
+    admin_cols = [row["name"] for row in
+                  con.execute("PRAGMA table_info(admins)").fetchall()]
+    if "password_changed_at" not in admin_cols:
+        con.execute("ALTER TABLE admins ADD COLUMN password_changed_at TEXT")
+    for col, ddl in (
+        ("display_name", "TEXT NOT NULL DEFAULT 'admin'"),
+        ("totp_secret", "TEXT NOT NULL DEFAULT ''"),
+        ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("totp_recovery", "TEXT NOT NULL DEFAULT ''"),
+        ("totp_last_step", "INTEGER NOT NULL DEFAULT 0"),
+        # 1.9.0 管理员角色：owner 全部权限，auditor 只读审计
+        ("role", "TEXT NOT NULL DEFAULT 'owner'"),
+    ):
+        if col not in admin_cols:
+            con.execute(f"ALTER TABLE admins ADD COLUMN {col} {ddl}")
+    con.execute("UPDATE admins SET display_name='admin' WHERE display_name=''")
+    con.execute("UPDATE admins SET role='owner' WHERE role IS NULL OR role=''")
+    # 至少保留一个 owner：历史库里角色字段解绑时兜底
+    if not con.execute("SELECT COUNT(*) AS c FROM admins WHERE role='owner'"
+                       ).fetchone()["c"]:
+        first = con.execute("SELECT id FROM admins ORDER BY id LIMIT 1").fetchone()
+        if first:
+            con.execute("UPDATE admins SET role='owner' WHERE id=?", (first["id"],))
+    # 1.6.8 账号级备份防篡改开关；旧库原地补列，已有账号默认保持原行为
+    user_cols = [row["name"] for row in
+                 con.execute("PRAGMA table_info(users)").fetchall()]
+    for col, ddl in (
+        ("deny_delete", "INTEGER NOT NULL DEFAULT 0"),
+        ("deny_rename", "INTEGER NOT NULL DEFAULT 0"),
+        ("deny_overwrite", "INTEGER NOT NULL DEFAULT 0"),
+        ("pubkey_only", "INTEGER NOT NULL DEFAULT 0"),
+        # 1.7.0 协议开关：老账号保持“仅 SFTP”，FTP 需在账号页手动开启
+        ("allow_sftp", "INTEGER NOT NULL DEFAULT 1"),
+        ("allow_ftp", "INTEGER NOT NULL DEFAULT 0"),
+        # 1.9.7 有效期与上传/下载限速；老账号补列后保持“永久 + 不限速”
+        ("expires_at", "TEXT NOT NULL DEFAULT ''"),
+        ("upload_kbps", "INTEGER NOT NULL DEFAULT 0"),
+        ("download_kbps", "INTEGER NOT NULL DEFAULT 0"),
+    ):
+        if col not in user_cols:
+            con.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
+    # 1.9.12：账号组级并发上限；老库补列后默认 0（不限），保持原行为
+    group_cols = [row["name"] for row in
+                  con.execute("PRAGMA table_info(groups)").fetchall()]
+    if "max_sessions" not in group_cols:
+        con.execute("ALTER TABLE groups ADD COLUMN max_sessions INTEGER NOT NULL DEFAULT 0")
+    # 1.9.16（#37）：账号组上传扩展名白/黑名单，老库补列后默认空（不限）
+    for col in ("upload_allow_exts", "upload_deny_exts"):
+        if col not in group_cols:
+            con.execute(f"ALTER TABLE groups ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
+    # 1.6.9 审计哈希链
+    audit_cols = [row["name"] for row in
+                  con.execute("PRAGMA table_info(audit_logs)").fetchall()]
+    for col, ddl in (("prev_hash", "TEXT NOT NULL DEFAULT ''"),
+                     ("row_hash", "TEXT NOT NULL DEFAULT ''"),
+                     # 1.9.8：事件唯一标识，补写/重启回读按它去重
+                     ("event_uid", "TEXT NOT NULL DEFAULT ''")):
+        if col not in audit_cols:
+            con.execute(f"ALTER TABLE audit_logs ADD COLUMN {col} {ddl}")
+    con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid "
+                "ON audit_logs(event_uid) WHERE event_uid <> ''")
+    _backfill_audit_chain(con)
+    con.execute(
+        "UPDATE admins SET password_changed_at=COALESCE(password_changed_at, created_at, ?) "
+        "WHERE password_changed_at IS NULL", (now_str(),)
+    )
+    for key, value in DEFAULT_SETTINGS.items():
+        con.execute(
+            "INSERT INTO settings(key, value) VALUES(?, ?) "
+            "ON CONFLICT(key) DO NOTHING", (key, value)
+        )
+    # 1.7.0 早期构建把 FTP 默认设为关闭，升级后用户常以为“FTP 不会自动启动”。
+    # 这里做一次迁移：把已有安装的 ftp_enabled 置为 1，之后用户在管理台
+    # 手动“停止 FTP”仍会把值写回 0，不会被这条迁移覆盖。
+    if con.execute("SELECT COUNT(*) AS c FROM settings WHERE key='ftp_default_on_migrated'"
+                   ).fetchone()["c"] == 0:
+        con.execute("INSERT INTO settings(key, value) VALUES('ftp_default_on_migrated', '1')")
+        con.execute("UPDATE settings SET value='1' WHERE key='ftp_enabled'")
+
+
 def init_db() -> dict[str, Any]:
-    """建库建表；首次运行生成管理员账号。返回初始化信息。"""
+    """建库建表、执行结构迁移；首次运行生成管理员账号。返回初始化信息。"""
     info: dict[str, Any] = {"created_admin": None}
     from .security import hash_password  # 延迟导入避免循环依赖
+    from . import dbmigrate
 
+    restore_from = ""
     with connect() as con:
-        con.executescript(SCHEMA)
-        # 兼容 1.2.x 及更早数据库：增加管理员密码变更时间，用于使旧会话失效
-        admin_cols = [row["name"] for row in
-                      con.execute("PRAGMA table_info(admins)").fetchall()]
-        if "password_changed_at" not in admin_cols:
-            con.execute("ALTER TABLE admins ADD COLUMN password_changed_at TEXT")
-        for col, ddl in (
-            ("display_name", "TEXT NOT NULL DEFAULT 'admin'"),
-            ("totp_secret", "TEXT NOT NULL DEFAULT ''"),
-            ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
-            ("totp_recovery", "TEXT NOT NULL DEFAULT ''"),
-            ("totp_last_step", "INTEGER NOT NULL DEFAULT 0"),
-            # 1.9.0 管理员角色：owner 全部权限，auditor 只读审计
-            ("role", "TEXT NOT NULL DEFAULT 'owner'"),
-        ):
-            if col not in admin_cols:
-                con.execute(f"ALTER TABLE admins ADD COLUMN {col} {ddl}")
-        con.execute("UPDATE admins SET display_name='admin' WHERE display_name=''")
-        con.execute("UPDATE admins SET role='owner' WHERE role IS NULL OR role=''")
-        # 至少保留一个 owner：历史库里角色字段解绑时兜底
-        if not con.execute("SELECT COUNT(*) AS c FROM admins WHERE role='owner'"
-                           ).fetchone()["c"]:
-            first = con.execute("SELECT id FROM admins ORDER BY id LIMIT 1").fetchone()
-            if first:
-                con.execute("UPDATE admins SET role='owner' WHERE id=?", (first["id"],))
-        # 1.6.8 账号级备份防篡改开关；旧库原地补列，已有账号默认保持原行为
-        user_cols = [row["name"] for row in
-                     con.execute("PRAGMA table_info(users)").fetchall()]
-        for col, ddl in (
-            ("deny_delete", "INTEGER NOT NULL DEFAULT 0"),
-            ("deny_rename", "INTEGER NOT NULL DEFAULT 0"),
-            ("deny_overwrite", "INTEGER NOT NULL DEFAULT 0"),
-            ("pubkey_only", "INTEGER NOT NULL DEFAULT 0"),
-            # 1.7.0 协议开关：老账号保持“仅 SFTP”，FTP 需在账号页手动开启
-            ("allow_sftp", "INTEGER NOT NULL DEFAULT 1"),
-            ("allow_ftp", "INTEGER NOT NULL DEFAULT 0"),
-            # 1.9.7 有效期与上传/下载限速；老账号补列后保持“永久 + 不限速”
-            ("expires_at", "TEXT NOT NULL DEFAULT ''"),
-            ("upload_kbps", "INTEGER NOT NULL DEFAULT 0"),
-            ("download_kbps", "INTEGER NOT NULL DEFAULT 0"),
-        ):
-            if col not in user_cols:
-                con.execute(f"ALTER TABLE users ADD COLUMN {col} {ddl}")
-        # 1.9.12：账号组级并发上限；老库补列后默认 0（不限），保持原行为
-        group_cols = [row["name"] for row in
-                      con.execute("PRAGMA table_info(groups)").fetchall()]
-        if "max_sessions" not in group_cols:
-            con.execute("ALTER TABLE groups ADD COLUMN max_sessions INTEGER NOT NULL DEFAULT 0")
-        # 1.9.16（#37）：账号组上传扩展名白/黑名单，老库补列后默认空（不限）
-        for col in ("upload_allow_exts", "upload_deny_exts"):
-            if col not in group_cols:
-                con.execute(f"ALTER TABLE groups ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
-        # 1.6.9 审计哈希链
-        audit_cols = [row["name"] for row in
-                      con.execute("PRAGMA table_info(audit_logs)").fetchall()]
-        for col, ddl in (("prev_hash", "TEXT NOT NULL DEFAULT ''"),
-                         ("row_hash", "TEXT NOT NULL DEFAULT ''"),
-                         # 1.9.8：事件唯一标识，补写/重启回读按它去重
-                         ("event_uid", "TEXT NOT NULL DEFAULT ''")):
-            if col not in audit_cols:
-                con.execute(f"ALTER TABLE audit_logs ADD COLUMN {col} {ddl}")
-        con.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid "
-                    "ON audit_logs(event_uid) WHERE event_uid <> ''")
-        _backfill_audit_chain(con)
-        con.execute(
-            "UPDATE admins SET password_changed_at=COALESCE(password_changed_at, created_at, ?) "
-            "WHERE password_changed_at IS NULL", (now_str(),)
-        )
-        for key, value in DEFAULT_SETTINGS.items():
-            con.execute(
-                "INSERT INTO settings(key, value) VALUES(?, ?) "
-                "ON CONFLICT(key) DO NOTHING", (key, value)
-            )
-        # 1.7.0 早期构建把 FTP 默认设为关闭，升级后用户常以为“FTP 不会自动启动”。
-        # 这里做一次迁移：把已有安装的 ftp_enabled 置为 1，之后用户在管理台
-        # 手动“停止 FTP”仍会把值写回 0，不会被这条迁移覆盖。
-        if con.execute("SELECT COUNT(*) AS c FROM settings WHERE key='ftp_default_on_migrated'"
-                       ).fetchone()["c"] == 0:
-            con.execute("INSERT INTO settings(key, value) VALUES('ftp_default_on_migrated', '1')")
-            con.execute("UPDATE settings SET value='1' WHERE key='ftp_enabled'")
+        migration = dbmigrate.upgrade(con, dbmigrate.SCHEMA_VERSION, baseline=_apply_schema)
+    info["migration"] = migration
+    if not migration.get("ok", True):
+        # 迁移失败：把备份覆盖回主库，随后按旧结构继续启动（数据优先于结构）
+        restore_from = migration.get("need_restore") or ""
+        if restore_from and dbmigrate.restore_backup(restore_from):
+            log.error("结构迁移失败，已回滚到迁移前备份：%s", migration.get("detail"))
+        else:
+            log.error("结构迁移失败且未能回滚：%s", migration.get("detail"))
+
     # 首次运行生成 admin 账号
     with connect() as con:
         row = con.execute("SELECT COUNT(*) AS c FROM admins").fetchone()

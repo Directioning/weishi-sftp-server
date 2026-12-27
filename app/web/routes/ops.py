@@ -56,9 +56,21 @@ def build(app, ctx):
             audit_rows = db.scalar("SELECT COUNT(*) FROM audit_logs") or 0
         except Exception:  # noqa: BLE001
             audit_rows = 0
+        # 1.9.20（#70 / #68）：结构版本与上次启动自检结果
+        try:
+            from ... import dbmigrate as _dbmigrate
+            schema_info = _dbmigrate.status()
+        except Exception:  # noqa: BLE001
+            schema_info = {}
+        try:
+            from ... import recovery as _recovery
+            recovery_info = _recovery.last_report()
+        except Exception:  # noqa: BLE001
+            recovery_info = {}
         return render_template("diagnostics.html", db_health=db_info, active="diagnostics",
                                pending_stats=pending.stats(), audit_rows=audit_rows,
-                               data_dir=str(DATA_DIR))
+                               data_dir=str(DATA_DIR), schema_info=schema_info,
+                               recovery_info=recovery_info)
 
 
     @_route(app, "/diagnostics/export", methods=["POST"])

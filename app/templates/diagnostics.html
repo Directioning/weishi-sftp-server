@@ -39,7 +39,50 @@
     <div class="value">{{ audit_rows }}</div>
     <span class="muted">包内只带最近 1000 条</span>
   </div>
+  <div class="stat">
+    <div class="label">结构版本</div>
+    <div class="value" style="font-size:16px">v{{ schema_info.current if schema_info else '—' }} / v{{ schema_info.target if schema_info else '—' }}</div>
+    <span class="muted">
+      {% if schema_info and schema_info.pending %}待迁移 {{ schema_info.pending|join('、') }}{% else %}已是最新{% endif %}
+    </span>
+  </div>
+  <div class="stat">
+    <div class="label">上次启动自检</div>
+    <div class="value" style="font-size:16px">
+      {% if not recovery_info %}未运行{% elif recovery_info.ok %}通过{% elif recovery_info.db_ok %}有提醒{% else %}数据库异常{% endif %}
+    </div>
+    <span class="muted">
+      {% if recovery_info %}{{ recovery_info.at }}{% if recovery_info.free_mb is defined %} · 剩余 {{ recovery_info.free_mb }} MB{% endif %}{% else %}服务启动后自动执行{% endif %}
+    </span>
+  </div>
 </div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>启动自检</h2>
+    <span class="hint">急停 / 断电 / 磁盘满之后，服务启动时会先自检一遍</span>
+  </div>
+  <div class="card-body">
+    {% if not recovery_info %}
+    <p class="muted">还没有记录。服务启动后会自动执行一次，结果会出现在这里。</p>
+    {% else %}
+    <ul>
+      <li>数据库完整性：{% if recovery_info.db_ok %}通过{% else %}未通过（{{ recovery_info.db_detail }}）{% endif %}</li>
+      <li>数据目录剩余空间：{{ recovery_info.free_mb }} MB（阈值 {{ recovery_info.min_free_mb }} MB）</li>
+      <li>结构版本：v{{ recovery_info.schema_version }} / 程序要求 v{{ recovery_info.schema_target }}</li>
+      <li>上次退出时未完成的上传：{{ recovery_info.interrupted_uploads }} 条（已标记为可续传）</li>
+    </ul>
+    {% if recovery_info.issues %}
+    <p><strong>需要注意：</strong></p>
+    <ul>{% for item in recovery_info.issues %}<li>{{ item }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if recovery_info.backup_hint %}
+    <p class="muted">最近一份可用备份：<code>{{ recovery_info.backup_hint }}</code>。数据库自检未通过时，
+      可用 <code>python -m app.dbmigrate rollback &lt;版本&gt;</code> 回到迁移前的库。</p>
+    {% endif %}
+    {% endif %}
+  </div>
+</section>
 
 <section class="card">
   <div class="card-head">

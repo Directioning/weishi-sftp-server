@@ -141,6 +141,9 @@ jobs:
       - name: SFTP package split & shared file service (85)
         run: python tests/test_1919_split_service.py
 
+      - name: Recovery & DB schema migration (59)
+        run: python tests/test_1920_recovery_migrate.py
+
   # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
   compat313:
     name: Windows / Python 3.13 compat
@@ -173,6 +176,7 @@ jobs:
           python tests/test_1917_ui.py
           python tests/test_1918_web_split.py
           python tests/test_1919_split_service.py
+          python tests/test_1920_recovery_migrate.py
           python tests/test_197_users.py
           python tests/test_199_versions.py
           python tests/test_admin_backup.py

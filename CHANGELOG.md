@@ -1,5 +1,43 @@
 # 更新日志
 
+## 1.9.20（2026-12-27）
+
+可靠性批次：数据库结构版本化迁移与启动自检。对应 1.9.3 审查意见 #70（结构变更需要版本迁移和回滚机制）
+与 #68（增加断电恢复、磁盘空间不足、数据库异常测试）。
+
+这一版补的是「出事之后」：以前服务重启只保证能起来，库有没有被写坏、上次是不是被强杀、
+磁盘还剩多少，全靠人自己查；现在启动先自检一遍并留档，结构变更也走「先备份、再迁移、失败回滚」。
+
+### 数据库版本迁移（#70）
+- 新增 `app/dbmigrate.py`：`SCHEMA_VERSION = 1`，结构变更按步骤登记在 `STEPS`，每步单独提交并写入历史表
+  `db_migrations(version, name, applied_at, backup_path, ok)`；
+- 升级前 `backup_db()` 把当前库复制到 `db_backup\db-v<旧版本>-<时间戳>.sqlite3`，备份失败即中止（宁可不升，也不冒险改库）；
+- 升级过程任一步异常，整步回滚并 `restore_backup()` 还原升级前的库，同时把失败记为 `need_restore`；
+- 结构版本高于程序所需时拒绝降级启动，避免新版改过的库被旧程序打开写坏；
+- 命令行：`python -m app.dbmigrate status | upgrade | rollback [版本]`，可在服务停止后自查与回退；
+- `app/database.py` 把 `init_db()` 的建表段落抽成 `_apply_schema(con)`，`init_db()` 改为调用 `dbmigrate.upgrade(...)`，
+  首次建库与老库升级走同一条路径。
+
+### 启动自检（#68）
+- 新增 `app/recovery.py`：`integrity_check()`（`PRAGMA quick_check`）、`latest_backup()`、
+  `startup_check(interrupted)` 汇总完整性 / 结构版本 / 上次是否正常停止 / 数据盘余量，结论写入设置键
+  `last_recovery` 与审计事件 `startup_recovery`；
+- `app/runtime.py` 在发现「上次未正常停止」标记之后调用自检，自检本身异常不影响服务启动；
+- 「故障诊断」页新增两张统计卡「结构版本 vN / vM」「上次启动自检」（通过 / 有 N 项需处理），
+  以及「启动自检」明细卡（逐项结果、问题清单、发现可用备份时的还原提示）。
+
+### 修掉一个真实的升级 bug
+- 1.9.8 在 `SCHEMA` 里写了 `CREATE UNIQUE INDEX idx_audit_uid ON audit_logs(event_uid)`，
+  但 `event_uid` 列是后面用 `ALTER TABLE` 补的——`executescript` 先跑 SCHEMA，老库上直接报
+  `no such column: event_uid`，服务起不来。本机一台长期使用的老库正是此状态，复现后修复：
+  索引从 `SCHEMA` 移除，改由 `_apply_schema` 在补列之后创建。修复后该库实测成功升级到结构 v1。
+
+### 测试
+- 新增 `tests/test_1920_recovery_migrate.py`（59 项）：空库初始化、1.9.8 之前老库补列升级、
+  版本号单调、备份产物与回滚还原、事务失败回滚、高版本拒绝降级、自检四类结论（正常 / 完整性异常 /
+  未正常停止 / 磁盘不足）、诊断页渲染与审计事件；
+- 全量回归：脚本 32 → 33 个，用例 1,462 → 1,521 项，Python 3.8 与 3.13 各跑一遍全绿。
+
 ## 1.9.19（2026-12-27）
 
 工程可维护性第二批：SFTP 引擎拆包、SFTP 与 FTP 共用一套文件管理判定。对应 1.9.3 审查意见里的
