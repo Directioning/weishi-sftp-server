@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}版本历史{% endblock %}
+{% block crumb %}版本历史{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>版本历史</h1>
+    <div class="sub">文件被覆盖前会自动保存一份旧版本快照，可在这里查看、下载、恢复或手动清理；保留份数由「系统设置 → 版本备份」决定。</div>
+  </div>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>文件完整性校验（SHA-256）</h2>
+    <span class="hint">选择账号组并填写相对路径，计算服务器端当前文件的 SHA-256，可与客户端结果对账</span>
+  </div>
+  <div class="card-body">
+    <form method="post" action="{{ url_for('file_hash') }}" class="form-row">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>账号组
+        <select name="group_id">
+          <option value="">— 选择账号组 —</option>
+          {% for g in groups %}
+          <option value="{{ g.id }}" {{ 'selected' if hash_group|string == g.id|string }}>{{ g.name }}（{{ g.root_dir }}）</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="grow">文件相对路径
+        <input type="text" name="vpath" value="{{ hash_path or '' }}" placeholder="例如 /项目资料/说明.pdf">
+      </label>
+      <button class="btn" type="submit">计算 SHA-256</button>
+    </form>
+    {% if hash_error %}
+      <div class="msg error">{{ hash_error }}</div>
+    {% endif %}
+    {% if hash_result %}
+      <div class="kv-grid">
+        <div><span>文件</span><b class="mono">{{ hash_path }}</b></div>
+        <div><span>SHA-256</span><b class="mono sha">{{ hash_result }}</b></div>
+      </div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
+    <h2>历史版本</h2>
+    <span class="hint">共 {{ items|length }} 条（最多显示最近 300 条）</span>
+  </div>
+  <div class="card-body">
+    <form method="get" action="{{ url_for('versions') }}" class="form-row">
+      <label>账号组
+        <select name="group">
+          <option value="">全部账号组</option>
+          {% for g in groups %}
+          <option value="{{ g.id }}" {{ 'selected' if group_filter|string == g.id|string }}>{{ g.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="grow">路径关键字
+        <input type="text" name="q" value="{{ keyword or '' }}" placeholder="按虚拟路径过滤，如 /项目资料/">
+      </label>
+      <button class="btn" type="submit">筛选</button>
+    </form>
+
+    {% if items %}
+    <table class="table">
+      <thead><tr><th>文件名</th><th>账号组</th><th>原路径</th><th>大小</th><th>SHA-256</th><th>覆盖账号</th><th>快照时间</th><th>操作</th></tr></thead>
+      <tbody>
+      {% for item in items %}
+        <tr>
+          <td><b>{{ item.name }}</b>{% if not item.exists %} <span class="badge badge-warn">文件缺失</span>{% endif %}</td>
+          <td>{{ item.group_name or '—' }}</td>
+          <td class="mono path">{{ item.vpath }}</td>
+          <td>{{ item.size_text }}</td>
+          <td class="mono sha">{{ item.sha256 or '—' }}</td>
+          <td>{{ item.username or '—' }}</td>
+          <td class="mono nowrap">{{ item.created_at }}</td>
+          <td>
+            <div class="table-actions">
+              {% if item.exists %}
+              <a class="btn btn-sm btn-ghost" href="{{ url_for('version_download', snap_id=item.id) }}">下载</a>
+              <form method="post" action="{{ url_for('version_restore', snap_id=item.id) }}" class="inline-form"
+                    data-confirm="用这个快照覆盖「{{ item.name }}」？当前文件会先自动备份一份。">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="group" value="{{ group_filter or '' }}">
+                <input type="hidden" name="q" value="{{ keyword or '' }}">
+                <button class="btn btn-sm" type="submit">恢复</button>
+              </form>
+              {% endif %}
+              <form method="post" action="{{ url_for('version_delete', snap_id=item.id) }}" class="inline-form"
+                    data-confirm="删除这个历史版本快照？此操作不可恢复。">
+                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="group" value="{{ group_filter or '' }}">
+                <input type="hidden" name="q" value="{{ keyword or '' }}">
+                <button class="btn btn-sm btn-danger" type="submit">删除</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty"><strong>还没有历史版本</strong>当已存在的文件被再次上传覆盖时，旧版本会自动出现在这里。</div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

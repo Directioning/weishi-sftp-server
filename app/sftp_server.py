@@ -74,6 +74,16 @@ class SFTPHandle(paramiko.SFTPHandle):
         self._write_pos = fileobj.tell() if self.writefile is not None else 0
         self.upload_denied = False
         self._closed = False
+        # 1.9.9（审查意见 20）：上传预留令牌，写入的字节计入配额 pending
+        self._reserve_token = ""
+        self._reserve_root = ""
+        if self.writefile is not None:
+            try:
+                self._reserve_root = str(interface._root() or "")
+                if self._reserve_root:
+                    self._reserve_token = storage.begin_upload(self._reserve_root)
+            except Exception:  # noqa: BLE001
+                log.debug("登记配额预留失败", exc_info=True)
         # 1.9.7：实时传输登记与按账号限速（0 表示不限速）
         ctx = interface.ctx if interface is not None else {}
         self.transfer_id = 0
@@ -116,6 +126,17 @@ class SFTPHandle(paramiko.SFTPHandle):
             _audit("deny", self.interface.ctx, self.vpath,
                    f"超过单文件上传上限 {limit // (1024 * 1024)} MB", ok=False)
             return paramiko.SFTP_FAILURE
+        # 1.9.9（审查意见 20）：先按“已写入 + 本块”判配额，再真正落盘，
+        # 这样两个并发上传不会各自看到旧用量、一起把配额写爆。
+        if self._reserve_root:
+            try:
+                if self.interface._quota_exceeded(pending=len(data)):
+                    self.upload_denied = True
+                    _audit("deny", self.interface.ctx, self.vpath,
+                           "账号组空间配额已满（写入时判定）", ok=False)
+                    return paramiko.SFTP_FAILURE
+            except Exception:  # noqa: BLE001
+                log.debug("写入时配额判定失败", exc_info=True)
         try:
             started = time.perf_counter()
             if offset != self._write_pos:
@@ -125,6 +146,8 @@ class SFTPHandle(paramiko.SFTPHandle):
             # 避免慢盘、杀软实时扫描时单次写阻塞超过客户端的 10 秒写超时。
             self._write_pos = offset + len(data)
             self.bytes_written += len(data)
+            if self._reserve_token:
+                storage.add_upload(self._reserve_token, len(data))
             self.interface.server_obj.add_bytes(self.interface.ctx.get("sid", ""),
                                                 uploaded=len(data))
             # 1.9.7：上传限速与实时进度
@@ -179,6 +202,13 @@ class SFTPHandle(paramiko.SFTPHandle):
                     storage.invalidate(root)
             except Exception:
                 log.debug("刷新用量缓存失败", exc_info=True)
+            # 1.9.9：先让真实用量生效，再释放预留，避免“刚释放就被别处当成余量”
+            if self._reserve_token:
+                try:
+                    storage.end_upload(self._reserve_token)
+                except Exception:  # noqa: BLE001
+                    log.debug("释放配额预留失败", exc_info=True)
+                self._reserve_token = ""
             if not self.upload_denied:
                 try:
                     from . import protection

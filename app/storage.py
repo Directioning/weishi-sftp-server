@@ -115,8 +115,59 @@ QUOTA_WAIT = 2.0
 # 已知量未超、但统计尚未完成时，为“新数据可能把余量吃掉”预留的比例
 QUOTA_HEADROOM = 0.02
 
+# 1.9.9（审查意见 20）：上传开始时先“预留”字节数，完成后结算。
+# 之前两个大文件同时上传时，各自看到的都是上传前的用量，一起把配额写爆；
+# 现在在途字节计入 pending，配额检查把它们算进去。
+_reserve_lock = threading.RLock()
+_reservations: dict[str, list] = {}   # token -> [root, bytes]
 
-def check_quota(root: str, quota_mb: int, pending_bytes: int = 0,
+
+def begin_upload(root: str) -> str:
+    """开始一次上传：返回预留令牌。调用方必须在完成/中断时 end_upload。"""
+    token = os.urandom(8).hex()
+    with _reserve_lock:
+        _reservations[token] = [str(root or ""), 0]
+    return token
+
+
+def add_upload(token: str, nbytes: int) -> int:
+    """登记已写入的字节，返回该上传累计预留量。"""
+    n = max(0, int(nbytes or 0))
+    with _reserve_lock:
+        entry = _reservations.get(token)
+        if entry is None:
+            return 0
+        entry[1] += n
+        return int(entry[1])
+
+
+def end_upload(token: str) -> None:
+    """上传结束（成功、失败或客户端断开）后结算，释放预留。"""
+    with _reserve_lock:
+        _reservations.pop(token, None)
+
+
+def pending(root: str) -> int:
+    """该目录下所有在途上传已写入的字节数合计。"""
+    root = str(root or "")
+    total = 0
+    with _reserve_lock:
+        for item_root, used in _reservations.values():
+            if item_root == root:
+                total += int(used)
+    return total
+
+
+def describe_reservations(root: str = "") -> dict:
+    root = str(root or "")
+    with _reserve_lock:
+        items = [(r, int(u)) for r, u in _reservations.values()]
+    if root:
+        items = [it for it in items if it[0] == root]
+    return {"count": len(items), "bytes": sum(u for _r, u in items)}
+
+
+def check_quota(root: str, quota_mb: int, pending_bytes: int | None = None,
                 wait: float = QUOTA_WAIT) -> dict:
     """配额三态判定，SFTP / FTP / 管理台统一走这里。
 
@@ -128,18 +179,19 @@ def check_quota(root: str, quota_mb: int, pending_bytes: int = 0,
         保守判断：已知量已接近上限时按超额处理，避免统计滞后时被写爆。
     """
     quota = int(quota_mb or 0)
-    pending = max(0, int(pending_bytes or 0))
-    if quota <= 0:
-        return {"state": "unlimited", "over": False, "used": 0, "pending": pending,
-                "quota": 0, "limit": 0, "complete": True, "scanning": False}
     root = str(root or "")
+    extra = max(0, int(pending_bytes or 0))
+    total_pending = extra + pending(root) if quota > 0 else 0
+    if quota <= 0:
+        return {"state": "unlimited", "over": False, "used": 0, "pending": 0,
+                "quota": 0, "limit": 0, "complete": True, "scanning": False}
     entry = usage(root)
     deadline = time.perf_counter() + max(0.0, wait)
     while not entry.get("complete", True) and time.perf_counter() < deadline:
         time.sleep(0.1)
         entry = usage(root)
     complete = bool(entry.get("complete", True))
-    used = int(entry.get("bytes") or 0) + pending
+    used = int(entry.get("bytes") or 0) + total_pending
     limit = quota * 1024 * 1024
     if used >= limit:
         state = "over"
@@ -150,7 +202,7 @@ def check_quota(root: str, quota_mb: int, pending_bytes: int = 0,
         state = "counting"
     else:
         state = "ok"
-    return {"state": state, "over": state == "over", "used": used, "pending": pending,
+    return {"state": state, "over": state == "over", "used": used, "pending": total_pending,
             "quota": quota, "limit": limit, "complete": complete,
             "scanning": bool(entry.get("scanning"))}
 
@@ -185,3 +237,5 @@ def reset_for_tests() -> None:
         _cache.clear()
         _scanning.clear()
         _last_error.clear()
+    with _reserve_lock:
+        _reservations.clear()

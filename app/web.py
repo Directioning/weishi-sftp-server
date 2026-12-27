@@ -22,7 +22,7 @@ from typing import Any
 from urllib.parse import quote
 
 from flask import (Flask, Response, flash, jsonify, redirect, render_template, request,
-                   session, url_for)
+                   send_file, session, url_for)
 
 from . import database as db
 from . import firewall
@@ -2084,6 +2084,84 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         return render_template("admin_totp.html", admin=admin, secret=secret,
                                otpauth=totp_uri(secret, admin["username"]),
                                active="settings")
+
+    # ------------------------------------------------------------ 1.9.9 版本历史
+    @app.route("/versions")
+    @login_required
+    def versions():
+        group = (request.args.get("group") or "").strip()
+        keyword = (request.args.get("q") or "").strip()
+        items = protection.list_versions(group, keyword, 300)
+        return render_template("versions.html", items=items, groups=db.list_groups(),
+                               group_filter=group, keyword=keyword, active="versions")
+
+    @app.route("/versions/<int:snap_id>/download")
+    @login_required
+    def version_download(snap_id: int):
+        snap = db.get_version_snapshot(snap_id)
+        if not snap:
+            flash("版本记录不存在。", "error")
+            return redirect(url_for("versions"))
+        stored = Path(str(snap.get("stored_path") or ""))
+        if not stored.is_file():
+            flash("快照文件已丢失，无法下载。", "error")
+            return redirect(url_for("versions"))
+        name = os.path.basename(str(snap.get("vpath") or "")) or f"version-{snap_id}.bak"
+        db.audit("version_download", username=session["admin"], path=str(snap.get("vpath") or ""),
+                 detail=f"下载版本 #{snap_id}")
+        return send_file(str(stored), as_attachment=True,
+                         download_name=f"{name}.v{snap_id}.bak")
+
+    @app.route("/versions/<int:snap_id>/restore", methods=["POST"])
+    @login_required
+    def version_restore(snap_id: int):
+        ok, msg = protection.restore_version(snap_id, {"username": session["admin"]})
+        flash(msg, "success" if ok else "error")
+        return redirect(url_for("versions", group=request.form.get("group", ""),
+                                q=request.form.get("q", "")))
+
+    @app.route("/versions/<int:snap_id>/delete", methods=["POST"])
+    @login_required
+    def version_delete(snap_id: int):
+        ok, msg = protection.delete_version(snap_id, {"username": session["admin"]})
+        flash(msg, "success" if ok else "error")
+        return redirect(url_for("versions", group=request.form.get("group", ""),
+                                q=request.form.get("q", "")))
+
+    @app.route("/files/hash", methods=["GET", "POST"])
+    @login_required
+    def file_hash():
+        """按「账号组 + 虚拟路径」算当前文件的 SHA-256，用于和服务端对账。"""
+        if request.method == "POST":
+            group_id = _form_int("group_id", 0)
+            vpath = (request.form.get("vpath") or "").strip()
+        else:
+            group_id = int(request.args.get("group_id") or 0)
+            vpath = (request.args.get("vpath") or "").strip()
+        result, error, target = "", "", ""
+        if group_id and vpath:
+            group = db.get_group(group_id)
+            root = str((group or {}).get("root_dir") or "")
+            if not root:
+                error = "账号组不存在或未配置目录"
+            else:
+                target = str(Path(root) / vpath.lstrip("/"))
+                resolved = Path(target).resolve()
+                if Path(root).resolve() not in resolved.parents and resolved != Path(root).resolve():
+                    error = "路径越界，已拒绝"
+                elif not resolved.is_file():
+                    error = "文件不存在"
+                else:
+                    result = protection.hash_file(str(resolved))
+                    if not result:
+                        error = "文件过大或无法读取，未计算"
+                    else:
+                        db.audit("hash_check", username=session["admin"], path=vpath,
+                                 detail="计算 SHA-256：" + result)
+        return render_template("versions.html", items=protection.list_versions("", "", 300),
+                               groups=db.list_groups(), group_filter="", keyword="",
+                               hash_result=result, hash_error=error, hash_path=vpath,
+                               hash_group=str(group_id or ""), active="versions")
 
     @app.route("/recycle")
     @login_required

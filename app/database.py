@@ -142,7 +142,21 @@ CREATE TABLE IF NOT EXISTS recycle_items (
     restored_at   TEXT
 );
 
+-- 1.9.9：覆盖前版本快照登记表。文件落在 versions/ 下，这里只记元信息（含 SHA256），
+-- 管理台据此列出、下载、恢复、清理；目录里没有登记的快照仍按“孤儿”忽略。
+CREATE TABLE IF NOT EXISTS version_snapshots (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id    TEXT    NOT NULL DEFAULT '',
+    vpath       TEXT    NOT NULL,
+    stored_path TEXT    NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    sha256      TEXT    NOT NULL DEFAULT '',
+    username    TEXT    NOT NULL DEFAULT '',
+    created_at  TEXT    NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_logs(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_version_path ON version_snapshots(group_id, vpath, id DESC);
 -- 1.9.8：每条审计事件带唯一标识，补写与重启回读都按它去重，避免重复入库
 CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_uid
     ON audit_logs(event_uid) WHERE event_uid <> '';
@@ -1551,4 +1565,56 @@ def purge_recycle_metadata(days: int) -> int:
     with connect() as con:
         cur = con.execute("DELETE FROM recycle_items WHERE created_at < ?", (cutoff,))
         return cur.rowcount
+
+
+# ---------------------------------------------------------------- 1.9.9 版本快照
+def add_version_snapshot(group_id: object, vpath: str, stored_path: str, size: int,
+                         sha256: str, username: str) -> int:
+    with connect() as con:
+        cur = con.execute(
+            "INSERT INTO version_snapshots(group_id, vpath, stored_path, size, sha256, "
+            "username, created_at) VALUES(?,?,?,?,?,?,?)",
+            (str(group_id or ""), vpath, stored_path, int(size), sha256, username, now_str()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_version_snapshots(group: str = "", keyword: str = "", limit: int = 200
+                           ) -> list[dict[str, Any]]:
+    sql = "SELECT * FROM version_snapshots WHERE 1=1"
+    args: list[Any] = []
+    if group:
+        sql += " AND group_id = ?"
+        args.append(str(group))
+    if keyword:
+        sql += " AND vpath LIKE ?"
+        args.append("%" + str(keyword) + "%")
+    sql += " ORDER BY id DESC LIMIT ?"
+    args.append(int(limit))
+    with connect() as con:
+        rows = con.execute(sql, tuple(args)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_version_snapshot(snap_id: int) -> dict[str, Any] | None:
+    with connect() as con:
+        row = con.execute("SELECT * FROM version_snapshots WHERE id=?", (snap_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_version_snapshot(snap_id: int) -> None:
+    with connect() as con:
+        con.execute("DELETE FROM version_snapshots WHERE id=?", (snap_id,))
+
+
+def prune_version_snapshots(paths: list[str]) -> int:
+    """被保留策略删掉的快照文件，同步清掉登记行。"""
+    if not paths:
+        return 0
+    removed = 0
+    with connect() as con:
+        for item in paths:
+            cur = con.execute("DELETE FROM version_snapshots WHERE stored_path=?", (str(item),))
+            removed += cur.rowcount
+    return removed
 

@@ -107,6 +107,9 @@ jobs:
       # 1.9.8 新增：审计应急回读与提交后确认、配额三态、版本快照保留顺序
       - name: Audit recovery / quota tri-state / version retention (37)
         run: python tests/test_reliability_198.py
+      # 1.9.9 新增：版本历史登记/恢复/清理、上传配额预留、SHA-256 校验
+      - name: Version history / quota reservation / SHA-256 (64)
+        run: python tests/test_199_versions.py
       # 1.9.10 新增：数据库 / WAL 健康、告警出口上限与重试、深色模式
       - name: DB health / alert queue / dark mode (37)
         run: python tests/test_1910_health.py
@@ -135,6 +138,7 @@ jobs:
           python tests/test_169_features.py
           python tests/test_1910_health.py
           python tests/test_197_users.py
+          python tests/test_199_versions.py
           python tests/test_admin_backup.py
           python tests/test_audit_reliability.py
           python tests/test_backup_protection.py
@@ -173,3 +177,4 @@ jobs:
         with:
           name: WeishiFTP-exe
           path: dist/WeishiFTP.exe
+

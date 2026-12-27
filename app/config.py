@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "1.9.10"
+APP_VERSION = "1.9.9"
 
 
 def _base_dir() -> Path:
@@ -161,6 +161,7 @@ DEFAULT_SETTINGS = {
 
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+
 
 
 

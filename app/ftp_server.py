@@ -124,11 +124,16 @@ class _TrackedFile:
     对文件对象的假设。
     """
 
-    def __init__(self, fileobj, transfer_id: int, throttle, direction: str):
+    def __init__(self, fileobj, transfer_id: int, throttle, direction: str,
+                 root: str = "", quota_mb: int = 0):
         self._f = fileobj
         self._tid = transfer_id
         self._throttle = throttle
         self._direction = direction
+        # 1.9.9（审查意见 20）：上传时把已写字节计入配额预留，并发上传不再一起写爆
+        self._root = root if direction == "upload" else ""
+        self._quota_mb = int(quota_mb or 0)
+        self._reserve = storage.begin_upload(self._root) if self._root else ""
 
     def read(self, *args, **kwargs):
         data = self._f.read(*args, **kwargs)
@@ -145,9 +150,16 @@ class _TrackedFile:
         return data
 
     def write(self, data):
+        if self._quota_mb > 0 and self._root:
+            info = storage.check_quota(self._root, self._quota_mb, pending_bytes=len(data))
+            if info["over"]:
+                # 让 pyftpdlib 把这次传输按失败结束，而不是默默写超配额
+                raise OSError("账号组存储配额已满（写入时判定）")
         written = self._f.write(data)
         size = len(data) if written is None else written
         if size:
+            if self._reserve:
+                storage.add_upload(self._reserve, size)
             self._throttle.wait(size)
             transfers.update(self._tid, size)
         return written
@@ -160,6 +172,9 @@ class _TrackedFile:
         try:
             return self._f.close()
         finally:
+            if self._reserve:
+                storage.end_upload(self._reserve)
+                self._reserve = ""
             transfers.finish(self._tid, "done")
 
     def __getattr__(self, name):
@@ -285,7 +300,9 @@ class _VirtualFS(AbstractedFS):
                                   ip=str(ctx.get("ip") or ""), protocol="FTP",
                                   path=vpath, direction=direction, total=total,
                                   limit_kbps=limit)
-            return _TrackedFile(handle, tid, transfers.Throttle(limit), direction)
+            return _TrackedFile(handle, tid, transfers.Throttle(limit), direction,
+                                root=self.root if writing else "",
+                                quota_mb=int(ctx.get("quota_mb") or 0) if writing else 0)
         except Exception:  # noqa: BLE001
             log.debug("登记 FTP 实时传输失败", exc_info=True)
             return handle

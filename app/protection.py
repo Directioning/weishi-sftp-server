@@ -162,6 +162,21 @@ def _snapshot_sort_key(path: Path) -> tuple[str, int]:
         return "", 0
 
 
+def _sha256_file(path: str | Path, limit_mb: int = 4096) -> str:
+    """流式计算 SHA-256；超过大小上限返回空串（界面显示“未计算”）。"""
+    try:
+        size = os.path.getsize(str(path))
+        if limit_mb > 0 and size > limit_mb * 1024 * 1024:
+            return ""
+        digest = hashlib.sha256()
+        with open(str(path), "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return ""
+
+
 def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
     """覆盖已有文件前保留旧版本，最多保留 version_keep 份。
 
@@ -185,12 +200,25 @@ def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
         tmp = target.with_name(target.name + ".part")
         shutil.copy2(real_path, tmp)
         os.replace(tmp, target)
+        # 1.9.9：登记到数据库，管理台才能列出、下载、恢复、清理
+        try:
+            db.add_version_snapshot((ctx or {}).get("group_id"), str(vpath), str(target),
+                                    os.path.getsize(str(target)), _sha256_file(target),
+                                    _ctx_user(ctx))
+        except Exception:
+            log.warning("登记版本快照失败 path=%s", vpath, exc_info=True)
         items = sorted(target_dir.glob(f".{tag}-*.bak"), key=_snapshot_sort_key, reverse=True)
+        dropped = [str(old) for old in items[keep:]]
         for old in items[keep:]:
             try:
                 old.unlink()
             except OSError:
                 pass
+        if dropped:
+            try:
+                db.prune_version_snapshots(dropped)
+            except Exception:
+                log.debug("清理版本登记失败", exc_info=True)
         # 清理中断残留的分片文件（超过 1 小时仍未改名的视为孤儿）
         cutoff = time.time() - 3600
         for part in target_dir.glob(f".{tag}-*.bak.part"):
@@ -215,7 +243,124 @@ def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- 1.9.9 版本历史
+
+def human_size(size: int) -> str:
+    value = float(size or 0)
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} TB"
+
+
+def human_time(stamp: str) -> str:
+    return str(stamp or "")
+
+
+def list_versions(group_id: object = "", keyword: str = "", limit: int = 200) -> list[dict]:
+    """列出登记过的快照；文件已丢失的标记 ``missing``，不静默当成可用版本。"""
+    rows = db.list_version_snapshots(str(group_id or ""), keyword, limit)
+    out: list[dict] = []
+    for row in rows:
+        stored = Path(str(row.get("stored_path") or ""))
+        exists = stored.is_file()
+        size = int(row.get("size") or 0)
+        if exists:
+            try:
+                size = stored.stat().st_size
+            except OSError:
+                exists = False
+        group_name = ""
+        gid = str(row.get("group_id") or "")
+        if gid.isdigit():
+            grp = db.get_group(int(gid))
+            group_name = str(grp["name"]) if grp else ""
+        out.append({
+            "id": int(row["id"]),
+            "group_id": gid,
+            "group_name": group_name or ("未分组" if not gid else f"组 {gid}"),
+            "vpath": str(row.get("vpath") or ""),
+            "name": os.path.basename(str(row.get("vpath") or "")),
+            "size": size,
+            "size_text": human_size(size),
+            "sha256": str(row.get("sha256") or ""),
+            "username": str(row.get("username") or ""),
+            "created_at": human_time(str(row.get("created_at") or "")),
+            "exists": exists,
+        })
+    return out
+
+
+def _group_root(group_id: object) -> str:
+    gid = str(group_id or "")
+    if not gid.isdigit():
+        return ""
+    grp = db.get_group(int(gid))
+    return str(grp["root_dir"]) if grp else ""
+
+
+def restore_version(snap_id: int, ctx: dict | None = None) -> tuple[bool, str]:
+    """把某个快照写回原路径；覆盖前先把当前内容也存一份，恢复也能反悔。"""
+    snap = db.get_version_snapshot(snap_id)
+    if not snap:
+        return False, "版本记录不存在"
+    stored = Path(str(snap.get("stored_path") or ""))
+    if not stored.is_file():
+        return False, "快照文件已丢失，无法恢复"
+    vpath = str(snap.get("vpath") or "")
+    root = _group_root(snap.get("group_id"))
+    if not root:
+        return False, "所属账号组不存在，无法定位原目录"
+    target = Path(root) / vpath.lstrip("/")
+    if Path(root).resolve() not in target.resolve().parents:
+        return False, "原路径越界，已拒绝"
+    try:
+        if target.is_file():
+            version_snapshot(str(target), vpath,
+                             {"group_id": snap.get("group_id"), "username": _ctx_user(ctx) or "admin"})
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".restore.tmp")
+        shutil.copy2(str(stored), str(tmp))
+        os.replace(str(tmp), str(target))
+        db.audit("version_restore", username=_ctx_user(ctx) or "admin",
+                 ip=(ctx or {}).get("ip", ""), path=vpath,
+                 detail=f"恢复版本 #{snap_id}（{human_size(int(snap.get('size') or 0))}）")
+        try:
+            from . import storage
+            storage.invalidate(root)
+        except Exception:
+            log.debug("恢复版本后刷新用量失败", exc_info=True)
+        return True, f"已恢复到 {vpath}"
+    except Exception as exc:
+        log.warning("恢复版本失败 id=%s：%s", snap_id, exc)
+        return False, f"恢复失败：{exc}"
+
+
+def delete_version(snap_id: int, ctx: dict | None = None) -> tuple[bool, str]:
+    snap = db.get_version_snapshot(snap_id)
+    if not snap:
+        return False, "版本记录不存在"
+    stored = Path(str(snap.get("stored_path") or ""))
+    try:
+        if stored.is_file():
+            stored.unlink()
+    except OSError as exc:
+        return False, f"删除快照文件失败：{exc}"
+    db.delete_version_snapshot(snap_id)
+    db.audit("version_delete", username=_ctx_user(ctx) or "admin",
+             ip=(ctx or {}).get("ip", ""), path=str(snap.get("vpath") or ""),
+             detail=f"清理版本 #{snap_id}")
+    return True, "已清理该版本"
+
+
+def hash_file(path: str) -> str:
+    """管理台“文件校验”用：返回 SHA-256，空串表示算不了。"""
+    return _sha256_file(path)
+
+
 # ---------------------------------------------------------------- Defender 扫描
+
 
 def _defender_exe() -> str | None:
     candidates = [
