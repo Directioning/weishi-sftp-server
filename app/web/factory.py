@@ -35,8 +35,8 @@ from .. import database as db
 from .. import firewall
 from .. import alerts
 from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, limits,
-               migrate, mounts, pending, policy, protection, report, sched, settings_meta,
-               thresholds, transfers)
+               migrate, mounts, pending, policy, protection, report, resume, sched,
+               settings_meta, thresholds, transfers)
 from ..config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .. import buildinfo as _buildinfo_mod
 from ..monitor import (METRICS, build_storage_history, local_drives, volume_info)
@@ -178,6 +178,7 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         # 1.9.17（审查意见 #55 / #56）：设置页的生效方式与中文说明来自同一个元数据表
         settings_meta=settings_meta,
         thresholds=thresholds,
+        resume=resume,
         fx=settings_meta.effect_label,
     )
 

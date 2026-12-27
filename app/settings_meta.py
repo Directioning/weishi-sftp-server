@@ -260,6 +260,10 @@ ITEMS = [
     dict(key="pending_auto_delete", group="回收站、版本备份与上传扫描", label="到期连残留文件一起删",
          hint="勾选后清理记录时同步删除磁盘上的半截文件；不勾选只删记录、文件留在原处。",
          recommend="勾选", effect="live"),
+    dict(key="resume_ttl_hours", group="回收站、版本备份与上传扫描", label="续传会话保留小时数",
+         hint="断点续传的会话与残片按小时对账，超过该时长即视为过期（1~720 小时）；"
+              "短于网络中断后的常见重试间隔会让续传失效。",
+         recommend="72", effect="live"),
     dict(key="version_backup", group="回收站、版本备份与上传扫描", label="启用版本备份",
          hint="覆盖上传前先留旧版本，误覆盖可回滚；与「版本历史」页配套使用。",
          recommend="勾选", effect="live"),

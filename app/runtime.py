@@ -286,6 +286,16 @@ class Runtime:
             return (f"清理记录 {result['records']} 条、残留文件 {result['files']} 个"
                     f"（保留 {days} 天{'，自动删文件' if auto else '，只删记录'}）")
 
+        def resume_reconcile() -> str:
+            # 2.0.12：续传残片按小时级 TTL（默认 72 小时）对账；默认只清记录不删文件
+            from . import resume
+            result = resume.reconcile(delete_files=False)
+            if not (result["expired"] or result["records"] or result["files"]):
+                return f"无需对账（保留 {result['ttl_hours']} 小时）"
+            return ("续传对账：过期 %d 条、清记录 %d 条、清文件 %d 个（TTL %d 小时）"
+                    % (result["expired"], result["records"], result["files"],
+                       result["ttl_hours"]))
+
         def scheduled_report() -> str:
             # 2.0.3：到生成日自动出一份审计报表并按已配通道投递，跨重启按日期标记去重
             from . import report
@@ -303,7 +313,8 @@ class Runtime:
                 ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
                 ("check_disk", check_disk), ("recover_audit", recover_audit),
                 ("db_integrity", db_integrity), ("audit_watch", audit_watch),
-                ("cleanup_pending", cleanup_pending), ("scheduled_report", scheduled_report)]
+                ("cleanup_pending", cleanup_pending), ("resume_reconcile", resume_reconcile),
+                ("scheduled_report", scheduled_report)]
 
     def maintenance_status(self) -> dict[str, Any]:
         try:

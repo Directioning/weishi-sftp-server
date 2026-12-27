@@ -318,7 +318,7 @@ from app import runtime as runtime_mod  # noqa: E402
 rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
 names = [n for n, _ in rt._maintenance_tasks()]
 check("维护任务含审计巡检", "audit_watch" in names, names)
-check("维护任务共十项", len(names) == 10, names)
+check("维护任务共十一项", len(names) == 11, names)
 watch = dict(rt._maintenance_tasks())["audit_watch"]()
 check("审计巡检可执行", isinstance(watch, str) and watch, watch)
 

@@ -172,8 +172,17 @@ class FileService:
         """
         if not os.path.exists(real):
             return "skip"
-        if resume and pending.has_unfinished(real):
-            return "resume"
+        if resume:
+            # 2.0.12：续传判定交给统一登记层——同一文件已有上传就明确拒绝，
+            # 有未过期残片就按「续传」处理（不做版本快照，避免把半截文件存成历史版本）。
+            from . import resume as _resume
+            verdict = _resume.decide(real)
+            if verdict.get("action") == "busy":
+                raise Denied("该文件已有上传会话在进行，请稍后重试或换文件名", "写")
+            if verdict.get("action") == "resume":
+                return "resume"
+            if pending.has_unfinished(real):
+                return "resume"
         try:
             protection.version_snapshot(real, vpath, self.ctx)
         except protection.VersionBackupError:

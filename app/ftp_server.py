@@ -26,7 +26,7 @@ from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
 from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, netlog, pending,
-               policy, protection, sched, storage, transfers)
+               policy, protection, resume, sched, storage, transfers)
 from .config import DATA_DIR
 from .fileservice import Denied, FileService
 from .security import (
@@ -140,10 +140,17 @@ class _TrackedFile:
         # 1.9.14（审查意见 #38）：上传开始登记「未完成上传」，正常结束删行
         self._ok = True
         self._pending_id = 0
+        # 2.0.12：统一续传登记——同一文件已有上传时直接拒绝，续传时记录「已计过账」的字节数
+        self._resume_skip = 0
         if direction == "upload":
-            self._pending_id = pending.begin(username, protocol, vpath, local_path)
+            session = resume.begin(username, protocol, vpath, local_path)
+            if not session.get("ok", True):
+                raise OSError(session.get("reason") or "该文件已有上传会话在进行")
+            self._pending_id = int(session.get("id") or 0)
+            self._resume_skip = int(session.get("skip") or 0)
         self._throttle = throttle
         self._direction = direction
+        self._local_path = local_path
         # 1.9.12：按账号累计流量，文件结束时一次性入账
         self._username = username
         self._bytes_in = 0
@@ -199,11 +206,14 @@ class _TrackedFile:
                 self._reserve = ""
             transfers.finish(self._tid, "done")
             if self._pending_id:
-                pending.finish(self._pending_id, ok=self._ok, bytes_done=self._bytes_in)
+                # 2.0.12：结束统一走 resume.end（清进程内占用 + 结算会话行）
+                resume.end(self._pending_id, self._local_path, ok=self._ok,
+                           bytes_done=self._bytes_in)
                 self._pending_id = 0
             if self._username and (self._bytes_in or self._bytes_out):
                 try:
-                    limits.add(self._username, uploaded=self._bytes_in,
+                    limits.add(self._username,
+                               uploaded=resume.credits(self._bytes_in, self._resume_skip),
                                downloaded=self._bytes_out)
                 except Exception:  # noqa: BLE001 - 统计失败不影响传输结果
                     log.debug("累计 FTP 流量失败", exc_info=True)

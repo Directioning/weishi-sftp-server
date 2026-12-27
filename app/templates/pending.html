@@ -53,6 +53,78 @@
 
 <section class="card">
   <div class="card-head">
+    <h2>续传会话（小时级）</h2>
+    <form method="post" action="{{ url_for('pending_resume_reconcile') }}"
+          onsubmit="return confirm('按 TTL（{{ resume_stats.ttl_hours }} 小时）对账一次？');">
+      <button class="btn btn-ghost btn-sm" type="submit">立即对账</button>
+    </form>
+  </div>
+  <div class="card-body">
+    <div class="stats">
+      <div class="stat">
+        <div class="label">可续传会话</div>
+        <div class="value">{{ resume_stats.resumable }}</div>
+        <span class="muted">未过期且残片仍在磁盘</span>
+      </div>
+      <div class="stat">
+        <div class="label">可续传字节</div>
+        <div class="value">{{ resume_stats.bytes_text }}</div>
+        <span class="muted">这些残片合计大小</span>
+      </div>
+      <div class="stat">
+        <div class="label">进行中</div>
+        <div class="value">{{ resume_stats.busy }} / {{ resume_stats.in_process }}</div>
+        <span class="muted">库内运行中 / 本进程占用</span>
+      </div>
+      <div class="stat">
+        <div class="label">TTL</div>
+        <div class="value">{{ resume_stats.ttl_hours }} 小时</div>
+        <span class="muted">设置页可改（1~720）</span>
+      </div>
+      <div class="stat">
+        <div class="label">最近对账</div>
+        <div class="value" style="font-size:15px">{{ resume_stats.last_clean or '—' }}</div>
+        <span class="muted">后台维护任务每小时一次</span>
+      </div>
+    </div>
+    <p class="muted" style="margin-top:12px">
+      同一文件已有上传会话在进行时，后到的上传会被直接拒绝并提示「已有上传会话」，
+      不再出现两个客户端互相覆盖同一份文件；续传时开头已计过账的字节不会重复计入流量。
+      对账默认只清记录，是否连残片一起删由上面「到期连残留文件一起清理」决定。
+    </p>
+    {% if resume_stats.sessions %}
+    <table class="table" data-table-tools="resume-1">
+      <thead>
+        <tr>
+          <th style="width:130px">账号</th>
+          <th style="width:70px">协议</th>
+          <th>虚拟路径</th>
+          <th style="width:110px">可续传大小</th>
+          <th style="width:150px">开始时间</th>
+          <th style="width:150px">最后更新</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in resume_stats.sessions %}
+        <tr>
+          <td>{{ r.username }}</td>
+          <td><span class="badge">{{ r.protocol }}</span></td>
+          <td title="{{ r.local_path }}">{{ r.vpath }}</td>
+          <td>{{ r.disk_text }}</td>
+          <td class="muted">{{ r.started_at }}</td>
+          <td class="muted">{{ r.updated_at }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="muted">当前没有可续传的会话。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-head">
     <h2>记录列表</h2>
     <span class="hint">最多显示最近 200 条</span>
   </div>

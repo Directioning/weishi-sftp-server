@@ -27,8 +27,11 @@ def build(app, ctx):
         stats = pending.stats()
         keep_days = db.get_int_setting("pending_keep_days", 7)
         auto_delete = db.get_setting("pending_auto_delete", "0") == "1"
+        # 2.0.12：同页给出「可续传会话」与 TTL 对账入口
+        resume_stats = resume.stats()
         return render_template("pending.html", rows=rows, stats=stats, keep_days=keep_days,
-                               auto_delete=auto_delete, active="pending")
+                               auto_delete=auto_delete, resume_stats=resume_stats,
+                               active="pending")
 
 
     @_route(app, "/pending/<int:pending_id>/dismiss", methods=["POST"])
@@ -71,6 +74,22 @@ def build(app, ctx):
             flash(f"已清理记录 {result['records']} 条、残留文件 {result['files']} 个。", "ok")
         else:
             flash(f"没有超过 {days} 天的记录需要清理。", "ok")
+        return redirect(url_for("pending_page"))
+
+
+    @_route(app, "/pending/resume/reconcile", methods=["POST"])
+    @login_required
+    def pending_resume_reconcile():
+        """2.0.12：按小时级 TTL 对账续传残片；是否连文件一起删由保留策略决定。"""
+        auto = db.get_setting("pending_auto_delete", "0") == "1"
+        result = resume.reconcile(delete_files=auto)
+        db.audit("resume_expired", username=session["admin"],
+                 detail=("手动续传对账：过期 %d 条、清记录 %d 条、清文件 %d 个（TTL %d 小时）"
+                         % (result["expired"], result["records"], result["files"],
+                            result["ttl_hours"])))
+        flash("续传对账完成：过期 %d 条、清记录 %d 条、清文件 %d 个（保留 %d 小时）。"
+              % (result["expired"], result["records"], result["files"], result["ttl_hours"]),
+              "ok")
         return redirect(url_for("pending_page"))
 
 

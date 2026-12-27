@@ -461,6 +461,14 @@
             </div>
           </div>
           <div class="field">
+            <label for="resume_ttl_hours">续传会话保留小时数</label>
+            <input id="resume_ttl_hours" name="resume_ttl_hours" type="number" min="1" max="720" value="{{ s.resume_ttl_hours }}">
+            <div class="hint">
+              断点续传按小时对账：超过这个时长没有新进展的会话与残片视为过期。
+              默认 72 小时，短于常见的「下班断网、第二天继续」间隔会让续传失效。
+            </div>
+          </div>
+          <div class="field">
             <label class="check" style="font-weight:600">
               <input type="checkbox" name="pending_auto_delete" value="1" {{ 'checked' if s.pending_auto_delete == '1' }}> 到期时连残留文件一起清理
             </label>

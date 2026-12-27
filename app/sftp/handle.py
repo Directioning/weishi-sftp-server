@@ -8,7 +8,7 @@ import time
 
 import paramiko
 
-from .. import pending, sched, storage, transfers
+from .. import pending, resume, sched, storage, transfers
 from .common import _audit
 
 log = logging.getLogger("sftp")
@@ -58,10 +58,18 @@ class SFTPHandle(paramiko.SFTPHandle):
             log.debug("登记实时传输失败", exc_info=True)
         # 1.9.14（审查意见 #38）：上传开始时登记一条「未完成上传」，
         # 正常结束就删掉，异常中断会留下记录供管理台清理
+        # 2.0.12：统一续传登记——同一文件已有上传时拒绝；续传时记下「已计过账」的字节数
         self.pending_id = 0
+        self._resume_skip = 0
         if self.writefile is not None:
-            self.pending_id = pending.begin(
-                str(ctx.get("username") or ""), "SFTP", vpath, local_path)
+            session = resume.begin(str(ctx.get("username") or ""), "SFTP", vpath, local_path)
+            if not session.get("ok", True):
+                self.upload_denied = True
+                _audit("deny", self.interface.ctx, self.vpath,
+                       session.get("reason") or "该文件已有上传会话在进行", ok=False)
+            else:
+                self.pending_id = int(session.get("id") or 0)
+                self._resume_skip = int(session.get("skip") or 0)
 
     def read(self, offset: int, length: int) -> bytes | int:
         if self.readfile is None:
@@ -161,8 +169,9 @@ class SFTPHandle(paramiko.SFTPHandle):
         if self.transfer_id:
             transfers.finish(self.transfer_id, "failed" if self.upload_denied else "done")
         if getattr(self, "pending_id", 0):
-            pending.finish(self.pending_id, ok=not self.upload_denied,
-                           bytes_done=self.bytes_written)
+            # 2.0.12：结束统一走 resume.end（清进程内占用 + 结算会话行）
+            resume.end(self.pending_id, getattr(self, "local_path", ""),
+                       ok=not self.upload_denied, bytes_done=self.bytes_written)
             self.pending_id = 0
         if self.writefile is not None or self.bytes_written:
             _audit("upload", self.interface.ctx, self.vpath,
@@ -193,8 +202,11 @@ class SFTPHandle(paramiko.SFTPHandle):
         # 1.9.12（审查意见 #29）：单文件结束按账号累计上下行流量，日粒度落库
         if self.bytes_written or self.bytes_read:
             try:
+                # 2.0.12：续传 / 整文件重传时，开头已计过账的字节不重复计入流量
                 limits.add(str(self.interface.ctx.get("username") or ""),
-                           uploaded=self.bytes_written, downloaded=self.bytes_read)
+                           uploaded=resume.credits(self.bytes_written,
+                                                   getattr(self, "_resume_skip", 0)),
+                           downloaded=self.bytes_read)
             except Exception:  # noqa: BLE001 - 统计失败不影响传输结果
                 log.debug("累计流量失败", exc_info=True)
 

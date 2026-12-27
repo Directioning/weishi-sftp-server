@@ -152,6 +152,8 @@ def build(app, ctx):
             # 1.9.14（审查意见 #38）：未完成上传记录的保留天数与是否连残留文件一起删
             pending_keep_days = _form_int("pending_keep_days", 7)
             pending_auto_delete = "1" if request.form.get("pending_auto_delete") else "0"
+            # 2.0.12：续传会话按小时对账的 TTL
+            resume_ttl_hours = _form_int("resume_ttl_hours", 72)
             version_backup = "1" if request.form.get("version_backup") else "0"
             version_keep = _form_int("version_keep", 10)
             version_strict = "1" if request.form.get("version_strict") else "0"
@@ -194,6 +196,7 @@ def build(app, ctx):
                 ("回收站保留天数", recycle_days, 1, 3650),
                 ("回收站单文件上限", recycle_max, 0, 102400),
                 ("未完成上传保留天数", pending_keep_days, 1, 365),
+                ("续传会话保留小时数", resume_ttl_hours, 1, 720),
                 ("版本保留份数", version_keep, 1, 100),
                 ("磁盘保护阈值", min_free_mb, 0, 1048576),
                 ("自动备份小时", auto_backup_hour, 0, 23),
@@ -327,6 +330,7 @@ def build(app, ctx):
                 "recycle_single_max_mb": str(recycle_max),
                 "pending_keep_days": str(pending_keep_days),
                 "pending_auto_delete": pending_auto_delete,
+                "resume_ttl_hours": str(resume_ttl_hours),
                 "version_backup": version_backup, "version_keep": str(version_keep),
                 "version_strict": version_strict,
                 "min_free_mb": str(min_free_mb),

@@ -1,5 +1,5 @@
 {
-  "count": 111,
+  "count": 112,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -429,6 +429,13 @@
     {
       "endpoint": "pending_cleanup_now",
       "rule": "/pending/cleanup",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "pending_resume_reconcile",
+      "rule": "/pending/resume/reconcile",
       "methods": [
         "POST"
       ]
