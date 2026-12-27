@@ -252,6 +252,29 @@ def build(app, ctx):
             metrics_token = (request.form.get("metrics_token") or "").strip()
             if len(metrics_token) > 128:
                 errors.append("/metrics 访问令牌最长 128 个字符。")
+            # 2.0.11 可观测性二期：四个告警阈值 + 静默放行 + 值班轮值
+            threshold_vals = {}
+            for _key, _item in thresholds.ITEMS.items():
+                _raw = _form_int(_item["setting"], _item["default"])
+                if _raw < 0 or _raw > int(_item["maximum"]):
+                    errors.append("%s 只能是 0 ~ %d %s。" % (_item["label"], _item["maximum"], _item["unit"]))
+                    _raw = max(0, min(int(_item["maximum"]), _raw))
+                threshold_vals[_item["setting"]] = str(int(_raw))
+            alert_p1_bypass = "1" if request.form.get("alert_p1_bypass_silence") else "0"
+            alert_rota_on = "1" if request.form.get("alert_rota_enabled") else "0"
+            rota_members = "\n".join(
+                _addr.strip() for _addr in (request.form.get("alert_rota_members") or "")
+                .replace(",", "\n").replace(";", "\n").splitlines() if _addr.strip())
+            if len(rota_members) > 2000:
+                errors.append("值班轮值表太长（上限 2000 字符）。")
+            for _addr in rota_members.splitlines():
+                if "@" not in _addr or len(_addr) > 128:
+                    errors.append("值班轮值表里「%s」不像邮箱地址。" % _addr[:40])
+                    break
+            rota_offset = _form_int("alert_rota_offset", 0)
+            if rota_offset < 0 or rota_offset > 520:
+                errors.append("轮值起始偏移只能是 0 ~ 520 周。")
+                rota_offset = 0
             quota_mode = (request.form.get("quota_mode") or "standard").strip().lower()
             if quota_mode not in storage.MODES:
                 errors.append("配额判定口径只能是 loose / standard / strict。")
@@ -318,8 +341,13 @@ def build(app, ctx):
                 "brand_tagline": brand_tagline, "brand_kicker": brand_kicker,
                 "alert_min_severity": alert_min_severity,
                 "metrics_token": metrics_token,
+                "alert_p1_bypass_silence": alert_p1_bypass,
+                "alert_rota_enabled": alert_rota_on,
+                "alert_rota_members": rota_members,
+                "alert_rota_offset": str(rota_offset),
                 "quota_mode": quota_mode,
             }
+            saved.update(threshold_vals)
             db.set_settings(saved)
             storage.set_mode(saved.get("quota_mode") or "standard")
             policy.reset()

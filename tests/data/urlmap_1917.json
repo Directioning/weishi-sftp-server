@@ -1,5 +1,5 @@
 {
-  "count": 109,
+  "count": 111,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -378,6 +378,13 @@
       ]
     },
     {
+      "endpoint": "observe_rota_advance",
+      "rule": "/observe/rota",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "endpoint": "observe_silence",
       "rule": "/observe/silence",
       "methods": [
@@ -387,6 +394,13 @@
     {
       "endpoint": "observe_test_alert",
       "rule": "/observe/test-alert",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "observe_threshold_check",
+      "rule": "/observe/thresholds",
       "methods": [
         "POST"
       ]

@@ -122,7 +122,71 @@ def collect(runtime: Any = None) -> dict:
     except Exception:  # noqa: BLE001
         data["failed_5m"] = 0
         data["audit_total"] = 0
+    # 2.0.11：按账号组维度的会话数 / 限速命中 / 当日上下行（管理员排查「哪个组在吃带宽」用）
+    try:
+        data["group_stats"] = _group_stats(db)
+    except Exception:  # noqa: BLE001
+        log.debug("汇总账号组指标失败", exc_info=True)
+        data["group_stats"] = []
     return data
+
+
+def _group_stats(db: Any) -> list[dict[str, Any]]:
+    """按账号组汇总会话数、限速命中次数、当日上下行字节。
+
+    数据都来自已经在跑的模块：``limits`` 的会话快照、``sched`` 的令牌桶、
+    ``traffic_daily`` 的日流量行；任何一个取不到就跳过该项，不影响其它指标。
+    """
+    from . import limits, sched
+
+    today = time.strftime("%Y-%m-%d")
+    try:
+        groups = db.list_groups()
+    except Exception:  # noqa: BLE001
+        return []
+    name_by_id = {int(g["id"]): (g.get("name") or "") for g in groups
+                  if g.get("id") is not None}
+    sessions = {gid: 0 for gid in name_by_id}
+    hits = {gid: 0 for gid in name_by_id}
+    up = {gid: 0 for gid in name_by_id}
+    down = {gid: 0 for gid in name_by_id}
+
+    try:
+        for row in limits.snapshot():
+            gid = row.get("group_id")
+            if gid in sessions:
+                sessions[gid] += 1
+    except Exception:  # noqa: BLE001
+        log.debug("读取会话快照失败", exc_info=True)
+
+    try:
+        for bucket in sched.stats():
+            parts = str(bucket.get("name") or "").split(":")
+            if len(parts) >= 2 and parts[0] == "group":
+                try:
+                    gid = int(parts[1])
+                except (TypeError, ValueError) as exc:
+                    log.debug("令牌桶名字解析不出组 ID：%s", exc)
+                    continue
+                if gid in hits:
+                    hits[gid] += int(bucket.get("throttle_hits") or 0)
+    except Exception:  # noqa: BLE001
+        log.debug("读取令牌桶失败", exc_info=True)
+
+    try:
+        user_group = {u.get("username"): u.get("group_id") for u in db.list_users()}
+        for row in db.traffic_rows(today, today):
+            gid = user_group.get(row.get("username"))
+            if gid in up:
+                up[gid] += int(row.get("up_bytes") or 0)
+                down[gid] += int(row.get("down_bytes") or 0)
+    except Exception:  # noqa: BLE001
+        log.debug("读取当日流量失败", exc_info=True)
+
+    return [{"group": name_by_id[gid], "group_id": gid,
+             "sessions": sessions[gid], "throttle_hits": hits[gid],
+             "upload_bytes": up[gid], "download_bytes": down[gid]}
+            for gid in sorted(name_by_id)][:MAX_GROUP_DISK_SERIES]
 
 
 def render(runtime: Any = None) -> str:
@@ -217,6 +281,32 @@ def render(runtime: Any = None) -> str:
     doc.add("wftp_group_disk_used_percent", "gauge", "账号组目录所在盘的使用率（%）",
             [_sample("wftp_group_disk_used_percent", {"group": g.get("name") or ""},
                      g.get("percent", 0)) for g in data.get("groups") or []])
+    # 2.0.11：按账号组维度的会话 / 限速命中 / 当日上下行
+    gstats = data.get("group_stats") or []
+    doc.add("wftp_group_sessions", "gauge", "该账号组当前在线会话数",
+            [_sample("wftp_group_sessions", {"group": g.get("group") or ""},
+                     g.get("sessions", 0)) for g in gstats])
+    doc.add("wftp_group_throttle_hits_total", "counter", "该账号组被限速拦住（等待令牌）的累计次数",
+            [_sample("wftp_group_throttle_hits_total", {"group": g.get("group") or ""},
+                     g.get("throttle_hits", 0)) for g in gstats])
+    doc.add("wftp_group_traffic_upload_bytes", "gauge", "该账号组当日累计上传字节",
+            [_sample("wftp_group_traffic_upload_bytes", {"group": g.get("group") or ""},
+                     g.get("upload_bytes", 0)) for g in gstats])
+    doc.add("wftp_group_traffic_download_bytes", "gauge", "该账号组当日累计下载字节",
+            [_sample("wftp_group_traffic_download_bytes", {"group": g.get("group") or ""},
+                     g.get("download_bytes", 0)) for g in gstats])
+    # 2.0.11：阈值本身与是否越线（Grafana 上直接看「哪条红了」）
+    try:
+        from . import thresholds as _thresholds
+        rows = _thresholds.evaluate(data)
+    except Exception:  # noqa: BLE001
+        log.debug("阈值判定失败", exc_info=True)
+        rows = []
+    doc.add("wftp_threshold_limit", "gauge", "告警阈值的生效值（0 表示该项不告警）",
+            [_sample("wftp_threshold_limit", {"key": r["key"]}, r["limit"]) for r in rows])
+    doc.add("wftp_threshold_breached", "gauge", "该阈值当前是否越线（1 越线 / 0 正常）",
+            [_sample("wftp_threshold_breached", {"key": r["key"]}, 1 if r["breached"] else 0)
+             for r in rows])
     return "\n".join(doc.lines) + "\n"
 
 

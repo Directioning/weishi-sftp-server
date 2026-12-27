@@ -141,8 +141,8 @@ def main():
     # 1.9.17 基线 86 条；2.0.3 +6（报表）、2.0.4 +2（迁移检查 / 演练）、
     # 2.0.6 +4（/metrics 与可观测性页的三个入口）、2.0.9 +6（批量套用预览 / 执行、
     # 批次列表 / 详情 / 回滚 / 明细 CSV）、2.0.10 +4（升级页、快照、回滚、自检）
-    # → 108 条（/healthz 沿用原 endpoint 做了升级）
-    ok("#58 路由总数与基线一致（108）", len(live) == 108 and len(expected) == 108,
+    # → 110 条（/healthz 沿用原 endpoint 做了升级；2.0.11 加 /observe/thresholds、/observe/rota）
+    ok("#58 路由总数与基线一致（110）", len(live) == 110 and len(expected) == 110,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

@@ -340,6 +340,46 @@
             <div class="hint">Prometheus 拉取 <code>/metrics</code> 时带 <code>?token=</code> 或 <code>Authorization: Bearer</code>；<code>/healthz</code> 不受此令牌限制。</div>
           </div>
           <div class="field">
+            <label for="threshold_disk_free_mb">告警阈值：磁盘剩余下限（MB）</label>
+            <input id="threshold_disk_free_mb" name="threshold_disk_free_mb" type="number" min="0" max="1048576" value="{{ s.threshold_disk_free_mb }}">
+            <div class="hint">任意账号组目录所在盘剩余低于该值发 P2 告警；填 0 关闭该项。数值改动保存后立即生效。</div>
+          </div>
+          <div class="field">
+            <label for="threshold_audit_pending">告警阈值：审计未落账积压（条）</label>
+            <input id="threshold_audit_pending" name="threshold_audit_pending" type="number" min="0" max="1000000" value="{{ s.threshold_audit_pending }}">
+            <div class="hint">待补写条数超过该值发 P2 告警；建议不低于 200，填 0 关闭。</div>
+          </div>
+          <div class="field">
+            <label for="threshold_auth_fail_5m">告警阈值：5 分钟认证失败（次）</label>
+            <input id="threshold_auth_fail_5m" name="threshold_auth_fail_5m" type="number" min="0" max="1000000" value="{{ s.threshold_auth_fail_5m }}">
+            <div class="hint">窗口内失败次数超过该值发 P3 提示，通常意味着爆破；填 0 关闭。</div>
+          </div>
+          <div class="field">
+            <label for="threshold_alert_queue">告警阈值：告警队列深度（条）</label>
+            <input id="threshold_alert_queue" name="threshold_alert_queue" type="number" min="0" max="200" value="{{ s.threshold_alert_queue }}">
+            <div class="hint">发送队列积压超过该值发 P3 提示，多半是 Webhook / SMTP 通道卡住。</div>
+          </div>
+          <div class="field">
+            <label for="alert_p1_bypass_silence">静默期间仍发 P1</label>
+            <label class="check"><input id="alert_p1_bypass_silence" name="alert_p1_bypass_silence" type="checkbox" {{ 'checked' if s.alert_p1_bypass_silence == '1' }}> 维护窗口静默时也把 P1 紧急告警发出去</label>
+            <div class="hint">P1：账号锁定 / 批量破坏 / 防火墙失效 / 服务停止。默认不勾选，与 2.0.6 行为一致。</div>
+          </div>
+          <div class="field">
+            <label for="alert_rota_enabled">启用值班轮值收件人</label>
+            <label class="check"><input id="alert_rota_enabled" name="alert_rota_enabled" type="checkbox" {{ 'checked' if s.alert_rota_enabled == '1' }}> 邮件告警按周轮换收件人</label>
+            <div class="hint">未勾选或轮值表为空时，仍发上面的「告警收件人」。</div>
+          </div>
+          <div class="field">
+            <label for="alert_rota_members">值班轮值表（每行一个邮箱）</label>
+            <textarea id="alert_rota_members" name="alert_rota_members" rows="4" placeholder="ops-a@your-domain.com&#10;ops-b@your-domain.com">{{ s.alert_rota_members }}</textarea>
+            <div class="hint">按 ISO 周从第一行开始轮换；当前值班人可在「可观测性」页看到。</div>
+          </div>
+          <div class="field">
+            <label for="alert_rota_offset">轮值起始偏移（周）</label>
+            <input id="alert_rota_offset" name="alert_rota_offset" type="number" min="0" max="520" value="{{ s.alert_rota_offset }}">
+            <div class="hint">用来对齐实际排班；0 表示本周从轮值表第一人开始。</div>
+          </div>
+          <div class="field">
             <label for="alert_smtp_user">SMTP 用户名</label>
             <input id="alert_smtp_user" name="alert_smtp_user" type="text" value="{{ s.alert_smtp_user }}">
           </div>

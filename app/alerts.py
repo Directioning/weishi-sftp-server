@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import hmac
 import json
@@ -35,6 +36,8 @@ ALERT_EVENTS = {
     "disk_low": "磁盘剩余空间不足",
     "auto_backup_fail": "自动备份失败",
     "audit_unhealthy": "审计未落账告警",
+    # 2.0.11：告警自身积压（发送通道卡住时由阈值检查触发）
+    "alert_backlog": "告警发送积压",
 }
 
 # 2.0.6：告警分级。P1 需要立刻处理，P2 当天处理，P3 记录观察。
@@ -49,6 +52,7 @@ SEVERITY = {
     "audit_unhealthy": "P2",
     "permanent_ban": "P3",
     "login_denied_summary": "P3",
+    "alert_backlog": "P3",
 }
 LEVEL_ORDER = {"P1": 1, "P2": 2, "P3": 3}
 LEVEL_TEXT = {"P1": "P1 紧急", "P2": "P2 重要", "P3": "P3 提示"}
@@ -70,7 +74,7 @@ _active: dict[str, dict] = {}
 _silence_until = 0.0
 _silence_reason = ""
 _stats = {"sent": 0, "failed": 0, "dropped": 0, "merged": 0, "retried": 0,
-          "filtered": 0, "silenced": 0, "recovered": 0, "skipped": 0,
+          "filtered": 0, "silenced": 0, "recovered": 0, "skipped": 0, "bypassed": 0,
           "last_error": "", "last_error_at": 0.0}
 
 
@@ -112,7 +116,7 @@ def reset_for_tests() -> None:
     global _silence_until, _silence_reason
     with _stat_lock:
         for key in ("sent", "failed", "dropped", "merged", "retried", "filtered",
-                    "silenced", "recovered", "skipped"):
+                    "silenced", "recovered", "skipped", "bypassed"):
             _stats[key] = 0
         _stats["last_error"] = ""
         _stats["last_error_at"] = 0.0
@@ -283,6 +287,81 @@ def _min_level() -> str:
     return value if value in LEVEL_ORDER else "P3"
 
 
+def p1_bypass_silence() -> bool:
+    """静默窗口内是否仍放行 P1（2.0.11，默认关闭）。"""
+    try:
+        from . import database as db
+        return (db.get_setting("alert_p1_bypass_silence") or "0").strip() == "1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def rota_members() -> list[str]:
+    """值班轮值表（换行 / 逗号 / 分号分隔，去重保序）。"""
+    try:
+        from . import database as db
+        raw = db.get_setting("alert_rota_members") or ""
+    except Exception:  # noqa: BLE001
+        return []
+    out: list[str] = []
+    for piece in raw.replace(",", "\n").replace(";", "\n").splitlines():
+        addr = piece.strip()
+        if addr and addr not in out:
+            out.append(addr)
+    return out
+
+
+def rota_enabled() -> bool:
+    try:
+        from . import database as db
+        return (db.get_setting("alert_rota_enabled") or "0").strip() == "1"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def rota_slot(iso_week: int | None = None) -> int:
+    """当前值班人在轮值表里的下标（按 ISO 周推进，偏移量可调）。"""
+    members = rota_members()
+    if not members:
+        return -1
+    if iso_week is None:
+        iso_week = _iso_week()
+    try:
+        from . import database as db
+        offset = int(db.get_setting("alert_rota_offset") or 0)
+    except Exception:  # noqa: BLE001
+        offset = 0
+    return (int(iso_week) + offset) % len(members)
+
+
+def _iso_week() -> int:
+    today = datetime.date.today()
+    return int(today.isocalendar()[1])
+
+
+def duty_recipient() -> str:
+    """当前值班邮箱；没开轮值或轮值表为空时返回空串（调用方回落原收件人）。"""
+    if not rota_enabled():
+        return ""
+    members = rota_members()
+    if not members:
+        return ""
+    idx = rota_slot()
+    return members[idx] if 0 <= idx < len(members) else ""
+
+
+def rota_info() -> dict:
+    """页面用：轮值是否启用、成员数、本周值班人、下周值班人。"""
+    members = rota_members()
+    enabled = rota_enabled() and bool(members)
+    idx = rota_slot() if members else -1
+    nxt = members[(idx + 1) % len(members)] if (members and idx >= 0) else ""
+    return {
+        "enabled": enabled, "members": len(members), "duty": members[idx] if idx >= 0 else "",
+        "next": nxt, "slot": idx, "week": _iso_week(), "p1_bypass": p1_bypass_silence(),
+    }
+
+
 def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
                  success: bool = True, level: str | None = None) -> None:
     if event not in ALERT_EVENTS:
@@ -296,8 +375,13 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
         _bump("filtered")
         return
     if is_silenced():
-        _bump("silenced")
-        return
+        # 2.0.11：P1 是否绕过静默可配。默认不绕过（与 2.0.6 行为一致），
+        # 打开后维护窗口里仍会把紧急告警发出去，避免半夜关键故障被静默吃掉。
+        if level == "P1" and p1_bypass_silence():
+            _bump("bypassed")
+        else:
+            _bump("silenced")
+            return
     key = f"{event}:{ip}:{(detail or '')[:40]}"
     now = time.time()
     try:
@@ -453,7 +537,9 @@ def _send_all(item: dict) -> dict:
             log.warning("Webhook 告警发送失败：%s", exc)
 
     host = (cfg.get("alert_smtp_host") or "").strip()
-    to_addr = (cfg.get("alert_smtp_to") or "").strip()
+    # 2.0.11：开了值班轮值就发给本周值班人（多个邮箱仍按逗号拆分发送）；
+    # 没开或轮值表为空时沿用 alert_smtp_to，行为与 2.0.6 一致。
+    to_addr = (duty_recipient() or (cfg.get("alert_smtp_to") or "")).strip()
     if host and to_addr:
         configured += 1
         try:

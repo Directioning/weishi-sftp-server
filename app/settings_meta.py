@@ -198,6 +198,32 @@ ITEMS = [
          hint="/metrics 与 /healthz 供 Prometheus、负载均衡探针拉取。令牌留空表示不校验（内网可用）；填写后需带 ?token=xxx 或 Authorization: Bearer xxx。",
          recommend="留空", effect="live"),
 
+    # ---------------- 告警阈值与值班（2.0.11） ----------------
+    dict(key="threshold_disk_free_mb", group="安全告警", label="告警阈值：账号组磁盘剩余（MB）",
+         hint="任意账号组所在盘剩余低于该值即发 P2 告警，填 0 表示不告警；建议按单盘容量取 5%~10%。",
+         recommend="2048", effect="live"),
+    dict(key="threshold_audit_pending", group="安全告警", label="告警阈值：审计未落账积压（条）",
+         hint="待补写审计条数超过该值发 P2 告警；短时抖动正常，建议不低于 200，填 0 表示不告警。",
+         recommend="500", effect="live"),
+    dict(key="threshold_auth_fail_5m", group="安全告警", label="告警阈值：5 分钟认证失败（次）",
+         hint="最近 5 分钟认证失败事件超过该值发 P3 提示，通常意味着有人在爆破；填 0 表示不告警。",
+         recommend="50", effect="live"),
+    dict(key="threshold_alert_queue", group="安全告警", label="告警阈值：告警队列深度（条）",
+         hint="发送队列积压超过该值发 P3 提示，多半是 Webhook / SMTP 通道卡住；上限 200。",
+         recommend="50", effect="live"),
+    dict(key="alert_p1_bypass_silence", group="安全告警", label="静默期间仍发 P1",
+         hint="勾选后维护窗口静默仍然放行 P1 紧急告警（账号锁定 / 批量破坏 / 防火墙失效 / 服务停止）；默认不勾选，与 2.0.6 行为一致。",
+         recommend="按需勾选", effect="live"),
+    dict(key="alert_rota_enabled", group="安全告警", label="启用值班轮值收件人",
+         hint="勾选后邮件告警按轮值表按周轮换收件人；轮值表为空或未勾选时仍用上面的「告警收件人」。",
+         recommend="未启用时用固定收件人", effect="live"),
+    dict(key="alert_rota_members", group="安全告警", label="值班轮值表",
+         hint="每行一个邮箱（也可用逗号分隔），按 ISO 周从第一行开始轮换；建议与「告警收件人」保持一致口径。",
+         recommend="ops-a@your-domain.com", effect="live"),
+    dict(key="alert_rota_offset", group="安全告警", label="轮值起始偏移（周）",
+         hint="用来把轮值周期对齐到你们的实际排班，填 0 表示本周从轮值表第一人开始。",
+         recommend="0", effect="live"),
+
     # ---------------- 配额与并发（2.0.8） ----------------
     dict(key="quota_mode", group="配额与并发", label="配额判定口径",
          hint="账号组空间配额怎么判：宽松（超了也放行并记告警，适合「先别断业务」）、"

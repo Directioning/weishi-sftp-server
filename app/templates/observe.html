@@ -56,7 +56,7 @@
     </table>
     <p class="hint">当前最低发送等级：<span class="mono">{{ min_severity }}</span>（在「系统设置 → 安全告警」调整）。
       队列 {{ alert_info.queue_depth }}/{{ alert_info.queue_max }}，已发送 {{ alert_info.sent }}、合并 {{ alert_info.merged }}、
-      静默抑制 {{ alert_info.silenced }}、等级过滤 {{ alert_info.filtered }}、失败 {{ alert_info.failed }}、丢弃 {{ alert_info.dropped }}。</p>
+      静默抑制 {{ alert_info.silenced }}、静默放行 {{ alert_info.bypassed }}、等级过滤 {{ alert_info.filtered }}、失败 {{ alert_info.failed }}、丢弃 {{ alert_info.dropped }}。</p>
     {% if alert_info.silenced_text %}
     <p class="hint">静默中，截止 <span class="mono">{{ alert_info.silenced_text }}</span>{% if alert_info.silence_reason %}（{{ alert_info.silence_reason }}）{% endif %}。静默期间告警只计数不发送，恢复后不会补发。</p>
     {% endif %}
@@ -78,6 +78,68 @@
     </div>
   </div>
 </section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>告警阈值与值班轮值</h2>
+    <span class="badge {{ 'badge-bad' if threshold_rows | selectattr('breached') | list else 'badge-ok' }}">
+      {% if threshold_rows | selectattr('breached') | list %}有阈值越线{% else %}阈值全部正常{% endif %}
+    </span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th>阈值</th><th>当前值</th><th>门限</th><th>等级</th><th>结论</th></tr></thead>
+      <tbody>
+        {% for row in threshold_rows %}
+        <tr>
+          <td>{{ row.label }}<div class="hint">{{ row.hint }}</div></td>
+          <td class="mono">{{ row.value_text }}</td>
+          <td class="mono">{{ row.limit_text }}{% if not row.enabled %}（未启用）{% endif %}</td>
+          <td><span class="badge {{ 'badge-bad' if row.level == 'P1' else ('badge-warn' if row.level == 'P2' else 'badge-muted') }}">{{ row.level }}</span></td>
+          <td>{% if row.breached %}<span class="badge badge-bad">越线</span>{% elif not row.enabled %}<span class="badge badge-muted">已关闭</span>{% elif row.value is none %}<span class="badge badge-warn">未知</span>{% else %}<span class="badge badge-ok">正常</span>{% endif %}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">阈值在「系统设置 → 安全告警」里改，保存即生效。越线发对应等级的告警，恢复后自动发一条「已恢复」。</p>
+    <div class="inline-form" style="margin-top:8px">
+      <form method="post" action="{{ url_for('observe_threshold_check') }}" class="inline-form">
+        <button class="btn btn-primary" type="submit">立即按阈值检查</button>
+      </form>
+      <form method="post" action="{{ url_for('observe_rota_advance') }}" class="inline-form">
+        <button class="btn" type="submit">轮值切到下一位</button>
+      </form>
+    </div>
+    <p class="hint">
+      值班轮值：{% if rota.enabled %}已启用，共 {{ rota.members }} 人，第 {{ rota.week }} 周值班 <span class="mono">{{ rota.duty or '未设置' }}</span>，下周 <span class="mono">{{ rota.next or '-' }}</span>{% else %}未启用{% if rota.members %}（轮值表已填 {{ rota.members }} 人，但开关没开）{% endif %}，邮件告警仍发「告警收件人」{% endif %}。
+      静默期间{% if rota.p1_bypass %}仍会放行 P1 紧急告警{% else %}所有等级都只计数不发送{% endif %}（这两项都在「系统设置 → 安全告警」配置）。
+    </p>
+  </div>
+</section>
+
+{% if group_stats %}
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>按账号组看资源占用</h2><span class="badge badge-read">{{ group_stats | length }} 个组</span></div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th>账号组</th><th>在线会话</th><th>限速拦截累计</th><th>今日上传</th><th>今日下载</th></tr></thead>
+      <tbody>
+        {% for g in group_stats %}
+        <tr>
+          <td>{{ g.group }}</td>
+          <td class="mono">{{ g.sessions }}</td>
+          <td class="mono">{{ g.throttle_hits }}</td>
+          <td class="mono">{{ (g.upload_bytes / 1048576) | round(1) }} MB</td>
+          <td class="mono">{{ (g.download_bytes / 1048576) | round(1) }} MB</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">对应指标 <span class="mono">wftp_group_sessions</span> / <span class="mono">wftp_group_throttle_hits_total</span> /
+      <span class="mono">wftp_group_traffic_upload_bytes</span> / <span class="mono">wftp_group_traffic_download_bytes</span>，可直接在 Grafana 按 group 维度出图。</p>
+  </div>
+</section>
+{% endif %}
 
 {% if alert_info.active %}
 <section class="card" style="margin-top:18px">

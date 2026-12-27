@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.0.10"
+APP_VERSION = "2.0.11"
 
 
 def _base_dir() -> Path:
@@ -142,6 +142,16 @@ DEFAULT_SETTINGS = {
     # 2.0.6 告警分级与可观测性：低于该等级的告警不发（P1/P2/P3）；metrics_token 为空则 /metrics 开放
     "alert_min_severity": "P3",
     "metrics_token": "",
+    # 2.0.11 可观测性二期：四个告警阈值（0 表示该项不告警，范围由 thresholds.ITEMS 夹取）
+    "threshold_disk_free_mb": "2048",
+    "threshold_audit_pending": "500",
+    "threshold_auth_fail_5m": "50",
+    "threshold_alert_queue": "50",
+    # 2.0.11 值班轮值与静默策略
+    "alert_p1_bypass_silence": "0",
+    "alert_rota_enabled": "0",
+    "alert_rota_members": "",
+    "alert_rota_offset": "0",
     # 回收站 / 上传扫描 / 日志归档
     "recycle_enabled": "1",
     "recycle_retention_days": "30",
