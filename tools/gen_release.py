@@ -191,6 +191,9 @@ def main(argv=None) -> int:
         'dist/WeishiFTP.exe',
         'dist/WeishiFTP-Setup-%s.exe' % version,
         'docs/唯识科技SFTP-使用说明书-%s.pdf' % version,
+        # 2.0.7：两份 lock 文件随发版公开，任何人都能复现官方构建环境
+        'requirements/lock-312.txt',
+        'requirements/lock-38.txt',
     ]
     ap = argparse.ArgumentParser(description='发版自动化（正文 + SHA256 + 附件上传）')
     ap.add_argument('--version', default=version)
