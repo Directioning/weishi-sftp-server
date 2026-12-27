@@ -174,6 +174,10 @@ def case_overwrite_and_delete():
         ctx = {"root": tmp, "username": "u1", "ip": "1.2.3.4", "group_id": 0,
                "perms": PERM_READ | PERM_WRITE | PERM_DELETE}
         svc = FileService(ctx)
+        # 版本快照本体在 test_199_versions / test_backup_protection 覆盖；这里只验证服务是否调用它
+        calls = []
+        original_snap = protection.version_snapshot
+        protection.version_snapshot = lambda real, vpath, c, **k: calls.append((real, vpath, c))
         missing = os.path.join(tmp, "none.bin")
         check("不存在的文件 skip 快照", svc.before_overwrite(missing, "/none.bin") == "skip")
 
@@ -185,29 +189,42 @@ def case_overwrite_and_delete():
         try:
             check("续传时不重做快照",
                   svc.before_overwrite(half, "/half.bin", resume=True) == "resume")
+            check("续传判定优先于快照（stub 未被调用）", calls == [], calls)
             check("非续传即使有半截文件也做快照",
-                  svc.before_overwrite(half, "/half.bin", resume=False) in ("snapshot", "skip"))
+                  svc.before_overwrite(half, "/half.bin", resume=False) == "snapshot")
         finally:
             pending.has_unfinished = original_has
 
         exists = os.path.join(tmp, "exists.bin")
         with io.open(exists, "wb") as fh:
             fh.write(b"v1")
-        try:
-            action = svc.before_overwrite(exists, "/exists.bin")
-        except protection.VersionBackupError as exc:
-            action = "error:%s" % exc
-        check("普通覆盖会先做版本快照", action in ("snapshot",), action)
+        calls[:] = []
+        action = svc.before_overwrite(exists, "/exists.bin")
+        check("普通覆盖会先做版本快照", action == "snapshot", action)
+        check("快照拿到真实路径、虚拟路径与上下文",
+              len(calls) == 1 and calls[0][0] == exists and calls[0][1] == "/exists.bin"
+              and calls[0][2] is ctx, calls)
+        protection.version_snapshot = original_snap
 
-        # 回收站可用：走回收
-        victim = os.path.join(tmp, "victim.bin")
-        with io.open(victim, "wb") as fh:
-            fh.write(b"bye")
-        moved = svc.delete_file(victim, "/victim.bin", "删除")
-        check("删除优先移入回收站", moved is True and not os.path.exists(victim))
+        # 回收站可用：走回收（用桩模拟「移入回收站成功」）
+        original = protection.recycle_file
+
+        def _recycled(real, vpath, c, action="", **k):
+            if os.path.exists(real):
+                os.remove(real)
+            return True
+
+        protection.recycle_file = _recycled
+        try:
+            victim = os.path.join(tmp, "victim.bin")
+            with io.open(victim, "wb") as fh:
+                fh.write(b"bye")
+            moved = svc.delete_file(victim, "/victim.bin", "删除")
+            check("删除优先移入回收站", moved is True and not os.path.exists(victim))
+        finally:
+            protection.recycle_file = original
 
         # 回收站异常：回退真实删除
-        original = protection.recycle_file
         protection.recycle_file = lambda *a, **k: (_ for _ in ()).throw(OSError("回收站不可用"))
         try:
             victim2 = os.path.join(tmp, "victim2.bin")

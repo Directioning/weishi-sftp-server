@@ -138,7 +138,7 @@ jobs:
       - name: Web package split, error & log conventions (65)
         run: python tests/test_1918_web_split.py
       # 1.9.19 新增：SFTP 引擎拆分（兼容入口）与 SFTP/FTP 共用文件管理服务
-      - name: SFTP package split & shared file service (83)
+      - name: SFTP package split & shared file service (85)
         run: python tests/test_1919_split_service.py
 
   # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移

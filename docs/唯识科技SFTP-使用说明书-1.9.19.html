@@ -1418,11 +1418,11 @@ sc config WeishiFTP start= auto   设为开机自启</pre>
   <li><strong>FTP 侧同步收口</strong>：<code>app/ftp_server.py</code> 的 <code>_VirtualFS</code> 改为委托
       <code>FileService</code>（归属 / 挂载 / 配额 / 写前关卡 / 覆盖快照 / 删除 / 回收站），
       上传途中的配额判定也改为调用 <code>quota_exceeded</code>，两套协议不再各自持有实现。</li>
-  <li><strong>回归防线</strong>：新增 <code>tests/test_1919_split_service.py</code>（83 项），
+  <li><strong>回归防线</strong>：新增 <code>tests/test_1919_split_service.py</code>（85 项），
       覆盖包结构行数上限、兼容导出与 <code>__module__</code>、共用服务能力清单、权限与归属判定
       （含 SFTP / FTP 对同一路径结论一致）、配额边界与磁盘保护拦截、覆盖快照三态（skip / resume / snapshot）、
       回收站与回退真删、跨协议批量计数、以及「同一判定不再各写一遍」的源码扫描。
-      全量回归脚本数 31 → 32 个，合计 1,460 项。</li>
+      全量回归脚本数 31 → 32 个，合计 1,462 项。</li>
 </ul>
 <p><span class="tag">升级注意</span></p>
 <ul>
