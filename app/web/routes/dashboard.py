@@ -16,7 +16,8 @@ from .. import helpers as _helpers
 
 def build(app, ctx):
     globals().update(ctx)
-    globals().update(vars(_helpers))
+    # 2.0.6：只摊平名字，不覆盖 __name__ / __package__ 等模块元信息
+    globals().update({k: v for k, v in vars(_helpers).items() if not k.startswith('__')})
 
     @_route(app, "/")
     @login_required
@@ -34,7 +35,7 @@ def build(app, ctx):
         # 1.9.10：数据库文件/WAL/空闲页与告警出口状态（审查意见 #16 / #17）
         data["db_health"] = db.db_health()
         try:
-            from . import alerts
+            from ... import alerts
             data["alert_health"] = alerts.health()
         except Exception:  # noqa: BLE001 - 告警状态取不到不影响总览
             data["alert_health"] = None
@@ -114,4 +115,11 @@ def build(app, ctx):
 
     @_route(app, "/healthz")
     def healthz():
-        return jsonify({"ok": True, "sftp": sftp_app.is_running(), "version": APP_VERSION})
+        """2.0.6：探针从「永远 200」升级为真实健康结论（bad 时 503，便于负载均衡摘流量）。"""
+        from ... import metrics as _metrics
+        payload, code = _metrics.health(runtime)
+        payload["ok"] = code == 200
+        payload["sftp"] = sftp_app.is_running()
+        return jsonify(payload), code
+
+

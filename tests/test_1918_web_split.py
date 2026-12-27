@@ -58,8 +58,8 @@ def main():
         ok("#58 存在 web/%s" % name, os.path.exists(os.path.join(WEB, name)))
     route_mods = sorted(f[:-3] for f in os.listdir(os.path.join(WEB, "routes")) if f.endswith(".py"))
     expected_mods = ["__init__", "api", "auth", "dashboard", "files", "groups", "logs",
-                     "ops", "reports", "security", "settings", "users"]
-    ok("#58 路由按业务分 11 组（2.0.3 新增 reports）", route_mods == expected_mods, str(route_mods))
+                     "observe", "ops", "reports", "security", "settings", "users"]
+    ok("#58 路由按业务分 12 组（2.0.6 新增 observe）", route_mods == expected_mods, str(route_mods))
 
     init_py = read(os.path.join(WEB, "__init__.py"))
     ok("#58 包入口仍暴露 create_app", "create_app" in init_py)
@@ -137,8 +137,9 @@ def main():
     snap = json.load(io.open(snap_path, encoding="utf-8"))
     expected = {r["endpoint"]: (r["rule"], tuple(r["methods"])) for r in snap["rules"]
                 if r["endpoint"] != "static"}
-    # 1.9.17 基线 86 条；2.0.3 +6（报表）、2.0.4 +2（迁移检查 / 演练）→ 94 条
-    ok("#58 路由总数与基线一致（94）", len(live) == 94 and len(expected) == 94,
+    # 1.9.17 基线 86 条；2.0.3 +6（报表）、2.0.4 +2（迁移检查 / 演练）、
+    # 2.0.6 +4（/metrics 与可观测性页的三个入口）→ 98 条（/healthz 沿用原 endpoint 做了升级）
+    ok("#58 路由总数与基线一致（98）", len(live) == 98 and len(expected) == 98,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

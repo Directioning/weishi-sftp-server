@@ -191,6 +191,12 @@ ITEMS = [
     dict(key="alert_min_interval", group="安全告警", label="告警抑制间隔（秒）",
          hint="同类告警在该间隔内只发一次，避免爆破时把邮箱打爆。",
          recommend="300", effect="live"),
+    dict(key="alert_min_severity", group="安全告警", label="最低告警等级",
+         hint="只发该等级及以上的告警：P1 紧急（账号锁定 / 批量破坏 / 防火墙失效 / 服务停止）、P2 重要（IP 封禁 / 磁盘不足 / 备份失败 / 审计积压）、P3 提示（永久封禁 / 高频拒绝汇总）。填 P3 表示全部都发。",
+         recommend="P3", effect="live"),
+    dict(key="metrics_token", group="监控与可观测性", label="/metrics 访问令牌",
+         hint="/metrics 与 /healthz 供 Prometheus、负载均衡探针拉取。令牌留空表示不校验（内网可用）；填写后需带 ?token=xxx 或 Authorization: Bearer xxx。",
+         recommend="留空", effect="live"),
 
     # ---------------- 审计与合规报表（2.0.3） ----------------
     dict(key="report_dir", group="审计与合规报表", label="报表存放目录",

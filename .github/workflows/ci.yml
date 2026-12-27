@@ -191,3 +191,6 @@ jobs:
       # 2.0.5 新增：审计应急恢复加固（超 2 万条不丢、坏行隔离、轮转不删）+ 签名严格解析
       - name: Audit spill recovery & signature verify (2.0.5)
         run: python tests/test_205_audit_recovery.py
+      # 2.0.6 新增：Prometheus 指标文本 / 真实健康探针 / 告警分级与静默、轨迹与死信
+      - name: Metrics, health probe & alert severity (2.0.6)
+        run: python tests/test_206_metrics.py

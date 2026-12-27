@@ -180,12 +180,24 @@ class Runtime:
 
     def start_services(self) -> list[tuple[str, bool, str]]:
         """按设置启动 SFTP 与 FTP（FTP 默认关闭，需在管理台开启）。"""
+        from . import alerts
         results: list[tuple[str, bool, str]] = []
         ok, msg = self.sftp.start()
         results.append(("SFTP", ok, msg))
+        if ok:
+            alerts.resolve_event("service_down", username="system", detail="SFTP")
+        else:
+            # 2.0.6：服务起不来属于 P1，直接进告警队列（同源合并，不会把邮箱打爆）
+            db.audit("service_down", username="system",
+                     detail=("SFTP 启动失败：%s" % msg)[:200], success=False)
         if db.get_setting("ftp_enabled", "0") == "1":
             ok_ftp, msg_ftp = self.ftp.start()
             results.append(("FTP", ok_ftp, msg_ftp))
+            if ok_ftp:
+                alerts.resolve_event("service_down", username="system", detail="FTP")
+            else:
+                db.audit("service_down", username="system",
+                         detail=("FTP 启动失败：%s" % msg_ftp)[:200], success=False)
         return results
 
     def _maintenance_tasks(self) -> list[tuple[str, Any]]:
@@ -207,8 +219,10 @@ class Runtime:
             result = autobackup.run_backup()
             if result.get("skipped"):
                 return f"跳过：{result.get('reason', '')}"
+            from . import alerts
             if not result.get("ok"):
                 raise RuntimeError(result.get("error", "自动备份失败"))
+            alerts.resolve_event("auto_backup_fail", username="system", detail="自动备份")
             return f"已备份 {Path(result['file']).name}（{result['size']} 字节）"
 
         def expire_accounts() -> str:
@@ -225,8 +239,11 @@ class Runtime:
             except Exception:  # noqa: BLE001
                 log.exception("读取账号组目录失败，仅检查数据目录")
             low = diskguard.alert_if_low(paths)
+            from . import alerts
             if low:
                 return "低空间：" + "，".join(f"{i['label']} {i['free_text']}" for i in low)
+            # 2.0.6：空间回升后发「已恢复」，避免一直挂着一条 P2
+            alerts.resolve_event("disk_low", username="system", detail="磁盘空间")
             return "磁盘空间正常"
 
         def recover_audit() -> str:
@@ -244,6 +261,19 @@ class Runtime:
             if cp:
                 note += "，WAL 已检查点" if cp.get("ok") else "，WAL 检查点未完成（有长事务）"
             return note
+
+        def audit_watch() -> str:
+            """2.0.6：审计一旦没落账就是 P2，恢复后自动发「已恢复」。"""
+            from . import alerts
+            state = db.audit_health()
+            if state.get("healthy"):
+                alerts.resolve_event("audit_unhealthy", username="system", detail="审计落账")
+                return "审计全部落账"
+            detail = ("审计未落账：失败 %s 次，待补写 %s 条，丢弃入队 %s 条，应急文件 %s 份"
+                      % (state.get("fail_total"), state.get("pending"),
+                         state.get("dropped"), state.get("spill_pending")))
+            db.audit("audit_unhealthy", username="system", detail=detail[:200], success=False)
+            return detail
 
         def cleanup_pending() -> str:
             # 1.9.14（审查意见 #38）：未完成上传按保留天数清理记录，可选一并删残留文件
@@ -272,8 +302,8 @@ class Runtime:
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
                 ("check_disk", check_disk), ("recover_audit", recover_audit),
-                ("db_integrity", db_integrity), ("cleanup_pending", cleanup_pending),
-                ("scheduled_report", scheduled_report)]
+                ("db_integrity", db_integrity), ("audit_watch", audit_watch),
+                ("cleanup_pending", cleanup_pending), ("scheduled_report", scheduled_report)]
 
     def maintenance_status(self) -> dict[str, Any]:
         try:

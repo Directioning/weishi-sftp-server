@@ -317,6 +317,20 @@
             <input id="alert_min_interval" name="alert_min_interval" type="number" min="30" max="86400" value="{{ s.alert_min_interval }}">
           </div>
           <div class="field">
+            <label for="alert_min_severity">最低告警等级</label>
+            <select id="alert_min_severity" name="alert_min_severity">
+              <option value="P1" {{ 'selected' if s.alert_min_severity == 'P1' }}>P1（只发紧急）</option>
+              <option value="P2" {{ 'selected' if s.alert_min_severity == 'P2' }}>P2（紧急 + 重要）</option>
+              <option value="P3" {{ 'selected' if s.alert_min_severity == 'P3' }}>P3（全部发送）</option>
+            </select>
+            <div class="hint">P1 紧急：账号锁定、批量破坏、防火墙失效、服务未启动；P2 重要：IP 封禁、磁盘不足、备份失败、审计积压；P3 提示：永久封禁、高频拒绝汇总。</div>
+          </div>
+          <div class="field">
+            <label for="metrics_token">/metrics 访问令牌</label>
+            <input id="metrics_token" name="metrics_token" type="text" value="{{ s.metrics_token }}" placeholder="留空表示仅内网可匿名拉取">
+            <div class="hint">Prometheus 拉取 <code>/metrics</code> 时带 <code>?token=</code> 或 <code>Authorization: Bearer</code>；<code>/healthz</code> 不受此令牌限制。</div>
+          </div>
+          <div class="field">
             <label for="alert_smtp_user">SMTP 用户名</label>
             <input id="alert_smtp_user" name="alert_smtp_user" type="text" value="{{ s.alert_smtp_user }}">
           </div>

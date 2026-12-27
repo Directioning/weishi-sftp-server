@@ -66,6 +66,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 12h4l2.5-6 3.5 12 2.5-6H21"/></svg>
         运行体检
       </a>
+      <a href="{{ url_for('observe_page') }}" class="{{ 'active' if active == 'observe' }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 17l4-5 3 3 4-7 3 4 4-2"/><path d="M3 21h18"/></svg>
+        可观测性
+      </a>
       <a href="{{ url_for('pending_page') }}" class="{{ 'active' if active == 'pending' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 4v10"/><path d="M8 10.5 12 14.5l4-4"/><path d="M4 17v2a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-2"/></svg>
         未完成上传

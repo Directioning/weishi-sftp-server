@@ -1,5 +1,49 @@
 # 更新日志
 
+## 2.0.6（2026-12-27）
+
+可观测性与告警分级：服务状态变成监控平台能直接消费的数字，告警从「有就发」变成「分级、可抑制、有留痕」。
+
+- **新增 `/metrics`（Prometheus 文本格式）**：`wftp_up`、`wftp_uptime_seconds`、`wftp_info{version}`、
+  各协议 `wftp_service_running` / `wftp_sessions` / `wftp_service_uptime_seconds`、
+  主机 `wftp_cpu_percent` / `wftp_memory_used_bytes` / `wftp_memory_total_bytes`、
+  审计 `wftp_audit_rows` / `wftp_audit_failed_5m` / `wftp_audit_spill_pending` /
+  `wftp_audit_quarantined_total` / `wftp_audit_healthy`、
+  告警 `wftp_alert_queue_depth` / `wftp_alert_sent_total` / `wftp_alert_failed_total` /
+  `wftp_alert_dropped_total` / `wftp_alert_merged_total` / `wftp_alert_silenced_total` /
+  `wftp_alert_active{level}` / `wftp_alert_silenced`、
+  账号组磁盘 `wftp_group_disk_free_bytes{group}` / `wftp_group_disk_used_percent{group}`。
+  指标全部复用既有模块（会话数、审计健康、告警队列、`monitor` 采样），不另建计数器，
+  所以监控数字与管理台页面永远一致。设置项 `metrics_token` 为空表示内网开放，
+  填写后必须带 `?token=` 或 `Authorization: Bearer`。
+- **`/healthz` 从「永远 200」升级为真实探针**：返回 `status` = ok / degraded / bad 与逐项检查
+  （database / sftp / ftp / audit / alerts / disk）；数据库或应当运行的服务没起来时返回 **503**，
+  负载均衡可以据此摘流量。只回结论与计数，不含账号、路径、证书、密钥。
+  FTP 默认开启但允许关闭——关闭状态下没跑不算故障。
+- **告警分级 P1/P2/P3**：P1 紧急（账号锁定、批量破坏性操作、防火墙封禁校验失败、服务未启动）、
+  P2 重要（IP 封禁、磁盘不足、自动备份失败、审计未落账）、P3 提示（永久封禁、高频认证拒绝汇总）。
+  新增设置项「最低告警等级」，低于该等级的事件只计数不发送。
+- **静默窗口**：管理台可一键静默 N 分钟（最长 1440）并注明原因，静默期内告警只累计 `silenced`
+  计数、恢复后不补发；`/observe` 页展示静默截止时间与剩余情况。
+- **恢复通知**：账号解锁、磁盘空间回升、自动备份转成功、审计重新全部落账、服务重新启动时，
+  自动发一条「已恢复」通知，带上持续时长与期间合并次数，并把该条从活动告警列表里移除。
+- **投递留痕与死信**：每条告警的通道结果（webhook / smtp 各自成功或错误原因）、尝试次数、
+  是否恢复通知都写入 `data/alert_trace.jsonl`（超过 512 KB 自动只保留最近 1000 条）；
+  全部通道彻底失败时另写 `data/alert_dead_letter.jsonl`，管理台「死信」区可直接看到错误原因。
+- **管理台新增「可观测性」页**：探针入口说明与当前健康结论、P1/P2/P3 分级表与计数、
+  静默/解除静默/发送测试告警三个按钮、活动告警列表、指标预览（可调行数）、投递轨迹与死信。
+- **维护任务新增「审计落账巡检」**：每小时检查审计健康，不健康时发 P2 告警，恢复后自动发「已恢复」。
+- **顺带修掉一个隐藏 bug**：`create_app` 把 `__name__` / `__package__` 一并注入路由模块的 globals，
+  导致路由模块身份被改写成 `app.web.factory`，模块内任何 `from ... import xxx` 都会抛
+  「attempted relative import beyond top-level package」。现在只注入非 dunder 名字，
+  `ops.py` 里原本就有但一直没被触发的 `from ... import dbmigrate / recovery` 也随之恢复正常。
+- 新增 `tests/test_206_metrics.py` 108 项：Prometheus 文本合规（HELP/TYPE 成对且不重复、
+  样本行正则校验）、指标齐全、令牌三态、`/healthz` 的 ok/degraded/bad 判定与 FTP 关闭豁免、
+  分级映射与等级过滤、静默计数与解除、恢复通知的时长/次数、成功轨迹与死信落盘、
+  页面元素、审计留痕、维护任务。
+- 同步更新 `tests/data/urlmap_1917.json` 路由快照（94 → 98 条）与 `tests/test_1918_web_split.py`
+  （11 → 12 组）、`tests/test_1910_health.py`（维护任务 9 → 10 项）既有断言。
+
 ## 2.0.5（2026-12-27）
 
 审计应急恢复加固 + 签名状态真实验证，对应第三方 v2.0 复核意见 P0 01/02/03 与 P1 04。
@@ -18,30 +62,6 @@
   用 Windows Authenticode 实测当前 exe 的签名状态（已验证有效 / 未签名 / 签名无效 / 无法验证）、
   实际签名者证书主体与当前 exe 的 SHA-256，「构建时记录」与「运行时实测」分开展示。
 - 新增 `tests/test_205_audit_recovery.py` 55 项：19999 / 20000 / 20001 边界、多文件无遗漏无重复、
-  单次上限中断后续传、末行损坏隔离、写库失败保留原文件、连续重启不重复入库、轮转隔离、签名严格解析。
-
-## 2.0.5（2026-12-27）
-
-审计应急恢复加固 + 签名状态真实验证，对应第三方 v2.0 复核意见 P0 01/02/03 与 P1 04。
-
-- **修复：应急恢复超过 2 万条会丢数据**（P0-01）。旧实现读满 20000 条就 `break`，
-  随后无条件删除应急文件——20001 条时最后 1 条永久消失。现在按 2000 条一批读取、
-  分批提交，全部记录确认入库后才删文件；`limit` 只是「单次最多处理多少条」的安全阀，
-  达到上限时剩余记录留在原文件，下次启动继续，靠 `event_uid` 去重不会重复入库。
-- **修复：损坏的审计记录被直接删除**（P0-02）。无法解析的行不再静默 `continue`，
-  而是连同来源文件名、行号与错误原因写进 `data/audit_failed/*.badlines.txt` 隔离保留；
-  `audit_health()["quarantined"]` 可查累计隔离条数。
-- **修复：轮转顶掉未恢复的应急文件**（P0-03）。轮转时被覆盖的那一代不再 `unlink`，
-  整体移入 `data/audit_failed/`（文件名带时间戳与原文件名），可人工核对或回灌。
-- **修复：签名状态读到字符串 `"false"` 也显示「已签名」**（P1-04）。签名记录改严格布尔解析，
-  无法识别的取值按未签名处理并给出原因；管理台「版本与构建」新增**真实校验**：
-  用 Windows Authenticode 实测当前 exe（已验证有效 / 未签名 / 签名无效 / 无法验证）、
-  实际签名者证书主体与当前 exe 的 SHA-256，「构建时记录」与「运行时实测」分开展示。
-- **顺带修掉审计写入随表变大而变慢**：`event_uid` 去重查询缺 `event_uid<>''` 条件，
-  查询计划退化为全表扫描；取链尾又带了 `row_hash<>''` 过滤，同样全表扫描。
-  两处改走索引/主键后，8.6 万行的库上单条插入从约 60 ms 降到 1 ms 以内，
-  回读 2 万条应急记录从 5 分钟降到 0.4 秒。
-- 新增 `tests/test_205_audit_recovery.py`：19999 / 20000 / 20001 边界、多文件无遗漏无重复、
   单次上限中断后续传、末行损坏隔离、写库失败保留原文件、连续重启不重复入库、轮转隔离、签名严格解析。
 
 ## 2.0.4（2026-12-27）

@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}可观测性 · {{ APP_NAME }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>可观测性与告警</h1>
+  <p class="subtle">把服务状态变成监控平台能直接消费的数字：Prometheus 拉取指标、探针打健康检查，告警按 P1/P2/P3 分级并留痕。</p>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>对外探针</h2>
+    <span class="badge badge-read">2.0.6</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th>入口</th><th>用途</th><th>说明</th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="mono">/healthz</td>
+          <td>健康检查</td>
+          <td>返回 JSON 结论：<span class="mono">status</span> = ok / degraded / bad；数据库或服务没起来时给 HTTP 503，探针可自动摘掉流量。只回结论，不含账号、路径与密钥。</td>
+        </tr>
+        <tr>
+          <td class="mono">/metrics</td>
+          <td>Prometheus 指标</td>
+          <td>文本格式（version=0.0.4），覆盖存活时长、在线会话、CPU/内存、审计积压与隔离数、告警各级计数、账号组磁盘余量。
+            {% if metrics_token %}已配置访问令牌：需带 <span class="mono">?token=…</span> 或 <span class="mono">Authorization: Bearer …</span>。{% else %}当前未配置令牌（内网开放），可在「系统设置 → 监控与可观测性」里填。{% endif %}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="hint">当前健康结论：<span class="mono">{{ health_payload.status }}</span>
+      {% for name, state in health_payload.checks.items() %}<span class="badge {{ 'badge-ok' if state == 'ok' else ('badge-bad' if state == 'bad' else 'badge-muted') }}">{{ name }}：{{ state }}</span> {% endfor %}
+    </p>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>告警分级与静默</h2>
+    <span class="badge {{ 'badge-bad' if alert_info.p1_active else 'badge-ok' }}">
+      {% if alert_info.p1_active %}P1 未恢复 {{ alert_info.p1_active }} 条{% else %}无 P1 告警{% endif %}
+    </span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th>等级</th><th>含义</th><th>事件</th></tr></thead>
+      <tbody>
+        <tr><td><span class="badge badge-bad">P1 紧急</span></td><td>立刻处理，通常意味着有人正在攻击或服务已不可用</td>
+          <td>{% for key, level in severity.items() if level == 'P1' %}{{ event_text.get(key, key) }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
+        <tr><td><span class="badge badge-warn">P2 重要</span></td><td>当天处理，否则会演变成事故</td>
+          <td>{% for key, level in severity.items() if level == 'P2' %}{{ event_text.get(key, key) }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
+        <tr><td><span class="badge badge-muted">P3 提示</span></td><td>记录观察，可批量归档</td>
+          <td>{% for key, level in severity.items() if level == 'P3' %}{{ event_text.get(key, key) }}{% if not loop.last %}、{% endif %}{% endfor %}</td></tr>
+      </tbody>
+    </table>
+    <p class="hint">当前最低发送等级：<span class="mono">{{ min_severity }}</span>（在「系统设置 → 安全告警」调整）。
+      队列 {{ alert_info.queue_depth }}/{{ alert_info.queue_max }}，已发送 {{ alert_info.sent }}、合并 {{ alert_info.merged }}、
+      静默抑制 {{ alert_info.silenced }}、等级过滤 {{ alert_info.filtered }}、失败 {{ alert_info.failed }}、丢弃 {{ alert_info.dropped }}。</p>
+    {% if alert_info.silenced_text %}
+    <p class="hint">静默中，截止 <span class="mono">{{ alert_info.silenced_text }}</span>{% if alert_info.silence_reason %}（{{ alert_info.silence_reason }}）{% endif %}。静默期间告警只计数不发送，恢复后不会补发。</p>
+    {% endif %}
+    <div class="inline-form" style="margin-top:8px">
+      <form method="post" action="{{ url_for('observe_silence') }}" class="inline-form">
+        <label for="minutes" class="subtle">静默</label>
+        <input id="minutes" name="minutes" type="number" min="0" max="1440" value="30" style="width:90px">
+        <span class="subtle">分钟</span>
+        <input name="reason" type="text" maxlength="100" placeholder="原因（如：计划维护）" style="width:200px">
+        <button class="btn" type="submit">应用</button>
+      </form>
+      <form method="post" action="{{ url_for('observe_silence') }}" class="inline-form">
+        <input type="hidden" name="minutes" value="0">
+        <button class="btn" type="submit">解除静默</button>
+      </form>
+      <form method="post" action="{{ url_for('observe_test_alert') }}" class="inline-form">
+        <button class="btn btn-primary" type="submit">发送测试告警</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+{% if alert_info.active %}
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>未恢复的告警</h2><span class="badge badge-warn">{{ alert_info.active_count }} 条</span></div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th>等级</th><th>事件</th><th>账号</th><th>来源 IP</th><th>次数</th><th>首次</th><th>详情</th></tr></thead>
+      <tbody>
+        {% for item in alert_info.active %}
+        <tr>
+          <td><span class="badge {{ 'badge-bad' if item.level == 'P1' else ('badge-warn' if item.level == 'P2' else 'badge-muted') }}">{{ item.level }}</span></td>
+          <td>{{ event_text.get(item.event, item.event) }}</td>
+          <td>{{ item.username or '—' }}</td>
+          <td class="mono">{{ item.ip or '—' }}</td>
+          <td>{{ item.count }}</td>
+          <td>{{ item.first_text }}</td>
+          <td class="subtle">{{ item.detail or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">条件恢复（例如解除账号锁定、磁盘空间回升）时系统会自动发一条「已恢复」通知，并把该条告警从列表里移除。</p>
+  </div>
+</section>
+{% endif %}
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>指标预览</h2><span class="badge badge-read">共 {{ metrics_total }} 行，显示前 {{ metrics_text.split('\n') | length }} 行</span></div>
+  <div class="card-body">
+    <pre class="mono" style="max-height:340px;overflow:auto;white-space:pre">{{ metrics_text }}</pre>
+    <p class="hint">可直接在 Prometheus 里配置：<span class="mono">scrape_configs → static_configs → targets: ['&lt;本机&gt;:&lt;管理端口&gt;']</span>，路径默认 <span class="mono">/metrics</span>。</p>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>投递轨迹</h2><span class="badge badge-read">最近 {{ trace_rows | length }} 条</span></div>
+  <div class="card-body">
+    {% if trace_rows %}
+    <table class="table">
+      <thead><tr><th>时间</th><th>等级</th><th>事件</th><th>类型</th><th>结果</th><th>通道</th><th>IP</th></tr></thead>
+      <tbody>
+        {% for row in trace_rows %}
+        <tr>
+          <td class="mono">{{ row.ts_text }}</td>
+          <td>{{ row.level }}</td>
+          <td>{{ event_text.get(row.event, row.event) }}</td>
+          <td>{{ '恢复通知' if row.recovery else '告警' }}</td>
+          <td><span class="badge {{ 'badge-ok' if row.ok else 'badge-bad' }}">{{ '成功' if row.ok else (row.error or '失败') }}</span></td>
+          <td class="mono">{% for name, state in (row.channels or {}).items() %}{{ name }}={{ state }}{% if not loop.last %}，{% endif %}{% endfor %}{% if not row.channels %}—{% endif %}</td>
+          <td class="mono">{{ row.ip or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="hint">还没有投递记录。配置 Webhook 或邮件后，每次发送（含重试与失败原因）都会追加到 <span class="mono">data/alert_trace.jsonl</span>。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head"><h2>死信（投递彻底失败）</h2><span class="badge {{ 'badge-bad' if dead_rows else 'badge-ok' }}">{{ dead_rows | length }} 条</span></div>
+  <div class="card-body">
+    {% if dead_rows %}
+    <table class="table">
+      <thead><tr><th>时间</th><th>等级</th><th>事件</th><th>尝试次数</th><th>错误</th></tr></thead>
+      <tbody>
+        {% for row in dead_rows %}
+        <tr>
+          <td class="mono">{{ row.ts_text }}</td>
+          <td>{{ row.level }}</td>
+          <td>{{ event_text.get(row.event, row.event) }}</td>
+          <td>{{ row.attempts }}</td>
+          <td class="subtle">{{ row.error or '—' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">死信保留在 <span class="mono">data/alert_dead_letter.jsonl</span>，通道恢复后可用「发送测试告警」验证，确认通了再人工追认。</p>
+    {% else %}
+    <p class="hint">暂无死信，说明所有告警都至少有一个通道送达。</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

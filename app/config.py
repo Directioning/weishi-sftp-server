@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.0.5"
+APP_VERSION = "2.0.6"
 
 
 def _base_dir() -> Path:
@@ -137,6 +137,9 @@ DEFAULT_SETTINGS = {
     "alert_smtp_to": "",
     "alert_smtp_tls": "starttls",
     "alert_min_interval": "300",
+    # 2.0.6 告警分级与可观测性：低于该等级的告警不发（P1/P2/P3）；metrics_token 为空则 /metrics 开放
+    "alert_min_severity": "P3",
+    "metrics_token": "",
     # 回收站 / 上传扫描 / 日志归档
     "recycle_enabled": "1",
     "recycle_retention_days": "30",

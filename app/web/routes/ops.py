@@ -16,7 +16,8 @@ from .. import helpers as _helpers
 
 def build(app, ctx):
     globals().update(ctx)
-    globals().update(vars(_helpers))
+    # 2.0.6：只摊平名字，不覆盖 __name__ / __package__ 等模块元信息
+    globals().update({k: v for k, v in vars(_helpers).items() if not k.startswith('__')})
 
     @_route(app, "/health")
     @login_required
@@ -133,7 +134,7 @@ def build(app, ctx):
         denied = _owner_only()
         if denied:
             return denied
-        from . import backup as backup_mod
+        from ... import backup as backup_mod
         db_file = DATA_DIR / "sftp.db"
         return render_template(
             "backup.html",
@@ -153,7 +154,7 @@ def build(app, ctx):
         denied = _owner_only()
         if denied:
             return denied
-        from . import backup as backup_mod
+        from ... import backup as backup_mod
         try:
             blob, manifest = backup_mod.create_backup()
         except backup_mod.BackupError as exc:
@@ -175,7 +176,7 @@ def build(app, ctx):
         denied = _owner_only()
         if denied:
             return denied
-        from . import backup as backup_mod
+        from ... import backup as backup_mod
         upload = request.files.get("file")
         if not upload or not upload.filename:
             flash("请选择备份文件。", "error")
@@ -207,7 +208,7 @@ def build(app, ctx):
         denied = _owner_only()
         if denied:
             return denied
-        from . import backup as backup_mod
+        from ... import backup as backup_mod
         backup_mod.cancel_pending_restore()
         db.audit("backup_cancel", username=session["admin"], ip=_client_ip(),
                  detail="已取消待生效的数据恢复")
@@ -235,7 +236,7 @@ def build(app, ctx):
         denied = _owner_only()
         if denied:
             return denied
-        from . import backup as backup_mod
+        from ... import backup as backup_mod
         blob, err = _read_uploaded_backup()
         if err:
             flash(err, "error")
@@ -261,7 +262,7 @@ def build(app, ctx):
         denied = _owner_only()
         if denied:
             return denied
-        from . import backup as backup_mod
+        from ... import backup as backup_mod
         blob, err = _read_uploaded_backup()
         if err:
             flash(err, "error")

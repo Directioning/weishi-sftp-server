@@ -16,7 +16,8 @@ from .. import helpers as _helpers
 
 def build(app, ctx):
     globals().update(ctx)
-    globals().update(vars(_helpers))
+    # 2.0.6：只摊平名字，不覆盖 __name__ / __package__ 等模块元信息
+    globals().update({k: v for k, v in vars(_helpers).items() if not k.startswith('__')})
 
     @_route(app, "/groups")
     @login_required

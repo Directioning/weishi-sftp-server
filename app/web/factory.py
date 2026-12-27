@@ -50,7 +50,7 @@ PAGE_SIZE = 40
 log = logging.getLogger(__name__)
 # 1.9.0 数据恢复上传上限（备份含数据库，需比普通导入宽）
 RESTORE_MAX_BYTES = 128 * 1024 * 1024
-PUBLIC_ENDPOINTS = {"login", "healthz", "static"}
+PUBLIC_ENDPOINTS = {"login", "healthz", "metrics_endpoint", "static"}
 # 只读审计员仍允许的写操作：仅限本人账号的自助操作
 AUDITOR_SELF_ENDPOINTS = {"login", "logout", "change_password",
                           "account_profile", "account_totp"}
@@ -502,8 +502,10 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         log.exception("未处理异常 %s %s: %r", request.method, request.path, e)
         return render_template("error.html", code=500, message="服务器内部错误，请查看日志。"), 500
     # ---- 路由注册（1.9.18 拆分，见 app/web/routes/）
-    _ctx = dict(globals())
-    _ctx.update(locals())
+    # 2.0.6：不要把 __name__ / __package__ 等 dunder 注入路由模块，
+    # 否则模块身份被改写，模块内的相对导入会报「超出顶层包」。
+    _ctx = {k: v for k, v in globals().items() if not k.startswith("__")}
+    _ctx.update({k: v for k, v in locals().items() if not k.startswith("__")})
     helpers.bind(_ctx)
     for _mod in routes.MODULES:
         _mod.build(app, _ctx)

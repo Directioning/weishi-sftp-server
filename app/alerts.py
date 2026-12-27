@@ -1,4 +1,12 @@
-"""安全告警出口：Webhook 与 SMTP 邮件，异步发送并做频率抑制。"""
+"""安全告警出口：Webhook 与 SMTP 邮件，异步发送、分级、合并、静默与投递留痕。
+
+2.0.6（对应第三方 v2.0 复核意见「告警只有发出去，没有分级与抑制」）：
+  * 告警分级 P1 / P2 / P3，可按最低等级过滤；
+  * 同源重复告警在合并窗口内只发一条，并累计次数；
+  * 全站静默 N 分钟（维护窗口用），静默期间只计数不发送；
+  * 条件恢复时发一条「已恢复」通知，带上持续时长与累计次数；
+  * 每条告警的投递结果写 `data/alert_trace.jsonl`，全部通道失败写 `alert_dead_letter.jsonl`。
+"""
 from __future__ import annotations
 
 import hashlib
@@ -12,6 +20,8 @@ import threading
 import time
 from email.message import EmailMessage
 
+from .config import DATA_DIR
+
 log = logging.getLogger("alerts")
 
 ALERT_EVENTS = {
@@ -21,18 +31,46 @@ ALERT_EVENTS = {
     "permanent_ban": "加入永久封禁池",
     "firewall_check": "防火墙封禁校验失败",
     "login_denied_summary": "高频重复认证拒绝",
+    "service_down": "服务停止或启动失败",
+    "disk_low": "磁盘剩余空间不足",
+    "auto_backup_fail": "自动备份失败",
+    "audit_unhealthy": "审计未落账告警",
 }
+
+# 2.0.6：告警分级。P1 需要立刻处理，P2 当天处理，P3 记录观察。
+SEVERITY = {
+    "account_lock": "P1",
+    "bulk_alert": "P1",
+    "firewall_check": "P1",
+    "service_down": "P1",
+    "ip_ban": "P2",
+    "disk_low": "P2",
+    "auto_backup_fail": "P2",
+    "audit_unhealthy": "P2",
+    "permanent_ban": "P3",
+    "login_denied_summary": "P3",
+}
+LEVEL_ORDER = {"P1": 1, "P2": 2, "P3": 3}
+LEVEL_TEXT = {"P1": "P1 紧急", "P2": "P2 重要", "P3": "P3 提示"}
 
 # 1.9.10（审查意见 #17）：队列必须有上限，出口故障时宁可丢最旧的告警也不无限吃内存
 ALERT_QUEUE_MAX = 200
 ALERT_RETRY = 2
+TRACE_NAME = "alert_trace.jsonl"
+DEAD_NAME = "alert_dead_letter.jsonl"
+TRACE_KEEP = 1000
+
 _queue: "queue.Queue[dict | None]" = queue.Queue(maxsize=ALERT_QUEUE_MAX)
 _thread: threading.Thread | None = None
 _thread_lock = threading.Lock()
 _rate_lock = threading.Lock()
 _stat_lock = threading.Lock()
 _last_sent: dict[str, float] = {}
+_active: dict[str, dict] = {}
+_silence_until = 0.0
+_silence_reason = ""
 _stats = {"sent": 0, "failed": 0, "dropped": 0, "merged": 0, "retried": 0,
+          "filtered": 0, "silenced": 0, "recovered": 0, "skipped": 0,
           "last_error": "", "last_error_at": 0.0}
 
 
@@ -41,25 +79,190 @@ def _bump(name: str, delta: int = 1) -> None:
         _stats[name] = _stats.get(name, 0) + delta
 
 
+def level_of(event: str) -> str:
+    return SEVERITY.get(event, "P3")
+
+
 def health() -> dict:
-    """告警出口状态：队列深度、已发/失败/丢弃/合并次数与最近错误。"""
+    """告警出口状态：队列深度、各级计数、静默窗口与当前未恢复的告警。"""
     with _stat_lock:
         snapshot = dict(_stats)
+        active = []
+        for value in _active.values():
+            item = dict(value)
+            item["first_text"] = time.strftime("%Y-%m-%d %H:%M:%S",
+                                               time.localtime(item.get("first_ts") or time.time()))
+            active.append(item)
+        until = _silence_until
+        reason = _silence_reason
     snapshot["queue_depth"] = _queue.qsize()
     snapshot["queue_max"] = ALERT_QUEUE_MAX
-    snapshot["healthy"] = snapshot["dropped"] == 0
+    snapshot["silenced_until"] = until
+    snapshot["silenced_text"] = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until))
+                                if until > time.time() else "")
+    snapshot["silence_reason"] = reason
+    snapshot["active"] = sorted(active, key=lambda item: LEVEL_ORDER.get(item.get("level"), 9))
+    snapshot["active_count"] = len(active)
+    snapshot["p1_active"] = len([a for a in active if a.get("level") == "P1"])
+    snapshot["healthy"] = snapshot["dropped"] == 0 and snapshot["p1_active"] == 0
     return snapshot
 
 
 def reset_for_tests() -> None:
+    global _silence_until, _silence_reason
     with _stat_lock:
-        for key in ("sent", "failed", "dropped", "merged", "retried"):
+        for key in ("sent", "failed", "dropped", "merged", "retried", "filtered",
+                    "silenced", "recovered", "skipped"):
             _stats[key] = 0
         _stats["last_error"] = ""
         _stats["last_error_at"] = 0.0
+        _active.clear()
+        _silence_until = 0.0
+        _silence_reason = ""
     with _rate_lock:
         _last_sent.clear()
 
+
+# ---------------------------------------------------------------- 静默与恢复
+
+def silence(minutes: int, reason: str = "") -> float:
+    """全站静默 N 分钟（0 表示立即恢复发送）；返回静默截止时间戳。"""
+    global _silence_until, _silence_reason
+    minutes = max(0, int(minutes))
+    until = time.time() + minutes * 60 if minutes else 0.0
+    with _stat_lock:
+        _silence_until = until
+        _silence_reason = (reason or "")[:100] if minutes else ""
+    if minutes:
+        log.warning("告警出口已静默 %s 分钟（原因：%s）", minutes, reason or "-")
+    else:
+        log.warning("告警出口静默已解除")
+    return until
+
+
+def silenced_until() -> float:
+    with _stat_lock:
+        return _silence_until
+
+
+def is_silenced(now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    with _stat_lock:
+        return _silence_until > now
+
+
+def active_alerts() -> list[dict]:
+    with _stat_lock:
+        return [dict(value) for value in _active.values()]
+
+
+def resolve_event(event: str, username: str = "", ip: str = "", detail: str = "") -> bool:
+    """条件恢复时调用：把对应告警标记为已恢复，并发一条恢复通知。
+
+    返回 True 表示确实有一条活动告警被恢复。
+    """
+    key = f"{event}:{ip}:{(detail or '')[:40]}"
+    with _stat_lock:
+        item = _active.pop(key, None)
+    if not item:
+        return False
+    now = time.time()
+    _bump("recovered")
+    _ensure_thread()
+    try:
+        _queue.put_nowait({
+            "event": event, "username": username or item.get("username") or "",
+            "ip": ip, "detail": detail, "success": True,
+            "level": item.get("level") or level_of(event),
+            "recovery": True, "count": item.get("count") or 1,
+            "duration": max(0, int(now - (item.get("first_ts") or now))),
+            "ts": now,
+        })
+    except queue.Full:
+        _bump("dropped")
+    return True
+
+
+# ---------------------------------------------------------------- 投递留痕
+
+def _trace_path():
+    return DATA_DIR / TRACE_NAME
+
+
+def _dead_path():
+    return DATA_DIR / DEAD_NAME
+
+
+def _append_jsonl(path, entry: dict) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError:
+        log.debug("alerts 写投递留痕失败 path=%s", path, exc_info=True)
+
+
+def trace(limit: int = 50) -> list[dict]:
+    """最近的告警投递记录（最新的在前）。"""
+    path = _trace_path()
+    if not path.exists():
+        return []
+    limit = max(1, min(int(limit), 500))
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()[-limit:]
+    except OSError:
+        return []
+    items = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            items.append(json.loads(line))
+        except ValueError:
+            log.debug("告警留痕有一行无法解析，已跳过：%s", line[:80])
+    items.reverse()
+    return items
+
+
+def dead_letters(limit: int = 20) -> list[dict]:
+    """投递彻底失败的告警（可人工重发）。"""
+    path = _dead_path()
+    if not path.exists():
+        return []
+    limit = max(1, min(int(limit), 200))
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()[-limit:]
+    except OSError:
+        return []
+    items = []
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            items.append(json.loads(line))
+        except ValueError:
+            log.debug("告警留痕有一行无法解析，已跳过：%s", line[:80])
+    items.reverse()
+    return items
+
+
+def _trim_trace() -> None:
+    path = _trace_path()
+    try:
+        if path.stat().st_size > 512 * 1024:
+            with open(path, "r", encoding="utf-8", errors="replace") as fh:
+                lines = fh.readlines()[-TRACE_KEEP:]
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.writelines(lines)
+    except OSError:
+        log.debug("alerts 修剪投递留痕失败", exc_info=True)
+
+
+# ---------------------------------------------------------------- 发送
 
 def _ensure_thread() -> None:
     global _thread
@@ -71,29 +274,59 @@ def _ensure_thread() -> None:
             _thread.start()
 
 
+def _min_level() -> str:
+    try:
+        from . import database as db
+        value = (db.get_setting("alert_min_severity") or "P3").strip().upper()
+    except Exception:  # noqa: BLE001
+        return "P3"
+    return value if value in LEVEL_ORDER else "P3"
+
+
 def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
-                 success: bool = True) -> None:
+                 success: bool = True, level: str | None = None) -> None:
     if event not in ALERT_EVENTS:
         return
     if event == "firewall_check" and success:
         return
+    level = (level or level_of(event)).upper()
+    if level not in LEVEL_ORDER:
+        level = level_of(event)
+    if LEVEL_ORDER[level] > LEVEL_ORDER[_min_level()]:
+        _bump("filtered")
+        return
+    if is_silenced():
+        _bump("silenced")
+        return
+    key = f"{event}:{ip}:{(detail or '')[:40]}"
+    now = time.time()
     try:
         from . import database as db
         interval = max(30, db.get_int_setting("alert_min_interval", 300))
-        key = f"{event}:{ip}:{detail[:40]}"
-        now = time.time()
-        with _rate_lock:
-            if now - _last_sent.get(key, 0) < interval:
-                # 同源重复告警合并计数，不再堆进队列
-                _bump("merged")
-                return
-            _last_sent[key] = now
-    except Exception:
-        log.debug("alerts.py:91 except Exception:", exc_info=True)
+    except Exception:  # noqa: BLE001
+        interval = 300
+    with _rate_lock:
+        last = _last_sent.get(key, 0.0)
+        if now - last < interval:
+            # 同源重复告警合并计数，不再堆进队列
+            _bump("merged")
+            with _stat_lock:
+                item = _active.get(key)
+                if item:
+                    item["count"] = int(item.get("count") or 1) + 1
+                    item["last_ts"] = now
+            return
+        _last_sent[key] = now
+    with _stat_lock:
+        _active[key] = {
+            "key": key, "event": event, "level": level, "username": username, "ip": ip,
+            "detail": (detail or "")[:200], "count": 1, "first_ts": now, "last_ts": now,
+        }
     _ensure_thread()
     try:
         _queue.put_nowait({"event": event, "username": username, "ip": ip, "detail": detail,
-                           "success": success, "ts": time.time()})
+                           "success": success, "level": level, "key": key, "count": 1,
+                           "ts": now})
     except queue.Full:
         _bump("dropped")
         with _stat_lock:
@@ -103,30 +336,59 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
                       ALERT_QUEUE_MAX, dropped)
 
 
+def _handle(item: dict) -> None:
+    """处理一条告警：重试发送 → 成功记轨迹，彻底失败记死信（单测也走这里）。"""
+    last_exc: Exception | None = None
+    result: dict = {}
+    for attempt in range(ALERT_RETRY + 1):
+        try:
+            result = _send_all(item)
+            if result.get("failed"):
+                raise RuntimeError("；".join(result["failed"])[:200])
+            last_exc = None
+            break
+        except Exception as exc:  # noqa: BLE001 - 发送失败要重试并留痕
+            last_exc = exc
+            if attempt < ALERT_RETRY:
+                _bump("retried")
+                time.sleep(min(15, 5 * (attempt + 1)))
+    entry = {
+        "ts": time.time(),
+        "ts_text": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "event": item.get("event"), "level": item.get("level") or level_of(item["event"]),
+        "ip": item.get("ip") or "", "username": item.get("username") or "",
+        "detail": (item.get("detail") or "")[:200],
+        "recovery": bool(item.get("recovery")),
+        "channels": result.get("channels") or {},
+        "attempts": ALERT_RETRY + 1 if last_exc else 1,
+    }
+    if last_exc is not None:
+        _bump("failed")
+        with _stat_lock:
+            _stats["last_error"] = str(last_exc)[:200]
+            _stats["last_error_at"] = time.time()
+        entry["ok"] = False
+        entry["error"] = str(last_exc)[:200]
+        _append_jsonl(_dead_path(), entry)
+        log.exception("发送安全告警失败（已重试 %s 次）", ALERT_RETRY)
+    elif result.get("skipped"):
+        _bump("skipped")
+        entry["ok"] = False
+        entry["error"] = "未配置 Webhook 或邮件通道"
+    else:
+        _bump("sent")
+        entry["ok"] = True
+    _append_jsonl(_trace_path(), entry)
+    _trim_trace()
+
+
 def _worker() -> None:
     while True:
         item = _queue.get()
         try:
             if item is None:
                 return
-            last_exc: Exception | None = None
-            for attempt in range(ALERT_RETRY + 1):
-                try:
-                    _send_all(item)
-                    _bump("sent")
-                    last_exc = None
-                    break
-                except Exception as exc:  # noqa: BLE001 - 发送失败要重试并留痕
-                    last_exc = exc
-                    if attempt < ALERT_RETRY:
-                        _bump("retried")
-                        time.sleep(min(15, 5 * (attempt + 1)))
-            if last_exc is not None:
-                _bump("failed")
-                with _stat_lock:
-                    _stats["last_error"] = str(last_exc)[:200]
-                    _stats["last_error_at"] = time.time()
-                log.exception("发送安全告警失败（已重试 %s 次）", ALERT_RETRY)
+            _handle(item)
         finally:
             _queue.task_done()
 
@@ -134,28 +396,44 @@ def _worker() -> None:
 def _text(item: dict) -> str:
     title = ALERT_EVENTS.get(item["event"], item["event"])
     ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(item["ts"]))
-    return (f"[唯识科技SFTP] {title}\n"
+    level = LEVEL_TEXT.get(item.get("level") or level_of(item["event"]), "P3 提示")
+    if item.get("recovery"):
+        head = f"[唯识科技SFTP][{level}] {title}（已恢复）"
+        extra = (f"持续：{item.get('duration') or 0} 秒\n"
+                 f"期间合并次数：{item.get('count') or 1}\n")
+    else:
+        head = f"[唯识科技SFTP][{level}] {title}"
+        extra = f"累计次数：{item.get('count') or 1}\n"
+    return (f"{head}\n"
             f"时间：{ts}\n主机：{socket.gethostname()}\n"
             f"账号：{item.get('username') or '-'}\n来源 IP：{item.get('ip') or '-'}\n"
+            f"{extra}"
             f"详情：{item.get('detail') or '-'}")
 
 
-def _send_all(item: dict) -> None:
+def _send_all(item: dict) -> dict:
+    """发往所有已配置通道，返回 {"channels": {...}, "failed": [...], "skipped": bool}。"""
     try:
         from . import database as db
         cfg = db.get_settings()
-    except Exception:
-        return
+    except Exception:  # noqa: BLE001
+        return {"channels": {}, "failed": ["读取配置失败"], "skipped": False}
     text = _text(item)
     payload = {
         "event": item["event"], "title": ALERT_EVENTS.get(item["event"], item["event"]),
+        "level": item.get("level") or level_of(item["event"]),
+        "recovery": bool(item.get("recovery")), "count": item.get("count") or 1,
         "host": socket.gethostname(), "ts": int(item["ts"]),
         "username": item.get("username") or "", "ip": item.get("ip") or "",
         "detail": item.get("detail") or "",
     }
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    channels: dict[str, str] = {}
+    failed: list[str] = []
+    configured = 0
     url = (cfg.get("alert_webhook_url") or "").strip()
     if url:
+        configured += 1
         try:
             from urllib.request import Request, urlopen
             headers = {"Content-Type": "application/json; charset=utf-8",
@@ -167,16 +445,23 @@ def _send_all(item: dict) -> None:
             req = Request(url, data=body, headers=headers, method="POST")
             with urlopen(req, timeout=8) as resp:
                 resp.read(4096)
+            channels["webhook"] = "ok"
             log.info("Webhook 告警已发送 event=%s", item["event"])
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            channels["webhook"] = "error: %s" % str(exc)[:120]
+            failed.append("webhook：%s" % str(exc)[:120])
             log.warning("Webhook 告警发送失败：%s", exc)
 
     host = (cfg.get("alert_smtp_host") or "").strip()
     to_addr = (cfg.get("alert_smtp_to") or "").strip()
     if host and to_addr:
+        configured += 1
         try:
             msg = EmailMessage()
-            msg["Subject"] = f"[唯识科技SFTP] {ALERT_EVENTS.get(item['event'], item['event'])}"
+            msg["Subject"] = "[唯识科技SFTP]%s %s" % (
+                "[%s]" % LEVEL_TEXT.get(item.get("level") or level_of(item["event"]), ""),
+                ALERT_EVENTS.get(item['event'], item['event'])
+                + ("（已恢复）" if item.get("recovery") else ""))
             msg["From"] = (cfg.get("alert_smtp_user") or "weishi@localhost").strip()
             msg["To"] = to_addr
             msg.set_content(text)
@@ -194,24 +479,31 @@ def _send_all(item: dict) -> None:
                 server.login(user, pwd)
             server.send_message(msg)
             server.quit()
+            channels["smtp"] = "ok"
             log.info("邮件告警已发送 event=%s", item["event"])
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
+            channels["smtp"] = "error: %s" % str(exc)[:120]
+            failed.append("smtp：%s" % str(exc)[:120])
             log.warning("邮件告警发送失败：%s", exc)
+    return {"channels": channels, "failed": failed, "skipped": configured == 0}
 
 
 def test_alert() -> tuple[bool, str]:
     try:
         from . import database as db
         cfg = db.get_settings()
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return False, str(exc)
     if not (cfg.get("alert_webhook_url") or "").strip() and not (
             (cfg.get("alert_smtp_host") or "").strip() and (cfg.get("alert_smtp_to") or "").strip()):
         return False, "尚未配置 Webhook 或邮件收件人"
     item = {"event": "bulk_alert", "username": "test", "ip": "127.0.0.1",
-            "detail": "管理台测试告警", "success": False, "ts": time.time()}
+            "detail": "管理台测试告警", "success": False, "level": "P1",
+            "count": 1, "ts": time.time()}
     try:
-        _send_all(item)
-        return True, "测试告警已提交发送"
-    except Exception as exc:
+        result = _send_all(item)
+    except Exception as exc:  # noqa: BLE001
         return False, str(exc)
+    if result.get("failed"):
+        return False, "；".join(result["failed"])
+    return True, "测试告警已提交发送"
