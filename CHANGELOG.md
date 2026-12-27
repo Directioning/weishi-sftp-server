@@ -1,5 +1,26 @@
 # 更新日志
 
+## 2.0.17（2026-12-27）
+
+**发版自检：四件事一条命令跑完**
+
+发版最容易出的不是代码问题，是流程问题：版本号只改了三处、说明书写好了却忘了放进
+`docs/`、测试只跑了 3.8 没跑 3.12、dist 里还躺着上一版安装包。这些过去靠人肉核对，
+现在有了 `app/releasekit.py` 与 `tools/release_preflight.py`。
+
+- **版本一致性**：`app/config.py`、`installer.iss`、`version_info.txt`（filevers）、README 四处一次核完，
+  README 的徽章 / 安装步骤 / 说明书链接任一写成旧版本都会点名指出；
+- **文档齐备性**：README / CHANGELOG / ROADMAP / LICENSE / `docs/COMPATIBILITY.md` 在不在，
+  CHANGELOG 与 ROADMAP 有没有本版本段落，本版本说明书 HTML + PDF + `manual-<版本>.pdf` 是否齐全且非空；
+- **回归汇总**：解析 `run_tests.py` 的「脚本 N 个，合计 M 项，失败脚本 K 个」，
+  可一次校验多份日志（双运行时），失败脚本数不为 0 或脚本数不足都算不通过；
+- **资产清单**：`dist/` 里 exe 与安装包的体积、SHA-256 一次算好，缺件或 0 字节直接拦下；
+- **一条命令**：`python tools/release_preflight.py --dist dist --logs .ci_data\a.log .ci_data\b.log`，
+  任一不通过退出码 1，可直接接在发版脚本或 CI 后面；报告文本可直接贴进发版记录；
+- **测试**：新增 `tests/test_2017_release.py`（48 项），用临时目录造假仓库覆盖四处不一致、
+  文档缺件、汇总行解析、失败清单、资产缺失与 0 字节、preflight 汇总与报告渲染，
+  并顺带检查真实仓库的版本一致性与文档齐备；全量 53 个脚本 / 2866 项，3.8.10 与 3.12.10 双运行时全绿。
+
 ## 2.0.16（2026-11-24 之后的 2026-12-27 版本批次）
 
 **存储与保留策略：到期进回收站、空间分档预警、先预演再动手**
