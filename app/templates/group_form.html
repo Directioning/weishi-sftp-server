@@ -60,6 +60,20 @@
           </div>
           <div class="hint">完全控制 = 读 + 写 + 删，并允许重命名。组内账号可单独改为自定义权限。</div>
         </div>
+        <div class="field">
+          <label for="upload_allow_exts">允许上传的扩展名（白名单）</label>
+          <input id="upload_allow_exts" name="upload_allow_exts" type="text" maxlength="512"
+                 value="{{ group.upload_allow_exts if group and group.upload_allow_exts is defined else '' }}"
+                 placeholder="例如：xlsx,xls,docx,pdf">
+          <div class="hint">留空 = 不限。填了就只允许这些类型，用逗号分隔；无扩展名文件写 <code>(none)</code>。</div>
+        </div>
+        <div class="field">
+          <label for="upload_deny_exts">禁止上传的扩展名（黑名单）</label>
+          <input id="upload_deny_exts" name="upload_deny_exts" type="text" maxlength="512"
+                 value="{{ group.upload_deny_exts if group and group.upload_deny_exts is defined else '' }}"
+                 placeholder="例如：exe,bat,ps1">
+          <div class="hint">优先级高于白名单。两道名单都留空时不做任何限制（与升级前一致）。</div>
+        </div>
         <div class="field" style="grid-column:1/-1">
           <label for="description">说明</label>
           <textarea id="description" name="description" maxlength="200"
@@ -73,6 +87,38 @@
     </form>
   </div>
 </section>
+
+{% if group and group.id %}
+<section class="card" id="group-migrate" style="margin-top:18px">
+  <div class="card-head">
+    <h2>迁移存储目录（1.9.16）</h2>
+    <span class="badge badge-full">当前：{{ group.root_dir }}</span>
+  </div>
+  <div class="hint" style="margin-bottom:10px">
+    换盘、换服务器盘符时用这里搬：程序先复制到目标目录，再逐文件核对文件数、总字节、大小与修改时间，
+    全部一致才把账号组切到新目录；任何一项对不上就删掉目标侧的副本并回滚，账号组仍指向原目录。
+    迁移期间该组账号的上传/写入会被拒绝（读取与下载不受影响），原目录内容不会被删除。
+  </div>
+  <form method="post" action="{{ url_for('group_migrate', group_id=group.id) }}"
+        data-confirm="开始迁移？期间该组账号无法上传，完成后请人工确认新目录内容再清理旧目录。">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <div class="form-grid">
+      <div class="field">
+        <label for="migrate_target">目标目录（服务器本地绝对路径）</label>
+        <div class="input-with-action">
+          <input id="migrate_target" name="migrate_target" type="text" maxlength="260"
+                 placeholder="例如：E:\SFTP\财务共享">
+          <a class="btn" data-pick-folder href="{{ url_for('browse', pick='1') }}" target="_blank">浏览…</a>
+        </div>
+        <div class="hint">必须是独立目录，不能与当前目录互为父子；目标盘空间不足会直接拒绝。</div>
+      </div>
+    </div>
+    <div class="form-actions">
+      <button class="btn btn-primary" type="submit">开始迁移并校验</button>
+    </div>
+  </form>
+</section>
+{% endif %}
 
 <div class="folder-picker" id="folderPicker" hidden>
   <div class="folder-dialog" role="dialog" aria-modal="true" aria-labelledby="folderPickerTitle">

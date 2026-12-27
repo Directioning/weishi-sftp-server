@@ -35,6 +35,19 @@ def begin(username: str, protocol: str, vpath: str, local_path: str) -> int:
         return 0
 
 
+def has_unfinished(local_path: str) -> bool:
+    """1.9.16（#39）：这个真实路径上是否还挂着一条未完成上传（断线续传判定用）。"""
+    path = (local_path or "").strip()
+    if not path:
+        return False
+    try:
+        found = db.pending_find_path(path)
+    except Exception:  # noqa: BLE001
+        log.debug("查询未完成上传失败 path=%s", path, exc_info=True)
+        return False
+    return bool(found)
+
+
 def progress(pending_id: int, bytes_done: int) -> None:
     try:
         db.pending_progress(pending_id, bytes_done)

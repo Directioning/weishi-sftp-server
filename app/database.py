@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS groups (
     permissions   INTEGER NOT NULL DEFAULT 7,
     quota_mb      INTEGER NOT NULL DEFAULT 0,
     description   TEXT NOT NULL DEFAULT '',
+    max_sessions  INTEGER NOT NULL DEFAULT 0,
+    -- 1.9.16（#37）：按账号组限制上传扩展名；空串表示不限
+    upload_allow_exts TEXT NOT NULL DEFAULT '',
+    upload_deny_exts  TEXT NOT NULL DEFAULT '',
     created_at    TEXT NOT NULL
 );
 
@@ -298,6 +302,10 @@ def init_db() -> dict[str, Any]:
                       con.execute("PRAGMA table_info(groups)").fetchall()]
         if "max_sessions" not in group_cols:
             con.execute("ALTER TABLE groups ADD COLUMN max_sessions INTEGER NOT NULL DEFAULT 0")
+        # 1.9.16（#37）：账号组上传扩展名白/黑名单，老库补列后默认空（不限）
+        for col in ("upload_allow_exts", "upload_deny_exts"):
+            if col not in group_cols:
+                con.execute(f"ALTER TABLE groups ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
         # 1.6.9 审计哈希链
         audit_cols = [row["name"] for row in
                       con.execute("PRAGMA table_info(audit_logs)").fetchall()]
@@ -444,19 +452,23 @@ def get_group_by_name(name: str) -> dict[str, Any] | None:
 
 
 def create_group(name: str, root_dir: str, permissions: int, quota_mb: int, description: str,
-                 max_sessions: int = 0) -> int:
+                 max_sessions: int = 0, upload_allow_exts: str = "",
+                 upload_deny_exts: str = "") -> int:
     with connect() as con:
         cur = con.execute(
             "INSERT INTO groups(name, root_dir, permissions, quota_mb, description, "
-            "max_sessions, created_at) VALUES(?,?,?,?,?,?,?)",
+            "max_sessions, upload_allow_exts, upload_deny_exts, created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?)",
             (name, root_dir, permissions, quota_mb, description,
-             max(0, int(max_sessions or 0)), now_str()),
+             max(0, int(max_sessions or 0)), str(upload_allow_exts or "")[:512],
+             str(upload_deny_exts or "")[:512], now_str()),
         )
         return int(cur.lastrowid)
 
 
 def update_group(group_id: int, **fields: Any) -> None:
-    allowed = {"name", "root_dir", "permissions", "quota_mb", "description", "max_sessions"}
+    allowed = {"name", "root_dir", "permissions", "quota_mb", "description", "max_sessions",
+               "upload_allow_exts", "upload_deny_exts"}
     data = {k: v for k, v in fields.items() if k in allowed}
     if not data:
         return
@@ -1851,6 +1863,18 @@ def pending_mark_running_broken() -> int:
             return int(cur.rowcount or 0)
     except sqlite3.Error:
         return 0
+
+
+def pending_find_path(local_path: str) -> dict[str, Any] | None:
+    """1.9.16（#39）：按真实路径查最近一条未完成上传（进行中或已中断）。"""
+    path = (local_path or "").strip()
+    if not path:
+        return None
+    with connect() as con:
+        row = con.execute(
+            "SELECT * FROM pending_uploads WHERE local_path=? AND state IN ('running','broken') "
+            "ORDER BY id DESC LIMIT 1", (path,)).fetchone()
+    return dict(row) if row else None
 
 
 def pending_list(state: str = "broken", limit: int = 200) -> list[dict[str, Any]]:

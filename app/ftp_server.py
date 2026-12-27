@@ -25,7 +25,8 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import accounts, diskguard, geo, limits, mounts, netlog, pending, policy, protection, storage, transfers
+from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, netlog, pending,
+               policy, protection, storage, transfers)
 from .config import DATA_DIR
 from .security import (
     PERM_DELETE, PERM_READ, PERM_WRITE, effective_perms, has_perm, ip_allowed, perm_text,
@@ -350,7 +351,11 @@ class _VirtualFS(AbstractedFS):
         writing = any(flag in mode for flag in ("w", "a", "+"))
         if writing:
             self._need(PERM_WRITE, vpath, "写入")
-            if "w" in mode and os.path.exists(filename):
+            resume = ("a" in mode or ("+" in mode and "w" not in mode))
+            if resume and os.path.exists(filename) and pending.has_unfinished(filename):
+                # 1.9.16（#39）：APPE / REST 续传的半截文件不做版本快照
+                log.info("FTP 续传跳过版本快照 path=%s user=%s", vpath, self.ctx.get("username"))
+            elif "w" in mode and os.path.exists(filename):
                 if int(self.ctx.get("deny_overwrite") or 0):
                     _audit("deny", self.ctx, vpath, "账号禁止覆盖已有文件", ok=False)
                     raise FilesystemError("该账号禁止覆盖已有文件")
@@ -359,6 +364,14 @@ class _VirtualFS(AbstractedFS):
                 except protection.VersionBackupError as exc:
                     # 1.9.4 严格模式：旧版本没能备份下来，就不允许覆盖
                     raise FilesystemError(str(exc))
+            if migrate.is_busy(int(self.ctx.get("group_id") or 0)):
+                # 1.9.16（#40）：迁移期间拒绝写入
+                _audit("deny", self.ctx, vpath, "账号组存储目录正在迁移", ok=False)
+                raise FilesystemError("账号组存储目录正在迁移，请稍后重试")
+            ok_ext, why_ext = exts.check_in_ctx(self.ctx, filename)
+            if not ok_ext:
+                _audit("deny", self.ctx, vpath, why_ext, ok=False)
+                raise FilesystemError(why_ext)
             if self._quota_full():
                 raise FilesystemError("账号组存储配额已满")
             # 1.9.6：磁盘剩余空间低于保护阈值时拒绝写入
@@ -702,6 +715,9 @@ class _Authorizer:
             "download_kbps": int(user.get("download_kbps") or 0),
             # 1.9.15（审查意见 #33）：账号的额外授权目录，挂在 /<挂载名>
             "mounts": mounts.as_mounts(mounts.list_for_user(int(user.get("id") or 0))),
+            # 1.9.16（#37）：账号组的上传扩展名白 / 黑名单（空串=不限）
+            "ext_allow": str(group.get("upload_allow_exts") or ""),
+            "ext_deny": str(group.get("upload_deny_exts") or ""),
         }
         app.guard.record_success(ip, username)
         return True

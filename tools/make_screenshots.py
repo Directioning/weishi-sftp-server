@@ -61,6 +61,8 @@ db.save_perm_template("仅上传归档", perm_mode="custom", permissions=1,
                       max_sessions=1, upload_kbps=2048, download_kbps=0,
                       note="服务端归档：只开 SFTP，上行限 1 MB/s，不允许覆盖同名文件")
 
+# 1.9.16：演示账号组的上传扩展名名单（截图与说明书用）
+db.update_group(g1, upload_allow_exts="xlsx,xls,docx,pdf", upload_deny_exts="exe,bat,ps1")
 # 1.9.15：演示「一个账号访问多个目录」（纯演示目录，路径最终会替换成产品默认安装路径）
 root_extra = TMP / "SFTP" / "工程图纸"
 root_extra.mkdir(parents=True, exist_ok=True)
@@ -277,7 +279,8 @@ for path, name in [("/", "dashboard"), ("/settings?check_ip=115.192.221.62", "se
                    ("/logs", "logs"), ("/users", "users"), ("/templates", "templates"),
                    ("/backup", "backup"), ("/admins", "admins"), ("/traffic", "traffic"),
                    ("/health", "health"), ("/pending", "pending"),
-                   ("/diagnostics", "diagnostics"), ("/users/1/edit", "user-edit")]:
+                   ("/diagnostics", "diagnostics"), ("/users/1/edit", "user-edit"),
+                   ("/groups/1/edit", "group-edit")]:
     grab(path, name)
 
 # 1.9.14：给「未完成上传」页塞两条演示记录（一条残留文件仍在、一条已被删掉）
@@ -347,5 +350,15 @@ _only_roots = (
 (OUT / "user-mounts.html").write_text(
     _html_edit.replace("</head>", _only_roots), encoding="utf-8")
 print("saved user-mounts")
+
+# 1.9.16：只留「迁移存储目录」这张卡，供说明书与 README 做局部截图
+_html_group = (OUT / "group-edit.html").read_text(encoding="utf-8")
+_only_migrate = (
+    '<style>main .card:not(#group-migrate), main .page-head{ display: none !important; }'
+    ' body{padding:0 !important;} main{padding:0 !important;}</style></head>'
+)
+(OUT / "group-migrate.html").write_text(
+    _html_group.replace("</head>", _only_migrate), encoding="utf-8")
+print("saved group-migrate")
 
 print("临时数据目录：", TMP)

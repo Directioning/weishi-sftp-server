@@ -28,8 +28,8 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from . import database as db
 from . import firewall
 from . import alerts
-from . import (accounts, autobackup, diagnostics, diskguard, geo, health, limits,
-               mounts, pending, policy, protection, transfers)
+from . import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, limits,
+               migrate, mounts, pending, policy, protection, transfers)
 from .config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .monitor import (METRICS, build_storage_history, local_drives, volume_info)
 from .security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
@@ -859,6 +859,11 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         quota_mb = _form_int("quota_mb", 0)
         group_max_sessions = max(0, _form_int("group_max_sessions", 0))
         description = (request.form.get("description") or "").strip()
+        # 1.9.16（#37）：上传扩展名白 / 黑名单，规范化后入库
+        allow_text, deny_text = exts.split_policy(
+            request.form.get("upload_allow_exts") or "",
+            request.form.get("upload_deny_exts") or "")
+        allow_raw, deny_raw = ",".join(allow_text), ",".join(deny_text)
         perms = _form_perms()
         errors: list[str] = []
         if not name or len(name) > 40:
@@ -891,22 +896,46 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 flash(err, "error")
             group = {"id": group_id, "name": name, "root_dir": root_dir,
                      "permissions": perms, "quota_mb": quota_mb, "description": description,
-                     "max_sessions": group_max_sessions}
+                     "max_sessions": group_max_sessions,
+                     "upload_allow_exts": allow_raw, "upload_deny_exts": deny_raw}
             return render_template("group_form.html", group=group, active="groups"), 400
 
         if group_id:
             old = db.get_group(group_id)
             db.update_group(group_id, name=name, root_dir=root_dir, permissions=perms,
                             quota_mb=quota_mb, description=description,
-                            max_sessions=group_max_sessions)
+                            max_sessions=group_max_sessions,
+                            upload_allow_exts=allow_raw, upload_deny_exts=deny_raw)
             db.audit("group_update", username=session["admin"], detail=f"更新账号组 {name}")
             flash("账号组已更新。", "success")
         else:
             db.create_group(name, root_dir, perms, quota_mb, description,
-                            max_sessions=group_max_sessions)
+                            max_sessions=group_max_sessions,
+                            upload_allow_exts=allow_raw, upload_deny_exts=deny_raw)
             db.audit("group_create", username=session["admin"], detail=f"新建账号组 {name}")
             flash("账号组已创建。", "success")
         return redirect(url_for("groups"))
+
+    @app.route("/groups/<int:group_id>/migrate", methods=["POST"])
+    @login_required
+    def group_migrate(group_id):
+        """1.9.16（#40）：账号组存储目录迁移 + 结果校验。"""
+        group = db.get_group(group_id)
+        if not group:
+            flash("账号组不存在。", "error")
+            return redirect(url_for("groups"))
+        target = (request.form.get("migrate_target") or "").strip()
+        if not target:
+            flash("请填写目标目录。", "error")
+            return redirect(url_for("group_edit", group_id=group_id))
+        report = migrate.run(group_id, target, actor=session["admin"])
+        db.audit("group_migrate_request", username=session["admin"],
+                 path=str(group.get("name") or ""),
+                 detail="迁移请求 %s → %s：%s" % (group.get("root_dir"), target, report.get("message")),
+                 success=bool(report.get("ok")))
+        flash(report.get("message") or "迁移结束", "success" if report.get("ok") else "error")
+        sftp_app.invalidate_usage(str(group.get("root_dir") or ""))
+        return redirect(url_for("group_edit", group_id=group_id))
 
     @app.route("/groups/<int:group_id>/delete", methods=["POST"])
     @login_required

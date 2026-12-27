@@ -128,6 +128,9 @@ jobs:
       # 1.9.15 新增：一个账号映射多个授权目录
       - name: Multi-root mounts per account (85)
         run: python tests/test_1915_mounts.py
+      # 1.9.16 新增：上传扩展名策略 / 断线续传 / 存储目录迁移
+      - name: Upload extension policy, resume, group migration (96)
+        run: python tests/test_1916_exts_resume_migrate.py
 
   # 2.0.0 前置：同一套件在 Python 3.13 上再跑一遍，验证运行时可迁移
   compat313:
@@ -157,6 +160,7 @@ jobs:
           python tests/test_1913_health.py
           python tests/test_1914_pending_diag.py
           python tests/test_1915_mounts.py
+          python tests/test_1916_exts_resume_migrate.py
           python tests/test_197_users.py
           python tests/test_199_versions.py
           python tests/test_admin_backup.py

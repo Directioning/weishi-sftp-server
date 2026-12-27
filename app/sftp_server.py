@@ -16,7 +16,8 @@ from typing import Any
 import paramiko
 
 from . import database as db
-from . import accounts, diskguard, geo, limits, mounts, netlog, pending, policy, storage, transfers
+from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, netlog, pending,
+               policy, storage, transfers)
 from .config import HOST_KEY_PATH
 from .security import (
     PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE, AdmissionGuard, contains_traversal,
@@ -465,6 +466,14 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return self._deny(vpath, "无写入权限，上传/修改被拒绝", "写")
         if read_intent and not has_perm(self.perms, PERM_READ):
             return self._deny(vpath, "无读取权限，下载被拒绝", "读")
+        if write_intent and migrate.is_busy(int(self.ctx.get("group_id") or 0)):
+            # 1.9.16（#40）：账号组存储目录正在迁移，先拒绝写入，避免边搬边写丢文件
+            return self._deny(vpath, "账号组存储目录正在迁移，请稍后重试", "写")
+        if write_intent:
+            # 1.9.16（#37）：按账号组限制上传扩展名（白名单 / 黑名单）
+            allowed_ext, why_ext = exts.check_in_ctx(self.ctx, real)
+            if not allowed_ext:
+                return self._deny(vpath, why_ext, "写")
         if write_intent and self._quota_exceeded():
             return self._deny(vpath, "账号组空间配额已满", "写")
         if write_intent:
@@ -479,7 +488,13 @@ class SFTPInterface(paramiko.SFTPServerInterface):
         if write_intent and exists and int(self.ctx.get("deny_overwrite") or 0):
             self._note_destructive("覆盖", vpath)
             return self._deny(vpath, "账号策略禁止覆盖已有文件", "写")
-        if write_intent and exists:
+        resume = bool(write_intent and exists and (
+            (flags & os.O_APPEND) or ((flags & os.O_RDWR) and not (flags & os.O_TRUNC))))
+        if write_intent and exists and resume and pending.has_unfinished(real):
+            # 1.9.16（#39）：断线续传（APPE / 偏移写入）不复制半截文件做版本，
+            # 否则一个 10 GB 的半成品会被整份复制一次，续传反而变成磁盘与 IO 灾难。
+            log.info("续传跳过版本快照 path=%s user=%s", vpath, self.ctx.get("username"))
+        elif write_intent and exists:
             from . import protection
             try:
                 protection.version_snapshot(real, vpath, self.ctx)
@@ -790,6 +805,9 @@ class SSHServer(paramiko.ServerInterface):
             "download_kbps": int(user.get("download_kbps") or 0),
             # 1.9.15（审查意见 #33）：账号的额外授权目录，挂在 /<挂载名>
             "mounts": mounts.as_mounts(mounts.list_for_user(int(user.get("id") or 0))),
+            # 1.9.16（#37）：账号组的上传扩展名白 / 黑名单（空串=不限）
+            "ext_allow": str(group.get("upload_allow_exts") or ""),
+            "ext_deny": str(group.get("upload_deny_exts") or ""),
         }
         self.app.guard.record_success(ip, username)
         db.touch_login(username)
