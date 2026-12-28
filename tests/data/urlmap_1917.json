@@ -1,5 +1,5 @@
 {
-  "count": 123,
+  "count": 125,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -354,6 +354,20 @@
       "rule": "/help",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "endpoint": "integrity_cleanup",
+      "rule": "/integrity/cleanup",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "integrity_run",
+      "rule": "/integrity/run",
+      "methods": [
+        "POST"
       ]
     },
     {

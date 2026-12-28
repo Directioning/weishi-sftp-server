@@ -352,6 +352,16 @@ ITEMS = [
          hint="心跳每 30 秒一次，超过该时长没有任何心跳就判定卡死并拉起；"
               "建议 3 分钟，太小会在大文件传输把线程占满时误判。",
          recommend="3", effect="live"),
+
+    # ---------------- 完整性对账（2.1.2） ----------------
+    dict(key="integrity_enabled", group="完整性对账", label="启用完整性体检",
+         hint="体检内容包括数据库 quick_check、审计链逐行复核、快照/回收站/未完成上传三方对账。"
+              "关掉后「运行体检」页仍可手动跑一次，但不会自动跑、也不会发告警。",
+         recommend="勾选", effect="live"),
+    dict(key="integrity_daily", group="完整性对账", label="每天自动体检一次",
+         hint="维护线程每小时醒一次，这里控制「每个自然日只跑一次」。"
+              "体检是只读的，不会删任何文件；发现偏差默认只报告，清理要先看清单再决定。",
+         recommend="勾选", effect="live"),
 ]
 
 ITEMS_BY_KEY = {item["key"]: item for item in ITEMS}

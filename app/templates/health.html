@@ -71,6 +71,101 @@
 </section>
 {% endfor %}
 
+<section class="card" id="integrity-card">
+  <div class="card-head">
+    <h2>数据完整性对账</h2>
+    {% if integrity_info.available %}
+      <span class="badge {{ 'badge-on' if integrity_info.ok and not integrity_info.drift.total else ('badge-warn' if integrity_info.ok else 'badge-delete') }}">
+        {{ '全部正常' if integrity_info.ok and not integrity_info.drift.total else ('有偏差' if integrity_info.ok else '体检未通过') }}
+      </span>
+    {% else %}
+      <span class="badge">尚未体检</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <p class="hint" style="margin-top:0">
+      体检三件事：数据库 <span class="mono">quick_check</span>、审计链逐行复核、快照 / 回收站 / 未完成上传与磁盘三方对账。
+      全程只读：发现偏差只列清单，清理必须手动点，且孤儿文件只移入隔离目录、不直接删除。
+    </p>
+    {% if integrity_info.available %}
+    <div class="stat-grid" style="margin-bottom:12px">
+      <div class="stat">
+        <div class="label">上次体检</div>
+        <div class="value" style="font-size:16px">{{ integrity_info.at }}</div>
+        <span class="muted">{{ integrity_info.age_text }} · {{ integrity_info.trigger }} · {{ integrity_info.elapsed_ms }} ms</span>
+      </div>
+      <div class="stat">
+        <div class="label">数据库</div>
+        <div class="value">{{ '正常' if integrity_info.db.ok else '异常' }}</div>
+        <span class="muted">{{ integrity_info.db.detail or 'quick_check 通过' }}</span>
+      </div>
+      <div class="stat">
+        <div class="label">审计链</div>
+        <div class="value">{{ '完整' if integrity_info.audit.ok else '断开' }}</div>
+        <span class="muted">{{ integrity_info.audit.checked or 0 }} 行{{ (' · ' + integrity_info.audit.detail) if integrity_info.audit.detail else '' }}</span>
+      </div>
+      <div class="stat">
+        <div class="label">对账偏差</div>
+        <div class="value">{{ integrity_info.drift.total or 0 }}</div>
+        <span class="muted">快照 {{ integrity_info.drift.counts.snapshot_missing or 0 }}/{{ integrity_info.drift.counts.snapshot_orphan or 0 }}
+          · 回收站 {{ integrity_info.drift.counts.recycle_missing or 0 }}/{{ integrity_info.drift.counts.recycle_orphan or 0 }}
+          · 未完成 {{ integrity_info.drift.counts.pending_missing or 0 }}</span>
+      </div>
+    </div>
+    {% if integrity_info.drift.total %}
+    <table class="table" data-table-tools="health-3">
+      <thead><tr><th style="width:120px" scope="col">类别</th><th style="width:220px" scope="col">对象</th><th scope="col">说明</th></tr></thead>
+      <tbody>
+        {% for it in integrity_info.drift.snapshot_missing %}
+        <tr><td><span class="badge badge-delete">快照缺文件</span></td><td class="mono">{{ it.file }}</td><td class="muted">{{ it.vpath }} · {{ it.reason }}</td></tr>
+        {% endfor %}
+        {% for it in integrity_info.drift.snapshot_orphan %}
+        <tr><td><span class="badge badge-warn">快照孤儿</span></td><td class="mono">{{ it.file }}</td><td class="muted">磁盘上有、库里没有登记</td></tr>
+        {% endfor %}
+        {% for it in integrity_info.drift.recycle_missing %}
+        <tr><td><span class="badge badge-delete">回收站缺文件</span></td><td class="mono">{{ it.name }}</td><td class="muted">{{ it.reason }}</td></tr>
+        {% endfor %}
+        {% for it in integrity_info.drift.recycle_orphan %}
+        <tr><td><span class="badge badge-warn">回收站孤儿</span></td><td class="mono">{{ it.file }}</td><td class="muted">磁盘上有、库里没有登记</td></tr>
+        {% endfor %}
+        {% for it in integrity_info.drift.pending_missing %}
+        <tr><td><span class="badge badge-delete">未完成上传异常</span></td><td class="mono">{{ it.vpath }}</td><td class="muted">{{ it.reason }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="hint">清单最多每类列 200 条，超出部分只计入计数。「清理偏差」会删掉丢失文件的登记行，并把孤儿文件移入
+      <span class="mono">quarantine/integrity-&lt;时间&gt;/</span>，不会直接删除。</div>
+    {% endif %}
+    {% if integrity_info.restore_hint.name %}
+    <div class="panel-note" style="margin-top:12px">
+      数据库体检未通过。最近一份已验真的备份是
+      <b class="mono">{{ integrity_info.restore_hint.name }}</b>
+      （生成 {{ integrity_info.restore_hint.created_at }}，验真 {{ integrity_info.restore_hint.verified_at }}），
+      可到「数据备份」页用它的「恢复」按钮从备份目录直接还原。
+    </div>
+    {% endif %}
+    {% else %}
+    <div class="empty"><strong>还没有跑过完整性体检</strong>点右侧「立即体检」跑一次；启用后每天由维护线程自动跑一次。</div>
+    {% endif %}
+  </div>
+  <div class="card-foot">
+    <span class="hint">
+      自动体检：{{ '已启用' if integrity_info.enabled else '未启用' }} ·
+      每日一次：{{ '是' if integrity_info.daily else '否' }}
+      {% if not integrity_info.enabled %}（可在「系统设置 → 完整性对账」打开）{% endif %}
+    </span>
+    <form method="post" action="{{ url_for('integrity_cleanup') }}" style="display:inline"
+          data-confirm="将删除丢失文件的登记行，并把孤儿文件移入隔离目录（不直接删除）。确定继续？">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-ghost btn-sm" type="submit">清理偏差</button>
+    </form>
+    <form method="post" action="{{ url_for('integrity_run') }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn btn-primary btn-sm" type="submit">立即体检</button>
+    </form>
+  </div>
+</section>
+
 <section class="card" id="health-sessions">
   <div class="card-head">
     <h2>在线连接明细</h2>

@@ -249,7 +249,7 @@ def main():
     from app import runtime as runtime_mod
     rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
     tasks = [n for n, _ in rt._maintenance_tasks()]
-    ok("维护任务 15 项", len(tasks) == 15, len(tasks))
+    ok("维护任务 16 项", len(tasks) == 16, len(tasks))
     ok("含 retention_sweep", "retention_sweep" in tasks, tasks)
     ok("retention_sweep 在 scheduled_report 之前",
        tasks.index("retention_sweep") < tasks.index("scheduled_report"))

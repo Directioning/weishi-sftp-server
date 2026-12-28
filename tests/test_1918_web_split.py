@@ -145,7 +145,8 @@ def main():
     # 2.0.12 加 /pending/resume/reconcile；2.0.14 加 /accounts/lifecycle 与四个生命周期动作；
     # 2.1.0 加 /backup/verify、/backup/drill-local、/backup/restore-local → 121 条
     # 2.1.1 加 /degrade/clear → 122 条
-    ok("#58 路由总数与基线一致（122）", len(live) == 122 and len(expected) == 122,
+# 2.1.2 加 /integrity/run、/integrity/cleanup → 124 条
+    ok("#58 路由总数与基线一致（124）", len(live) == 124 and len(expected) == 124,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

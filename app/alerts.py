@@ -47,6 +47,10 @@ ALERT_EVENTS = {
     "backup_verify_fail": "备份验真未通过",
     # 2.1.1：连续崩溃后自动降级只读（必须人工解除）
     "degraded_mode": "系统进入只读降级",
+    # 2.1.2：数据完整性（数据库体检 / 审计链 / 三方对账）
+    "integrity_fail": "数据库完整性体检未通过",
+    "audit_chain_broken": "审计链校验断开",
+    "reconcile_drift": "数据对账发现偏差",
 }
 
 # 2.0.6：告警分级。P1 需要立刻处理，P2 当天处理，P3 记录观察。
@@ -68,6 +72,10 @@ SEVERITY = {
     "backup_verify_fail": "P1",
     # 2.1.1：只读降级意味着有人必须到机器前面看，属于最急的一档
     "degraded_mode": "P1",
+    # 2.1.2：数据库坏了、审计链断了都是 P1；对账偏差先报告，属 P2
+    "integrity_fail": "P1",
+    "audit_chain_broken": "P1",
+    "reconcile_drift": "P2",
 }
 LEVEL_ORDER = {"P1": 1, "P2": 2, "P3": 3}
 LEVEL_TEXT = {"P1": "P1 紧急", "P2": "P2 重要", "P3": "P3 提示"}

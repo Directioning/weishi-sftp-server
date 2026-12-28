@@ -419,8 +419,24 @@ class Runtime:
                     % (len(names), lifecycle.idle_days(),
                        ", ".join([u["username"] for u in names[:5]])))
 
+        def integrity_check() -> str:
+            # 2.1.2：每天一次完整体检（数据库 quick_check + 审计链复核 + 三方对账），
+            # 结论进 data/integrity.json，数据库/审计链异常发 P1，对账偏差发 P2。
+            from . import integrity as _integrity
+            result = _integrity.run_daily()
+            if result.get("skipped"):
+                return f"跳过：{result.get('reason', '')}"
+            report = result.get("report") or {}
+            drift = report.get("drift") or {}
+            if not report.get("ok"):
+                raise RuntimeError("完整性体检未通过：%s" % (report.get("db") or {}).get("detail", ""))
+            return ("体检通过：审计链 %s 行，对账偏差 %s 项，耗时 %s ms"
+                    % ((report.get("audit") or {}).get("checked", 0),
+                       drift.get("total", 0), report.get("elapsed_ms", 0)))
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("backup_verify", backup_verify),
+                ("integrity_check", integrity_check),
                 ("expire_accounts", expire_accounts),
                 ("warn_expiring", warn_expiring_accounts),
                 ("idle_watch", idle_accounts_watch),

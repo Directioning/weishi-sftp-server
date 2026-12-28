@@ -178,6 +178,9 @@ def build(app, ctx):
             # 2.1.1：看门狗与只读降级
             watchdog_enabled = "1" if request.form.get("watchdog_enabled") else "0"
             watchdog_stale_minutes = _form_int("watchdog_stale_minutes", 3)
+            # 2.1.2：完整性体检（每天一次 + 异常告警）
+            integrity_enabled = "1" if request.form.get("integrity_enabled") else "0"
+            integrity_daily = "1" if request.form.get("integrity_daily") else "0"
             upload_scan = "1" if request.form.get("upload_scan") else "0"
             upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
             brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
@@ -366,6 +369,8 @@ def build(app, ctx):
                 "backup_verify_stale_hours": str(backup_verify_stale_hours),
                 "watchdog_enabled": watchdog_enabled,
                 "watchdog_stale_minutes": str(watchdog_stale_minutes),
+                "integrity_enabled": integrity_enabled,
+                "integrity_daily": integrity_daily,
                 "upload_scan": upload_scan, "upload_scan_action": upload_action,
                 "log_connect": log_connect, "geo_mode": geo_mode,
                 "geo_log_policy": geo_log_policy,

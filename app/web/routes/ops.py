@@ -43,9 +43,48 @@ def build(app, ctx):
                                  db.get_setting("web_https", "0") == "1",
                                  group_roots=roots, runtime=runtime)
         sessions = health.session_rows(sftp_app.online_sessions() + ftp_app.online_sessions())
+        from ... import integrity as _integrity
         return render_template("health.html", report=report, sessions=sessions,
                                active="health", sftp=sftp_status, ftp=ftp_status,
+                               integrity_info=_integrity.summary(),
                                ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
+
+    @_route(app, "/integrity/run", methods=["POST"])
+    @login_required
+    def integrity_run():
+        """2.1.2：手动跑一次完整性体检（数据库 + 审计链 + 三方对账）。"""
+        from ... import integrity as _integrity
+        report = _integrity.run(trigger="manual")
+        drift = report.get("drift") or {}
+        if report.get("ok") and not drift.get("total"):
+            flash("体检通过：数据库正常、审计链完整、对账无偏差", "ok")
+        else:
+            detail = (report.get("db") or {}).get("detail") or (report.get("audit") or {}).get("detail") or ""
+            flash("体检发现问题：%s 对账偏差 %s 项%s"
+                  % ("数据库异常" if not report.get("ok") else "数据库正常",
+                     drift.get("total", 0), ("（%s）" % detail[:120]) if detail else ""), "err")
+        return redirect(url_for("health_page"))
+
+    @_route(app, "/integrity/cleanup", methods=["POST"])
+    @login_required
+    def integrity_cleanup():
+        """2.1.2：按上次报告的偏差清理。
+
+        「登记在库、磁盘没有」删登记行；「磁盘有、库里没有」移入隔离目录，不直接删。
+        """
+        denied = _owner_only()
+        if denied:
+            return denied
+        from ... import integrity as _integrity
+        result = _integrity.apply_cleanup()
+        if not result.get("ok"):
+            flash(result.get("detail") or "清理失败", "err")
+        else:
+            flash("清理完成：删除登记 %d 行，隔离文件 %d 个%s"
+                  % (result.get("removed_rows", 0), result.get("moved_files", 0),
+                     ("，隔离目录 %s" % result.get("quarantine")) if result.get("quarantine") else ""),
+                  "ok")
+        return redirect(url_for("health_page"))
 
 
     @_route(app, "/diagnostics")

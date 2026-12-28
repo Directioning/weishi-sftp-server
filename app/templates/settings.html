@@ -724,6 +724,31 @@
     </div>
   </section>
 
+  <section class="card" style="margin-top:18px">
+    <div class="card-head">
+      <h2>完整性对账</h2>
+      <span class="badge {{ 'badge-on' if s.integrity_enabled == '1' else 'badge-off' }}">{{ '已启用' if s.integrity_enabled == '1' else '未启用' }}</span>
+    </div>
+    <div class="card-body">
+      <p class="hint" style="margin-top:0">
+        体检三件事：数据库 <span class="mono">quick_check</span>、审计链逐行复核、快照 / 回收站 / 未完成上传与磁盘三方对账。
+        全程只读，不删任何文件；发现偏差只报告，清理要在「运行体检」页看清单后手动点。
+      </p>
+      <div class="field">
+        <label class="check" style="font-weight:600">
+          <input type="checkbox" name="integrity_enabled" value="1" {{ 'checked' if s.integrity_enabled == '1' }}> 启用完整性体检
+        </label>
+        <div class="hint">关掉后不再自动跑、也不发告警，但「运行体检」页仍可手动检查一次。</div>
+      </div>
+      <div class="field">
+        <label class="check" style="font-weight:600">
+          <input type="checkbox" name="integrity_daily" value="1" {{ 'checked' if s.integrity_daily == '1' }}> 每天自动体检一次
+        </label>
+        <div class="hint">维护线程每小时醒一次，这里控制「每个自然日只跑一次」，跨重启也不会重复跑。</div>
+      </div>
+    </div>
+  </section>
+
   <div class="form-actions">
     <button class="btn btn-primary" type="submit">保存设置</button>
     <a class="btn" href="{{ url_for('dashboard') }}">取消</a>
