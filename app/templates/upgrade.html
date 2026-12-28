@@ -107,7 +107,7 @@
 <section class="card">
   <div class="card-head">
     <h2>升级前快照</h2>
-    <span class="hint">设置 + 版本元信息{% if plan.frozen %} + 当前 exe{% endif %}</span>
+    <span class="hint">设置 + 数据库副本 + 版本元信息{% if plan.frozen %} + 当前 exe{% endif %}</span>
   </div>
   <div class="card-body">
     <form method="post" action="{{ url_for('upgrade_snapshot') }}" class="inline-form">
@@ -118,7 +118,7 @@
     </form>
     {% if plan.snapshots %}
     <table class="table">
-      <thead><tr><th scope="col">快照</th><th style="width:96px" scope="col">版本</th><th style="width:150px" scope="col">创建时间</th><th style="width:110px" scope="col">设置项</th><th style="width:110px" scope="col">程序文件</th><th style="width:120px" scope="col">操作</th></tr></thead>
+      <thead><tr><th scope="col">快照</th><th style="width:96px" scope="col">版本</th><th style="width:150px" scope="col">创建时间</th><th style="width:96px" scope="col">设置项</th><th style="width:100px" scope="col">数据库</th><th style="width:100px" scope="col">程序文件</th><th style="width:150px" scope="col">操作</th></tr></thead>
       <tbody>
       {% for snap in plan.snapshots %}
         <tr>
@@ -126,12 +126,14 @@
           <td>{{ snap.version }}</td>
           <td>{{ snap.created_at }}</td>
           <td>{{ snap.settings_count }}</td>
+          <td>{% if (snap.db or {}).size %}<span class="badge badge-on">{{ ((snap.db.size / 1048576) | round(1)) }} MB</span>{% else %}<span class="badge">无</span>{% endif %}</td>
           <td>{% if snap.has_exe %}<span class="badge badge-on">已保留</span>{% else %}<span class="badge">无</span>{% endif %}</td>
           <td>
-            <form method="post" action="{{ url_for('upgrade_rollback') }}" onsubmit="return confirm('按快照 {{ snap.name }} 回滚设置？账号与审计数据不受影响。');">
+            <form method="post" action="{{ url_for('upgrade_rollback') }}" onsubmit="return confirm('按快照 {{ snap.name }} 回退？勾了「连数据库」时会在下次启动前替换数据库。');">
               <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
               <input type="hidden" name="snapshot" value="{{ snap.name }}">
-              <button class="btn btn-sm btn-ghost" type="submit">回滚到此快照</button>
+              <label class="check" style="font-size:12px"><input type="checkbox" name="restore_db" value="1" {% if (snap.db or {}).size %}checked{% endif %}> 连数据库</label>
+              <button class="btn btn-sm btn-ghost" type="submit">回退到此快照</button>
             </form>
           </td>
         </tr>
@@ -147,18 +149,18 @@
 <section class="card">
   <div class="card-head">
     <h2>升级后自检</h2>
-    <span class="hint">{{ self_check.checked_at }} · 五项</span>
+    <span class="hint">{{ self_check.checked_at }} · 七项</span>
   </div>
   <div class="card-body">
     <form method="post" action="{{ url_for('upgrade_selfcheck') }}" class="inline-form">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
       <button class="btn" type="submit">立即自检</button>
-      <span class="muted">覆盖：结构版本、主机密钥、端口占用、服务状态、审计写入。</span>
+      <span class="muted">覆盖：结构版本、能登录、账号数对、主机密钥、端口占用、服务状态、审计写入。</span>
     </form>
     <table class="table">
       <thead><tr><th style="width:220px" scope="col">检查项</th><th style="width:96px" scope="col">状态</th><th style="width:260px" scope="col">结果</th><th scope="col">处理建议</th></tr></thead>
       <tbody>
-      {% for it in self_check.items %}
+      {% for it in self_check["items"] %}
         <tr>
           <td>{{ it.name }}</td>
           <td>

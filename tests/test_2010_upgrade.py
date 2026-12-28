@@ -115,7 +115,7 @@ def case_snapshot(tmp):
         upgrade.create_snapshot("bulk%d" % i)
         time.sleep(0.05)
     rows = upgrade.list_snapshots()
-    check("只保留最近 5 份", len(rows) == upgrade.KEEP_SNAPSHOTS, len(rows))
+    check("只保留最近 3 份（2.1.4 收紧）", len(rows) == upgrade.KEEP_SNAPSHOTS, len(rows))
 
     broken = os.path.join(upgrade.SNAPSHOT_ROOT, "broken-dir")
     os.makedirs(broken, exist_ok=True)
@@ -182,10 +182,12 @@ def case_selfcheck(tmp):
         report = upgrade.self_check({"sftp": {"running": False},
                                      "ftp": {"running": False}})
         names = [it["name"] for it in report["items"]]
-        check("覆盖五项检查", "数据库结构版本" in names and "主机密钥" in names
-              and any("端口" in n for n in names) and "SFTP 服务" in names
+        check("覆盖七项检查", "数据库结构版本" in names and "主机密钥" in names
+              and "管理员可登录" in names and "账号数一致" in names
+              and any("端口被占用" in n for n in names) and "SFTP 服务" in names
               and "审计写入" in names, names)
-        check("步骤清单五项", len(report["steps"]) == 5, report["steps"])
+        check("步骤清单七项（2.1.4 加能登录 / 账号数对）", len(report["steps"]) == 7,
+              report["steps"])
         check("结构版本已到 6（2.0.16 保留策略列）", dbmigrate.SCHEMA_VERSION >= 6,
               dbmigrate.SCHEMA_VERSION)
         key_item = [it for it in report["items"] if it["name"] == "主机密钥"][0]

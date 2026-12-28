@@ -121,6 +121,9 @@ class Runtime:
         # 1.9.0：恢复包必须在初始化数据库之前落盘，否则会被已存在的库覆盖
         from .backup import apply_pending_restore
         restored = apply_pending_restore()
+        # 2.1.4：升级回退时暂存的数据库在这里换上来（比 init_db 早，避免迁移跑在被回退的库上）
+        from .upgrade import apply_pending_db
+        self.db_rollback = apply_pending_db()
         info = db.init_db()
         # 2.1.1：连续崩溃到阈值才降级，降级后必须人来解除（附原因），不会自己溜走
         if int(self.boot.get("crash_streak") or 0) >= heartbeat.MAX_CRASH_STREAK:
@@ -128,6 +131,13 @@ class Runtime:
                 "连续 %d 次启动都没撑过 %d 分钟，已自动降级为只读，避免反复崩溃扩大损失"
                 % (int(self.boot.get("crash_streak") or 0),
                    heartbeat.CRASH_WINDOW_SECONDS // 60), actor="system")
+        # 2.1.4：版本变了就跑一次升级后自检，有异常自动回退到最近一份快照（只读等人工确认）
+        try:
+            from . import upgrade as upgrade_mod
+            self.upgrade_state = upgrade_mod.on_startup()
+        except Exception:  # noqa: BLE001 - 升级自检失败不应拦住服务启动
+            log.debug("升级后自检执行失败", exc_info=True)
+            self.upgrade_state = {"changed": False, "error": "自检执行失败"}
         if restored is not None:
             db.audit("restore_applied", username="system",
                      detail=("已从备份恢复：" + str(restored.get("backup_created_at", ""))

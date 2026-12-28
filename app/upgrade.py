@@ -40,17 +40,23 @@ log = logging.getLogger("upgrade")
 
 SNAPSHOT_ROOT = DATA_DIR / "upgrade_snapshots"
 JOURNAL_PATH = DATA_DIR / "upgrade_journal.jsonl"
-KEEP_SNAPSHOTS = 5
+KEEP_SNAPSHOTS = 3
 SETTINGS_NAME = "settings.json"
 META_NAME = "meta.json"
 EXE_NAME = "WeishiFTP.exe"
 RESTORE_DIRNAME = "restore"
+# 2.1.4：快照里带数据库副本，回退才能连数据一起退；替换在下次启动前完成
+DB_NAME = "db.sqlite"
+PENDING_DB_NAME = "db-to-restore.sqlite"
+LAST_VERSION_NAME = "last_version.txt"
 
 OK, WARN, BAD, UNKNOWN = "ok", "warn", "bad", "unknown"
 _STATUS_TEXT = {OK: "正常", WARN: "注意", BAD: "异常", UNKNOWN: "未知"}
 
 SELF_CHECK_STEPS = (
     ("migration", "数据库结构版本"),
+    ("login", "管理员可登录"),
+    ("accounts", "账号数一致"),
     ("hostkey", "主机密钥"),
     ("ports", "端口占用"),
     ("service", "服务状态"),
@@ -218,6 +224,59 @@ def _current_exe() -> Path | None:
     return exe if exe.exists() else None
 
 
+def _copy_db(dst: Path) -> dict[str, Any]:
+    """用 sqlite 在线备份把数据库复制进快照（直接拷运行中的文件会拿到半份库）。"""
+    if not Path(DB_PATH).exists():
+        return {"size": 0, "sha256": "", "note": "数据库尚不存在"}
+    tmp = dst.with_suffix(".tmp")
+    try:
+        import sqlite3
+        src = sqlite3.connect(str(DB_PATH))
+        try:
+            out = sqlite3.connect(str(tmp))
+            try:
+                src.backup(out)
+            finally:
+                out.close()
+        finally:
+            src.close()
+        os.replace(str(tmp), str(dst))
+        try:
+            os.chmod(str(dst), 0o600)
+        except OSError:  # noqa: BLE001 - 只读介质上设权限失败不影响快照可用
+            log.debug("设置快照数据库权限失败", exc_info=True)
+        return {"size": int(dst.stat().st_size), "sha256": _sha256(dst), "note": ""}
+    except Exception as exc:  # noqa: BLE001
+        log.exception("复制数据库进快照失败")
+        return {"size": 0, "sha256": "", "note": "复制数据库失败：%s: %s" % (type(exc).__name__, exc)}
+
+
+def apply_pending_db() -> dict[str, Any] | None:
+    """启动前替换数据库：回退快照里暂存的库换上来，旧库留在 restore/ 里。"""
+    pending = snapshot_root() / RESTORE_DIRNAME / PENDING_DB_NAME
+    if not pending.exists():
+        return None
+    backup_dir = snapshot_root() / RESTORE_DIRNAME
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    moved = backup_dir / ("db-before-%s.sqlite" % stamp)
+    try:
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        if Path(DB_PATH).exists():
+            shutil.move(str(DB_PATH), str(moved))
+        for suffix in ("-wal", "-shm"):
+            side = Path(str(DB_PATH) + suffix)
+            if side.exists():
+                shutil.move(str(side), str(backup_dir / ("db-before-%s.sqlite%s" % (stamp, suffix))))
+        shutil.move(str(pending), str(DB_PATH))
+        _journal("db_restore", "已用回退快照里的数据库替换当前库，旧库留在 %s" % moved)
+        return {"ok": True, "replaced": str(DB_PATH), "previous": str(moved)}
+    except Exception as exc:  # noqa: BLE001
+        log.exception("替换数据库失败")
+        _journal("db_restore", "替换数据库失败：%s: %s" % (type(exc).__name__, exc), ok=False)
+        return {"ok": False, "detail": "%s: %s" % (type(exc).__name__, exc),
+                "previous": str(moved)}
+
+
 def create_snapshot(label: str = "upgrade") -> dict[str, Any]:
     """把设置与版本元信息（打包版含 exe）存成一份快照，返回 {"ok","dir","meta"}。"""
     root = snapshot_root()
@@ -243,10 +302,12 @@ def create_snapshot(label: str = "upgrade") -> dict[str, Any]:
             stats = db.stats()
         except Exception:  # noqa: BLE001
             stats = {}
+        db_copy = _copy_db(target / DB_NAME)
         meta = {
             "name": target.name,
             "version": APP_VERSION,
             "created_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "created_us": int(time.time() * 1000000),
             "label": safe,
             "app_frozen": bool(getattr(sys, "frozen", False)),
             "python": "%d.%d.%d" % sys.version_info[:3],
@@ -256,13 +317,17 @@ def create_snapshot(label: str = "upgrade") -> dict[str, Any]:
             "schema_target": int(dbmigrate.SCHEMA_VERSION),
             "settings_count": len(settings),
             "stats": stats,
+            "accounts": int((stats or {}).get("users") or 0),
+            "groups": int((stats or {}).get("groups") or 0),
+            "db": db_copy,
             "exe": {"name": exe_name, "sha256": _sha256(target / EXE_NAME) if exe_name else "",
                     "size": int((target / EXE_NAME).stat().st_size) if exe_name else 0},
         }
         (target / META_NAME).write_text(
             json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
         os.chmod(str(target / SETTINGS_NAME), 0o600)
-        _journal("snapshot", "创建快照 %s（设置 %d 项）" % (target.name, len(settings)),
+        _journal("snapshot", "创建快照 %s（设置 %d 项，数据库 %s）"
+                 % (target.name, len(settings), db_copy.get("size") or "未含"),
                  snapshot=target.name)
         _prune()
         return {"ok": True, "dir": str(target), "meta": meta}
@@ -297,7 +362,9 @@ def list_snapshots() -> list[dict[str, Any]]:
         meta["has_settings"] = (child / SETTINGS_NAME).exists()
         meta["path"] = str(child)
         rows.append(meta)
-    rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("name") or "")), reverse=True)
+    rows.sort(key=lambda r: (str(r.get("created_at") or ""),
+                             int(r.get("created_us") or 0),
+                             str(r.get("name") or "")), reverse=True)
     return rows
 
 
@@ -337,7 +404,8 @@ def _load_settings(path: Path) -> dict[str, str]:
         return {}
 
 
-def rollback(name: str = "", stage_exe: bool = True) -> dict[str, Any]:
+def rollback(name: str = "", stage_exe: bool = True,
+             restore_db: bool = False) -> dict[str, Any]:
     """按快照回滚：写回设置，并把快照里的 exe 暂存到 ``restore/``。
 
     只回滚设置与程序文件，**不动账号、审计与目录数据**——那些由数据备份负责。
@@ -373,11 +441,28 @@ def rollback(name: str = "", stage_exe: bool = True) -> dict[str, Any]:
             note = "程序文件暂存失败（%s），设置已按快照恢复" % exc
     if not note:
         note = "设置已按快照恢复；快照里没有程序文件（源码运行或快照未含 exe）"
-    _journal("rollback", "回滚到快照 %s，改写设置 %d 项%s"
-             % (row.get("name"), len(changed), "，已暂存 exe" if exe_staged else ""),
+    db_staged = ""
+    if restore_db:
+        src_db = path / DB_NAME
+        if src_db.exists():
+            try:
+                target_dir = snapshot_root() / RESTORE_DIRNAME
+                target_dir.mkdir(parents=True, exist_ok=True)
+                staged_db = target_dir / PENDING_DB_NAME
+                shutil.copy2(str(src_db), str(staged_db))
+                db_staged = str(staged_db)
+                note += ("数据库也排进了回退队列：下次启动前会用快照里的库替换当前库，"
+                         "现在的库会留在 %s 里，随时能翻回来。" % target_dir)
+            except Exception as exc:  # noqa: BLE001
+                note += "数据库暂存失败（%s），只回退了设置。" % exc
+        else:
+            note += "快照里没有数据库副本（2.1.4 之前建的快照），只回退了设置。"
+    _journal("rollback", "回滚到快照 %s，改写设置 %d 项%s%s"
+             % (row.get("name"), len(changed), "，已暂存 exe" if exe_staged else "",
+                "，已排入数据库回退" if db_staged else ""),
              snapshot=str(row.get("name") or ""))
     return {"ok": True, "snapshot": str(row.get("name") or ""), "changed": changed,
-            "exe_staged": exe_staged, "note": note, "detail": ""}
+            "exe_staged": exe_staged, "db_staged": db_staged, "note": note, "detail": ""}
 
 
 # ---------------------------------------------------------------- 自检
@@ -400,6 +485,54 @@ def _check_migration() -> dict[str, Any]:
                      "还有 %d 步迁移未执行，重启服务后会自动完成（迁移前自动备份）"
                      % len(info.get("pending") or []))
     return _item("升级自检", "数据库结构版本", OK, "v%d" % cur, "已是最新结构")
+
+
+def _check_login() -> dict[str, Any]:
+    """能登录：至少有一个管理员账号，且密码哈希非空（升级不该把凭据弄丢）。"""
+    try:
+        with db.connect() as con:
+            row = con.execute("SELECT COUNT(*) AS n, "
+                              "SUM(CASE WHEN TRIM(COALESCE(password_hash, '')) != '' "
+                              "THEN 1 ELSE 0 END) AS usable FROM admins").fetchone()
+        admins = [{"count": int(row["n"] or 0)}]
+        usable = [1] * int(row["usable"] or 0)
+    except Exception as exc:  # noqa: BLE001
+        return _item("升级自检", "管理员可登录", BAD, "读取账号失败",
+                     "%s: %s" % (type(exc).__name__, exc))
+    if not admins:
+        return _item("升级自检", "管理员可登录", BAD, "没有任何管理员账号",
+                     "升级后账号表是空的，先看数据目录是不是被换掉了")
+    if not usable:
+        return _item("升级自检", "管理员可登录", BAD, "%d 个账号全部没有密码哈希" % len(admins),
+                     "凭据列丢失，用 --reset-admin 重置后再排查迁移")
+    return _item("升级自检", "管理员可登录", OK,
+                 "%d 个管理员账号，%d 个有密码凭据" % (len(admins), len(usable)))
+
+
+def _check_accounts() -> dict[str, Any]:
+    """账号数对：与最近一份快照记下的账号数比对，升级不该增减账号。"""
+    try:
+        users = int((db.stats() or {}).get("users") or 0)
+        groups = int((db.stats() or {}).get("groups") or 0)
+    except Exception as exc:  # noqa: BLE001
+        return _item("升级自检", "账号数一致", BAD, "读取账号数失败",
+                     "%s: %s" % (type(exc).__name__, exc))
+    snap = latest_snapshot()
+    if not snap:
+        return _item("升级自检", "账号数一致", WARN, "账号 %d / 组 %d" % (users, groups),
+                     "没有快照可比，升级前先点一次「创建快照」才有基准")
+    expect_users = int(snap.get("accounts") or 0)
+    expect_groups = int(snap.get("groups") or 0)
+    if expect_users and users != expect_users:
+        return _item("升级自检", "账号数一致", BAD,
+                     "账号 %d（快照 %d）" % (users, expect_users),
+                     "快照 %s 之后账号数变了，先确认是不是自己改的" % snap.get("name"))
+    if expect_groups and groups < expect_groups:
+        return _item("升级自检", "账号数一致", WARN,
+                     "组 %d（快照 %d）" % (groups, expect_groups),
+                     "账号组比快照少，确认升级有没有丢配置")
+    return _item("升级自检", "账号数一致", OK,
+                 "账号 %d / 组 %d，与快照 %s 一致" % (users, groups, snap.get("name")))
 
 
 def _check_hostkey() -> dict[str, Any]:
@@ -490,8 +623,9 @@ def _check_audit() -> dict[str, Any]:
 
 
 def self_check(statuses: dict[str, Any] | None = None) -> dict[str, Any]:
-    """升级后自检五项，返回与 ``preflight()`` 同形状的报告。"""
-    items: list[dict[str, Any]] = [_check_migration(), _check_hostkey()]
+    """升级后自检七项（2.1.4 起加「能登录」与「账号数对」），返回与 ``preflight()`` 同形状的报告。"""
+    items: list[dict[str, Any]] = [_check_migration(), _check_login(), _check_accounts(),
+                                    _check_hostkey()]
     items.extend(_check_ports(statuses))
     items.extend(_check_service(statuses))
     items.append(_check_audit())
@@ -506,6 +640,67 @@ def self_check(statuses: dict[str, Any] | None = None) -> dict[str, Any]:
             "checked_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "steps": [{"key": k, "name": n} for k, n in SELF_CHECK_STEPS]}
 
+
+# ---------------------------------------------------------------- 自动回退
+
+def auto_rollback(statuses: dict[str, Any] | None = None) -> dict[str, Any]:
+    """升级后自检有异常时自动退回最近一份快照，并把服务降级成只读等人确认。
+
+    只回退设置并按队列暂存数据库与 exe；当前进程不替换自身文件，重启时才生效。
+    """
+    report = self_check(statuses)
+    bad = [it["name"] for it in report.get("items") or [] if it["status"] == BAD]
+    if not bad:
+        return {"ok": True, "rolled_back": False, "snapshot": "", "detail": "自检无异常"}
+    rb = rollback("", restore_db=True)
+    if not rb.get("ok"):
+        _journal("auto_rollback", "自检异常（%s）但自动回退失败：%s"
+                 % ("、".join(bad), rb.get("detail") or ""), ok=False)
+        return {"ok": False, "rolled_back": False, "snapshot": "",
+                "detail": rb.get("detail") or "", "bad": bad}
+    _journal("auto_rollback", "自检异常（%s），已自动回退到快照 %s%s"
+             % ("、".join(bad), rb.get("snapshot"),
+                "，数据库已排入回退队列" if rb.get("db_staged") else ""),
+             snapshot=str(rb.get("snapshot") or ""), ok=False)
+    try:
+        from . import heartbeat
+        heartbeat.set_degrade(
+            "升级后自检异常（%s），已自动回退到快照 %s；请重启服务完成替换后解除只读"
+            % ("、".join(bad), rb.get("snapshot")), actor="system")
+    except Exception:  # noqa: BLE001 - 降级写失败不影响回退结论
+        log.debug("自动回退后设置只读降级失败", exc_info=True)
+    return {"ok": True, "rolled_back": True, "snapshot": rb.get("snapshot"),
+            "db_staged": rb.get("db_staged") or "", "note": rb.get("note") or "",
+            "bad": bad}
+
+
+def on_startup(statuses: dict[str, Any] | None = None) -> dict[str, Any]:
+    """启动钩子：版本变了就跑一次自检，有异常立刻自动回退。
+
+    版本没变直接返回 ``{"changed": False}``，不重复跑；标记文件写在数据目录
+    ``last_version.txt``，删掉它下次启动会重新判断一遍。
+    """
+    marker = Path(DATA_DIR) / LAST_VERSION_NAME
+    try:
+        last = marker.read_text(encoding="utf-8").strip()
+    except OSError:
+        last = ""
+    if last == APP_VERSION:
+        return {"changed": False, "version": APP_VERSION, "last": last}
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(APP_VERSION, encoding="utf-8")
+    except OSError:  # noqa: BLE001 - 标记写不下不该拦住启动
+        log.debug("写版本标记失败", exc_info=True)
+    report = self_check(statuses)
+    result: dict[str, Any] = {"changed": True, "version": APP_VERSION, "last": last,
+                              "check": report, "overall": report.get("overall"),
+                              "overall_text": report.get("overall_text")}
+    if last and (report.get("counts") or {}).get(BAD):
+        result["rollback"] = auto_rollback(statuses)
+    _journal("startup", "启动于 %s（上次 %s）：%s"
+             % (APP_VERSION, last or "无记录", report.get("overall_text")))
+    return result
 
 # ---------------------------------------------------------------- 台账
 

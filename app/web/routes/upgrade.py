@@ -67,13 +67,15 @@ def build(app, ctx):
         """按快照回滚设置（并把上一版 exe 暂存下来）。"""
         from ... import upgrade as _upgrade
         name = (request.form.get("snapshot") or "").strip()
-        result = _upgrade.rollback(name)
+        restore_db = bool(request.form.get("restore_db"))
+        result = _upgrade.rollback(name, restore_db=restore_db)
         if not result.get("ok"):
             flash("未回滚：%s" % (result.get("detail") or "原因未知"), "err")
             return redirect(url_for("upgrade_page"))
         db.audit("upgrade_rollback", username=session.get("admin", ""), ip=_client_ip(),
-                 detail="回滚到快照 %s，改写设置 %d 项"
-                        % (result.get("snapshot"), len(result.get("changed") or [])))
+                 detail="回滚到快照 %s，改写设置 %d 项%s"
+                        % (result.get("snapshot"), len(result.get("changed") or []),
+                           "，数据库已排入回退队列" if result.get("db_staged") else ""))
         changed = result.get("changed") or []
         flash("已回滚到快照 %s：%s。%s"
               % (result.get("snapshot"),
