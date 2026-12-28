@@ -44,10 +44,27 @@ def build(app, ctx):
                                  group_roots=roots, runtime=runtime)
         sessions = health.session_rows(sftp_app.online_sessions() + ftp_app.online_sessions())
         from ... import integrity as _integrity
+        from ... import selfcheck as _selfcheck
         return render_template("health.html", report=report, sessions=sessions,
                                active="health", sftp=sftp_status, ftp=ftp_status,
                                integrity_info=_integrity.summary(),
+                               selfcheck_info=_selfcheck.summary(),
+                               selfcheck_overall=_selfcheck.overall(),
                                ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
+
+    @_route(app, "/selfcheck/run", methods=["POST"])
+    @login_required
+    def selfcheck_run():
+        """2.1.5：自检总入口——五类检查一次跑完，给一句总评。"""
+        from ... import selfcheck as _selfcheck
+        report = _selfcheck.run(trigger="manual")
+        if report.get("level") == _selfcheck.BAD:
+            flash("自检结果：%s" % report.get("headline", ""), "err")
+        elif report.get("level") == _selfcheck.WARN:
+            flash("自检结果：%s" % report.get("headline", ""), "warn")
+        else:
+            flash("自检结果：%s" % report.get("headline", ""), "ok")
+        return redirect(url_for("health_page"))
 
     @_route(app, "/integrity/run", methods=["POST"])
     @login_required

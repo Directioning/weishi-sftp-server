@@ -8,10 +8,52 @@
     <div class="sub">一次性检查监听端口、实际绑定地址、磁盘余量、数据库健康与 HTTPS 证书有效期。页面每次打开都实时重算，不写库、不改配置。</div>
   </div>
   <div class="actions">
+    <form method="post" action="{{ url_for('selfcheck_run') }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <button class="btn btn-primary" type="submit">跑自检总入口</button>
+    </form>
     <a class="btn" href="{{ url_for('health_page') }}">重新检查</a>
     <a class="btn btn-ghost" href="{{ url_for('logs') }}">查看审计日志</a>
   </div>
 </div>
+
+<section class="card" id="selfcheck-card">
+  <div class="card-head">
+    <h2>自检总入口（五类检查一次跑完）</h2>
+    {% if selfcheck_overall.level == 'ok' %}
+    <span class="badge badge-on">{{ selfcheck_overall.level_text }}</span>
+    {% elif selfcheck_overall.level == 'warn' %}
+    <span class="badge badge-warn">{{ selfcheck_overall.level_text }}</span>
+    {% elif selfcheck_overall.level == 'bad' %}
+    <span class="badge badge-delete">{{ selfcheck_overall.level_text }}</span>
+    {% else %}
+    <span class="badge">{{ selfcheck_overall.level_text }}</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <p><strong>{{ selfcheck_overall.headline }}</strong>
+      <span class="muted">· {{ selfcheck_overall.at }}{% if selfcheck_overall.age_text %}（{{ selfcheck_overall.age_text }}）{% endif %}
+      {% if selfcheck_overall.available %}· 触发 {{ selfcheck_overall.trigger }}{% else %}· 还没跑过，这条是现场算的{% endif %}</span></p>
+    {% if selfcheck_overall.note and selfcheck_overall.note.text %}
+    <p class="muted">稳定性附注：{{ selfcheck_overall.note.text }}</p>
+    {% endif %}
+    <table class="table">
+      <thead><tr><th scope="col">检查项</th><th scope="col">结论</th><th scope="col">看到什么</th><th scope="col">要做什么</th></tr></thead>
+      <tbody>
+      {% for it in selfcheck_overall["items"] %}
+        <tr>
+          <td>{{ it.name }}</td>
+          <td>{% if it.status == 'ok' %}正常{% elif it.status == 'warn' %}注意{% else %}异常{% endif %}</td>
+          <td>{{ it.value }}</td>
+          <td class="muted">{{ it.hint or '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">五类：备份验真 / 数据完整性 / 审计链 / 磁盘余量 / 授权许可。只读，不改数据、不动文件；
+      结果存 <code>data\\selfcheck.json</code>，保留最近 30 次。</p>
+  </div>
+</section>
 
 <div class="stat-grid">
   <div class="stat">

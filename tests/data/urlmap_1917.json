@@ -1,5 +1,5 @@
 {
-  "count": 125,
+  "count": 126,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -882,6 +882,13 @@
     {
       "endpoint": "version_restore",
       "rule": "/versions/<int:snap_id>/restore",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "selfcheck_run",
+      "rule": "/selfcheck/run",
       "methods": [
         "POST"
       ]
