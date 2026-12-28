@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.1.14"
+APP_VERSION = "2.1.15"
 
 
 def _base_dir() -> Path:

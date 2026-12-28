@@ -10,11 +10,15 @@
   - ``hung``（进程在、端口在，但心跳不动）→ 业务线程卡死，强杀 + 启动；
   - ``host_fault``（盘余量低于下限这类整机问题）→ **不动手**，记账 + 告警，等人看
     （重启只会反复失败，还会把现场冲掉）；
-  - ``unknown``（判断不出来）→ 按 2.1.1 的老行为强杀 + 启动，宁可多拉一次。
+  - ``unknown``（判断不出来）→ 按 2.1.1 的老行为强杀 + 启动，宁可多拉一次；
+    **2.1.15 加频率护栏**：1 小时内未知原因已拉 ``UNKNOWN_RESTART_MAX`` 次还不起来，
+    转停手 + P1 ``watchdog_restart_limit``，不再无限拉（无限拉会掩盖现场、变持续抖动）。
 - 拉起方式两种：``service``（``sc start WeishiFTP``）与 ``portable``（直接跑 exe）；
 - 指数退避 5→15→30→60→120→300 秒上限，避免「起不来就无限狂拉」把机器拖死；
-- 每次动作连同**归因证据**（进程是否在、端口是否在听、盘余量、心跳年龄）写进
-  ``data/watchdog.json`` 的 ``ledger``（最近 20 条）与 ``data/watchdog.log``，总览页直接看。
+- 每次动作连同**归因证据**（进程是否在、端口是否在听、盘余量、心跳年龄与最后时间）写进
+  ``data/watchdog.json`` 的 ``ledger``（最近 20 条）与 ``data/watchdog.log``，总览页直接看；
+- 停手类动作（host_fault / 未知故障撞上限）按 **episode 只发一条 P1**，恢复或换原因后再发
+  （2.1.15 修：2.1.14 是每轮都发，整机故障期间约 5 分钟一条，P1 失去了分量）。
 
 由 Windows 计划任务每 5 分钟跑一次 ``--once`` 最省事（见 tools/install_watchdog_task.py），
 也可以 ``--loop`` 常驻。
@@ -42,6 +46,8 @@ LOG_NAME = "watchdog.log"
 LEDGER_MAX = 20
 PROBE_TIMEOUT = 1.5
 MIN_FREE_MB = 200          # 数据盘低于这个余量：按整机故障处理，不再盲目重启
+UNKNOWN_RESTART_MAX = 3    # 2.1.15：未知原因 1 小时内最多自动拉起这么多次
+UNKNOWN_WINDOW_SEC = 3600
 
 CAUSE_PROCESS_MISSING = "process_missing"
 CAUSE_PORT_SILENT = "port_silent"
@@ -227,6 +233,10 @@ def diagnose(state: dict[str, Any] | None = None, mode: str = "service",
         "ports_open": opened,
         "free_mb": free,
         "service_state": service,
+        # 2.1.15：重启前到底什么状态，事后要能还原（心跳最后时间与年龄）
+        "hb_at": hb.get("at") or "",
+        "hb_age_sec": state.get("age_sec"),
+        "hb_state": state.get("state") or "",
     }
     if free is not None and free < MIN_FREE_MB:
         cause = CAUSE_HOST
@@ -267,6 +277,67 @@ def start_only(mode: str, service: str = SERVICE_NAME, exe: str = "") -> tuple[b
     return restart_service(service)
 
 
+def _unknown_recent(record: dict[str, Any]) -> list[float]:
+    """最近 1 小时内「未知原因」触发的自动拉起时间戳（2.1.15 的频率护栏）。"""
+    now = time.time()
+    out = []
+    for item in record.get("unknown_restart_ts") or []:
+        try:
+            stamp = float(item)
+        except (TypeError, ValueError) as exc:
+            log.debug("watchdog._unknown_recent: 跳过读不懂的时间戳 %r（%s）",
+                      item, type(exc).__name__)
+            continue
+        if 0 <= now - stamp <= UNKNOWN_WINDOW_SEC:
+            out.append(stamp)
+    return out
+
+
+def _hold(record: dict[str, Any], state: dict[str, Any], verdict: dict[str, Any], cause: str,
+          detail: str, event: str, attempts: int) -> dict:
+    """停手：记账 + 同一故障 episode 只发一次 P1（恢复或换原因后再发）。
+
+    2.1.15 修：2.1.14 的 hold 分支每轮都发一次 P1，整机故障持续期间约 5 分钟一条，
+    把「P1 稀缺」这件事冲掉了。现在按 episode 记账，同因同事件只发首条。
+    """
+    history = list(record.get("history") or [])
+    history.append({"at": heartbeat.now_text(), "action": ACTION_HOLD, "ok": False,
+                    "note": detail[:200], "state": state["state"], "age_sec": state["age_sec"],
+                    "cause": cause, "attempt": attempts + 1})
+    counts = dict(record.get("cause_counts") or {})
+    counts[cause] = int(counts.get(cause) or 0) + 1
+
+    key = "%s|%s" % (cause, event)
+    episode = dict(record.get("hold_episode") or {})
+    if episode.get("key") != key:
+        episode = {"key": key, "cause": cause, "event": event,
+                   "first_at": heartbeat.now_text(), "first_ts": time.time(), "alerts_sent": 0}
+    first_alert = int(episode.get("alerts_sent") or 0) == 0
+    if first_alert:
+        episode["alerts_sent"] = 1
+    record.update({"attempts": attempts + 1, "last_action": ACTION_HOLD,
+                   "last_action_at": heartbeat.now_text(), "last_action_ts": time.time(),
+                   "next_delay_sec": BACKOFF[-1], "cause": cause, "cause_counts": counts,
+                   "last_error": "", "history": history[-20:], "hold_episode": episode})
+    record["ledger"] = (list(record.get("ledger") or []) + [{
+        "at": heartbeat.now_text(), "cause": cause, "action": ACTION_HOLD, "ok": False,
+        "note": detail[:160], "alert": ("sent" if first_alert else "suppressed"),
+        "evidence": verdict.get("evidence") or {}}])[-LEDGER_MAX:]
+    heartbeat.write_watchdog(record)
+    log.error(detail)
+    if first_alert:
+        try:
+            from . import alerts
+            alerts.notify_event(event, username="system", detail=detail[:200], success=False)
+        except Exception:  # noqa: BLE001 - 告警失败不能影响主流程
+            log.debug("watchdog._hold: 发告警失败", exc_info=True)
+    else:
+        log.info("同一故障 episode 已告警过，本轮不再重复发 P1（%s）", key)
+    return {"action": ACTION_HOLD, "state": state["state"], "age_sec": state["age_sec"],
+            "attempts": attempts + 1, "cause": cause, "note": detail, "alert": first_alert,
+            "evidence": verdict.get("evidence") or {}, "next_delay_sec": BACKOFF[-1]}
+
+
 # ------------------------------------------------------------------ 判定与记录
 def _next_delay(attempts: int) -> int:
     idx = max(0, min(len(BACKOFF) - 1, attempts - 1))
@@ -298,7 +369,8 @@ def run_once(stale_seconds: int | None = None,
             log.info("心跳恢复新鲜（间隔 %s），退避计数归零", state["age_text"])
         record.update({"attempts": 0, "next_delay_sec": 0, "last_ok_at": heartbeat.now_text(),
                        "last_ok_ts": time.time(), "last_error": "", "cause": "",
-                       "action_hint": ""})
+                       "action_hint": "", "hold_episode": {},
+                       "unknown_restart_ts": _unknown_recent(record)})
         record.setdefault("restarts", 0)
         heartbeat.write_watchdog(record)
         return {"action": ACTION_NONE, "state": "fresh", "age_sec": state["age_sec"],
@@ -311,41 +383,28 @@ def run_once(stale_seconds: int | None = None,
     }
     cause = str(verdict.get("cause") or CAUSE_UNKNOWN)
     planned = decide(cause)
+    reason = str((verdict.get("evidence") or {}).get("reason") or cause)
+
+    # 2.1.15：未知原因不能无限拉。1 小时内已经拉过 UNKNOWN_RESTART_MAX 次还起不来，
+    # 说明不是「偶发一次」，再拉只会掩盖现场、把故障变成持续抖动 → 停手等人。
+    recent_unknown = _unknown_recent(record)
+    if cause == CAUSE_UNKNOWN and planned != ACTION_HOLD \
+            and len(recent_unknown) >= UNKNOWN_RESTART_MAX:
+        detail = ("看门狗暂停自动拉起：未知原因 1 小时内已自动拉起 %d 次仍起不来（%s），"
+                  "请人工介入排查" % (len(recent_unknown), reason))
+        return _hold(record, state, verdict, cause, detail, "watchdog_restart_limit", attempts)
+
+    if planned == ACTION_HOLD:
+        # 整机问题：不重启，只记账 + 告警，让人来处理，避免「起不来就狂拉」把现场冲掉
+        detail = "看门狗暂停自动拉起：%s" % reason
+        return _hold(record, state, verdict, cause, detail, "watchdog_host_fault", attempts)
+
     if restart_fn is not None:
         fn = restart_fn
     elif planned == ACTION_START:
         fn = lambda m, s, e, p: start_only(m, s, e)      # noqa: E731 - 就地绑定，只为保持老签名
     else:
         fn = lambda m, s, e, p: default_restart(m, s, e, p)  # noqa: E731
-
-    if planned == ACTION_HOLD:
-        # 整机问题：不重启，只记账 + 告警，让人来处理，避免「起不来就狂拉」把现场冲掉
-        history = list(record.get("history") or [])[:]
-        history.append({"at": heartbeat.now_text(), "action": ACTION_HOLD, "ok": False,
-                        "note": str(verdict.get("evidence", {}).get("reason") or "")[:200],
-                        "state": state["state"], "age_sec": state["age_sec"],
-                        "cause": cause, "attempt": attempts + 1})
-        counts = dict(record.get("cause_counts") or {})
-        counts[cause] = int(counts.get(cause) or 0) + 1
-        record.update({"attempts": attempts + 1, "last_action": ACTION_HOLD,
-                       "last_action_at": heartbeat.now_text(), "last_action_ts": time.time(),
-                       "next_delay_sec": BACKOFF[-1], "cause": cause,
-                       "cause_counts": counts, "last_error": "", "history": history[-20:]})
-        record["ledger"] = (list(record.get("ledger") or []) + [{
-            "at": heartbeat.now_text(), "cause": cause, "action": ACTION_HOLD, "ok": False,
-            "evidence": verdict.get("evidence") or {}}])[-LEDGER_MAX:]
-        heartbeat.write_watchdog(record)
-        detail = "看门狗暂停自动拉起：%s" % (verdict.get("evidence", {}).get("reason") or cause)
-        log.error(detail)
-        try:
-            from . import alerts
-            alerts.notify_event("watchdog_host_fault", username="system", detail=detail[:200],
-                                success=False)
-        except Exception:  # noqa: BLE001 - 告警失败不能影响主流程
-            log.debug("watchdog.run_once: 发整机故障告警失败", exc_info=True)
-        return {"action": ACTION_HOLD, "state": state["state"], "age_sec": state["age_sec"],
-                "attempts": attempts + 1, "cause": cause, "note": detail,
-                "evidence": verdict.get("evidence") or {}, "next_delay_sec": BACKOFF[-1]}
 
     attempts += 1
     action = ACTION_START if planned == ACTION_START else ACTION_RESTART
@@ -374,7 +433,11 @@ def run_once(stale_seconds: int | None = None,
         "cause": cause,
         "cause_counts": counts,
         "history": history[-20:],
+        "hold_episode": {},
     })
+    if cause == CAUSE_UNKNOWN:
+        # 记下这次「未知原因拉起」，供 1 小时频率护栏统计
+        record["unknown_restart_ts"] = (recent_unknown + [time.time()])[-10:]
     record["ledger"] = (list(record.get("ledger") or []) + [{
         "at": heartbeat.now_text(), "cause": cause, "action": action, "ok": bool(ok),
         "note": note[:160],

@@ -37,7 +37,7 @@ ul{margin:0;padding:0}
 .sidebar{
   background:linear-gradient(180deg,#101a2e 0%,#0d1526 100%);
   color:#c7d0e0;padding:22px 16px;display:flex;flex-direction:column;gap:26px;
-  position:sticky;top:0;height:100vh;
+  position:sticky;top:0;height:100vh;min-height:0;overflow:hidden;
 }
 .brand{display:flex;align-items:center;gap:11px;padding:0 8px}
 .logo{
@@ -48,7 +48,15 @@ ul{margin:0;padding:0}
 }
 .brand-name{color:#fff;font-size:16px;font-weight:600;line-height:1.2}
 .brand-sub{font-size:10px;color:#7c8aa5;letter-spacing:.08em;text-transform:uppercase;margin-top:3px;white-space:nowrap}
-.nav{display:flex;flex-direction:column;gap:4px}
+/* 2.1.15：菜单项多于窗口高度时导航区自己滚动（品牌与页脚固定），
+   否则矮窗口 / 125% 缩放下「未完成上传」之后的功能点不到 */
+.nav{display:flex;flex-direction:column;gap:4px;flex:1 1 auto;min-height:0;
+  overflow-y:auto;overflow-x:hidden;padding-right:2px;overscroll-behavior:contain}
+.nav{scrollbar-width:thin;scrollbar-color:rgba(148,163,184,.35) transparent}
+.nav::-webkit-scrollbar{width:8px}
+.nav::-webkit-scrollbar-track{background:transparent}
+.nav::-webkit-scrollbar-thumb{background:rgba(148,163,184,.34);border-radius:4px}
+.nav::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,.55)}
 .nav-label{font-size:11px;color:#66748c;letter-spacing:.1em;margin:6px 10px 4px}
 .nav a{
   display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;
@@ -1122,7 +1130,7 @@ html[data-theme="dark"] .effect-conn{background:#18294d;color:#9dbaff}
   body.nav-open .nav-backdrop{
     display:block;position:fixed;inset:0;z-index:200;background:rgba(9,13,22,.45);
   }
-  .sidebar .nav{flex-direction:column;overflow:visible;gap:2px;margin-top:12px}
+  .sidebar .nav{flex-direction:column;overflow-y:auto;overflow-x:hidden;gap:2px;margin-top:12px}
   .sidebar .nav-label{display:block}
   .sidebar .sidebar-foot{display:block;margin-top:12px}
   .sidebar .brand-sub{display:block}
