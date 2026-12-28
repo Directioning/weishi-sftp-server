@@ -95,6 +95,31 @@
   </div>
 </section>
 
+<section class="card" id="onepager-card">
+  <div class="card-head">
+    <h2>一张纸交出去就能看懂（2.1.8）</h2>
+    <span class="badge">单页 · 可打印</span>
+  </div>
+  <div class="card-body">
+    <p>最近 <b>{{ onepager_info.days }}</b> 天的日报结论 + 最近一次体检 + 最近一次备份验真，
+      <b>一页排完</b>。HTML 版带 A4 打印样式，浏览器里按 Ctrl+P 就能存成单页 PDF，不需要额外装东西。</p>
+    <p class="muted">默认脱敏：只留日期、计数与结论，不含账号名、文件名与内网路径。
+      断点续打：先写中间态再原子替换，导出失败不会留下半份文件，重试会接着写完。
+      文件存 <code>data\\reports\\</code>，各格式保留最近 {{ onepager_info.keep }} 份。</p>
+    <form method="post" action="{{ url_for('onepager_export') }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="fmt" value="html">
+      <button class="btn btn-primary btn-sm" type="submit">导出单页（打印成 PDF）</button>
+    </form>
+    <form method="post" action="{{ url_for('onepager_export') }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="fmt" value="md">
+      <button class="btn btn-ghost btn-sm" type="submit">导出 Markdown</button>
+    </form>
+    <p class="muted">上次状态：{{ onepager_info.state.text }}</p>
+  </div>
+</section>
+
 <div class="stat-grid">
   <div class="stat">
     <div class="label">总体状态</div>

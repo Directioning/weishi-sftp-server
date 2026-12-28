@@ -1,5 +1,5 @@
 {
-  "count": 130,
+  "count": 131,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -917,6 +917,13 @@
     {
       "endpoint": "selfcheck_export",
       "rule": "/selfcheck/export",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "onepager_export",
+      "rule": "/onepager/export",
       "methods": [
         "POST"
       ]

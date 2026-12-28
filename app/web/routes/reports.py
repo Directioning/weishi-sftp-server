@@ -107,3 +107,20 @@ def build(app, ctx):
         else:
             flash("生成失败：" + "；".join(result.get("errors") or ["未知原因"])[:300], "error")
         return redirect(url_for("reports_page"))
+
+    @_route(app, "/onepager/export", methods=["POST"])
+    @login_required
+    def onepager_export():
+        """2.1.8：日报 + 体检 + 备份验真合并成一页（HTML 可打印 / Markdown）。
+
+        这是在「交报表」的场景里最小的一份，所以放在报表组；写入与断点续打都在
+        `app/onepager.py`，这里只负责取格式参数、把成品当附件发回去。
+        """
+        from ... import onepager as _onepager
+        result = _onepager.export((request.form.get("fmt") or "html").strip().lower())
+        if not result.get("ok"):
+            flash("单页导出失败：%s%s" % (result.get("error", "未知原因"),
+                                        "（中间态已保留，重试会接着写完）" if result.get("resumable") else ""),
+                  "error")
+            return redirect(url_for("health_page"))
+        return send_file(result["path"], as_attachment=True, download_name=result["name"])

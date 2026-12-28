@@ -46,12 +46,14 @@ def build(app, ctx):
         from ... import integrity as _integrity
         from ... import selfcheck as _selfcheck
         from ... import selfreport as _selfreport
+        from ... import onepager as _onepager
         return render_template("health.html", report=report, sessions=sessions,
                                active="health", sftp=sftp_status, ftp=ftp_status,
                                integrity_info=_integrity.summary(),
                                selfcheck_info=_selfcheck.summary(),
                                selfcheck_overall=_selfcheck.overall(),
                                selfreport_info=_selfreport.summary(),
+                               onepager_info=_onepager.summary(),
                                ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
 
     @_route(app, "/selfcheck/run", methods=["POST"])
