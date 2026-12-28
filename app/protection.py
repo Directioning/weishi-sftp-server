@@ -178,6 +178,30 @@ def _sha256_file(path: str | Path, limit_mb: int = 4096) -> str:
         return ""
 
 
+def _copy_with_hash(src: str, dst: str) -> tuple[int, str]:
+    """边复制边算 SHA-256（2.1.20 / 审查 P1-4）。
+
+    原来先 ``shutil.copy2`` 再 ``_sha256_file``：同一个文件读两遍。4 GB 的老文件
+    在慢盘上等于复制两倍时间，客户端 open() 一直等着，容易撞上写超时。
+    现在一次遍历同时落盘与出摘要，复制时间回到 1 倍。
+    返回 (字节数, sha256 十六进制)。``copystat`` 保留 mtime，版本排序仍按原时间。
+    """
+    digest = hashlib.sha256()
+    total = 0
+    with open(src, "rb") as fin, open(dst, "wb") as fout:
+        while True:
+            chunk = fin.read(1024 * 1024)
+            if not chunk:
+                break
+            fout.write(chunk)
+            digest.update(chunk)
+            total += len(chunk)
+        fout.flush()
+        os.fsync(fout.fileno())
+    shutil.copystat(src, dst)
+    return total, digest.hexdigest()
+
+
 def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
     """覆盖已有文件前保留旧版本，最多保留 version_keep 份。
 
@@ -199,13 +223,31 @@ def version_snapshot(real_path: str, vpath: str, ctx: dict | None) -> bool:
         target = target_dir / f".{tag}-{stamp}-{seq:05d}-{os.urandom(3).hex()}.bak"
         # 先写临时文件再原子改名：中断留下的半截文件不会被当成可用版本
         tmp = target.with_name(target.name + ".part")
-        shutil.copy2(real_path, tmp)
+        # 2.1.20（P1-4）：超大文件不做同步整份复制——那会把客户端的写入卡住几分钟。
+        # 阈值可在设置里改（snapshot_max_mb，0 表示不限）；跳过时一定留审计，
+        # 严格模式下按「备份失败」处理，拒绝覆盖。
+        max_mb = db.get_int_setting("snapshot_max_mb", 2048)
+        old_size = os.path.getsize(real_path)
+        if max_mb > 0 and old_size > max_mb * 1024 * 1024:
+            strict = db.get_setting("version_strict", "0") == "1"
+            msg = ("旧文件 %.1f MB 超过版本快照上限 %d MB，已跳过备份"
+                   % (old_size / 1048576.0, max_mb))
+            log.warning("跳过超大文件版本快照 path=%s %s", vpath, msg)
+            try:
+                db.audit("version_skip_large", username=_ctx_user(ctx),
+                         ip=(ctx or {}).get("ip", ""), path=str(vpath), success=False,
+                         detail=msg + ("（严格模式：拒绝覆盖）" if strict else ""))
+            except Exception:
+                log.debug("记录 version_skip_large 审计失败", exc_info=True)
+            if strict:
+                raise VersionBackupError("旧版本超过快照上限，已拒绝覆盖：%s" % msg)
+            return False
+        copied, digest = _copy_with_hash(real_path, tmp)
         os.replace(tmp, target)
         # 1.9.9：登记到数据库，管理台才能列出、下载、恢复、清理
         try:
             db.add_version_snapshot((ctx or {}).get("group_id"), str(vpath), str(target),
-                                    os.path.getsize(str(target)), _sha256_file(target),
-                                    _ctx_user(ctx))
+                                    copied, digest, _ctx_user(ctx))
         except Exception:
             log.warning("登记版本快照失败 path=%s", vpath, exc_info=True)
         items = sorted(target_dir.glob(f".{tag}-*.bak"), key=_snapshot_sort_key, reverse=True)

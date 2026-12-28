@@ -194,6 +194,9 @@ def main():
     # ------------------------------------------------------------------ 7. run_daily 时机
     db.set_settings({"daily_report_hour": "23"})
     now_hour = datetime.now().hour
+    # 2.1.20：这一步依赖「当前几点」，白天跑是「未到点」、晚上 23 点后跑会撞上
+    # 「今天的日报已存在」。先把当天文件删掉，让两条分支各自验证自己的语义。
+    dailyreport.path_of(day).unlink(missing_ok=True)
     early = dailyreport.run_daily()
     if now_hour < 23:
         ok("未到点跳过并说明", early.get("skipped") and "未到生成时间" in early.get("reason", ""),

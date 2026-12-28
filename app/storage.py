@@ -58,6 +58,10 @@ def _spawn_rescan(root: str) -> None:
 
     def worker() -> None:
         try:
+            with _lock:
+                # 2.1.20：只扣「扫描开始时已经落盘」的那部分；扫描期间新写下的继续计入，
+                # 否则并发写会在这段窗口里被算漏（宁可保守一点）。
+                before = int(_unbanked.get(root, 0))
             total, complete = _scan(root)
             with _lock:
                 entry = _cache.setdefault(root, {})
@@ -65,6 +69,7 @@ def _spawn_rescan(root: str) -> None:
                 entry["complete"] = complete
                 entry["at"] = time.time()
                 entry["scanning"] = False
+                _unbanked[root] = max(0, int(_unbanked.get(root, 0)) - before)
         except Exception as exc:  # noqa: BLE001 - 后台线程不能把异常抛出去
             with _lock:
                 _last_error[root] = str(exc)
@@ -90,10 +95,14 @@ def usage(root: str, budget: float = SCAN_BUDGET) -> dict:
         if entry and entry.get("scanning"):
             # 前一次扫描还没补完，先把已知的（可能不完整的）用量给出去
             return dict(entry)
+    with _lock:
+        before_scan = int(_unbanked.get(root, 0))
     total, complete = _scan(root, budget)
     entry = {"bytes": total, "complete": complete, "scanning": not complete, "at": now}
     with _lock:
         _cache[root] = entry
+        # 2.1.20：扫描开始前已经落盘的字节现在进了 total，从 unbanked 里扣掉，避免重复计
+        _unbanked[root] = max(0, int(_unbanked.get(root, 0)) - before_scan)
     if not complete:
         _spawn_rescan(root)
     return dict(entry)
@@ -176,6 +185,14 @@ def reset_stats() -> None:
 _reserve_lock = threading.RLock()
 _reservations: dict[str, dict] = {}   # token -> {"root": str, "used": int, "reserved": int, "at": float}
 
+# 2.1.20（审查 P1-3）：口径统一。之前「已写字节」被算了两次——一次在目录扫描里
+# （半截文件本身就在盘上、体积已被扫到），一次在预留台账的 used 里，
+# 于是 10 GB 配额传一个 6 GB 文件，传到 5 GB 就被判超额。
+# 现在只保留两笔真实缺口：未落盘的 reserved + 「扫描之后才写下去、扫描里还没有」的 unbanked。
+# 每存一次新扫描结果就把对应的 unbanked 扣掉（扫描开始时已存在的部分），
+# 扫描期间写入的部分继续计入，宁可保守一点也不要算漏。
+_unbanked: dict[str, int] = {}
+
 # 2.1.12（审查 Q4）：预留令牌只在「上传结束」那一条正常路径上释放——进程被杀、
 # 客户端半路消失、连接被强关都会留下幽灵预留，让该目录的可用空间永远少一块。
 # 这里按「最后一次活动时间」做兜底清扫：超过 SWEEP_TTL 没有动静的令牌一律回收。
@@ -246,7 +263,11 @@ def release(token: str, nbytes: int) -> int:
 
 
 def commit(token: str, nbytes: int) -> int:
-    """预留转实写：预留减少、已写增加。返回该令牌累计实写量。"""
+    """预留转实写：预留减少、已写增加。返回该令牌累计实写量。
+
+    2.1.20：同时记入 ``_unbanked``——这批字节已经落盘，但要等下一次目录扫描才进 bytes，
+    在此之前必须由配额判定自己补上。
+    """
     n = max(0, int(nbytes or 0))
     with _reserve_lock:
         entry = _reservations.get(token)
@@ -255,6 +276,9 @@ def commit(token: str, nbytes: int) -> int:
         entry["reserved"] = max(0, int(entry["reserved"]) - n)
         entry["used"] = int(entry["used"]) + n
         entry["at"] = time.time()
+        root = str(entry.get("root") or "")
+        if n and root:
+            _unbanked[root] = int(_unbanked.get(root, 0)) + n
         return int(entry["used"])
 
 
@@ -294,6 +318,39 @@ def describe_reservations(root: str = "") -> dict:
             "reserved": sum(r for _root, _u, r in items)}
 
 
+def reserved_bytes(root: str = "") -> int:
+    """该目录下「已预留但还没落盘」的字节数。"""
+    _maybe_sweep()
+    root = str(root or "")
+    with _reserve_lock:
+        return sum(int(it["reserved"]) for it in _reservations.values() if it["root"] == root)
+
+
+def unbanked_bytes(root: str = "") -> int:
+    """已经落盘、但要等下一次目录扫描才会被算进去的字节数（2.1.20）。"""
+    with _reserve_lock:
+        return int(_unbanked.get(str(root or ""), 0))
+
+
+def footprint(root: str = "", extra: int = 0) -> dict:
+    """配额判定的唯一口径（2.1.20 / 审查 P1-3）。
+
+    = 扫描到的已用量 + 未落盘预留 + 扫描之后才写下去的字节 + 本次申请。
+    `admit()`（逐块写入）与 `check_quota()`（会话建立 / 管理台 / FTP 写前）都走这里，
+    两个协议得到的数字必须一致，也不会再把同一个文件的字节数算两遍。
+    """
+    root = str(root or "")
+    extra = max(0, int(extra or 0))
+    entry = usage(root) if root else {"bytes": 0, "complete": True, "scanning": False}
+    banked = int(entry.get("bytes") or 0)
+    reserved = reserved_bytes(root)
+    unbanked = unbanked_bytes(root)
+    return {"used": banked + reserved + unbanked + extra, "banked": banked,
+            "reserved": reserved, "unbanked": unbanked, "extra": extra,
+            "complete": bool(entry.get("complete", True)),
+            "scanning": bool(entry.get("scanning"))}
+
+
 def admit(token: str, root: str, quota_mb: int, nbytes: int, mode: str | None = None) -> dict:
     """写入前的原子判定 + 预留。
 
@@ -310,14 +367,17 @@ def admit(token: str, root: str, quota_mb: int, nbytes: int, mode: str | None = 
                 "mode": use_mode, "reason": ""}
     limit = quota * 1024 * 1024
     _maybe_sweep()
-    entry = usage(root)
-    complete = bool(entry.get("complete", True))
+    # 2.1.20：口径统一到 footprint。目录扫描（慢，不能持锁）先做，
+    # 「预留 + 扫描后新写」必须在锁内重新取，否则并发申请会各自看到旧的在途量。
+    banked_fp = footprint(root)
+    banked = int(banked_fp["banked"])
+    complete = bool(banked_fp["complete"])
     with _reserve_lock:
-        inflight = 0
-        for item in _reservations.values():
-            if item["root"] == root:
-                inflight += int(item["used"]) + int(item["reserved"])
-        used = int(entry.get("bytes") or 0) + inflight + n
+        reserved = sum(int(it["reserved"]) for it in _reservations.values()
+                       if it["root"] == root)
+        unbanked = int(_unbanked.get(root, 0))
+        inflight = reserved + unbanked
+        used = banked + inflight + n
         if use_mode == "strict" and not complete:
             _bump("rejected")
             _bump("strict_guarded")
@@ -370,17 +430,18 @@ def check_quota(root: str, quota_mb: int, pending_bytes: int | None = None,
     quota = int(quota_mb or 0)
     root = str(root or "")
     extra = max(0, int(pending_bytes or 0))
-    total_pending = extra + pending(root) if quota > 0 else 0
     if quota <= 0:
         return {"state": "unlimited", "over": False, "used": 0, "pending": 0,
                 "quota": 0, "limit": 0, "complete": True, "scanning": False}
-    entry = usage(root)
+    # 2.1.20（P1-3）：与 admit() 同一个口径，不再各自算一套在途量
     deadline = time.perf_counter() + max(0.0, wait)
-    while not entry.get("complete", True) and time.perf_counter() < deadline:
+    fp = footprint(root, extra=extra)
+    while not fp["complete"] and time.perf_counter() < deadline:
         time.sleep(0.1)
-        entry = usage(root)
-    complete = bool(entry.get("complete", True))
-    used = int(entry.get("bytes") or 0) + total_pending
+        fp = footprint(root, extra=extra)
+    complete = bool(fp["complete"])
+    used = int(fp["used"])
+    total_pending = int(fp["reserved"]) + int(fp["unbanked"]) + extra
     limit = quota * 1024 * 1024
     mode = MODE
     if mode == "strict" and not complete:
@@ -399,7 +460,10 @@ def check_quota(root: str, quota_mb: int, pending_bytes: int | None = None,
     over = state in ("over",)
     return {"state": state, "over": over, "used": used, "pending": total_pending,
             "quota": quota, "limit": limit, "complete": complete, "mode": mode,
-            "scanning": bool(entry.get("scanning"))}
+            "scanning": bool(fp.get("scanning")),
+            "banked": int(fp.get("banked") or 0),
+            "reserved": int(fp.get("reserved") or 0),
+            "unbanked": int(fp.get("unbanked") or 0)}
 
 
 def invalidate(root: str = "") -> None:
@@ -411,6 +475,8 @@ def invalidate(root: str = "") -> None:
             _cache.clear()
         if root:
             _last_error.pop(str(root), None)
+            # 2.1.20：缓存丢了，下一次会重扫把盘上一切算进来，unbanked 也就该清零
+            _unbanked[str(root)] = 0
 
 
 def describe(root: str = "") -> dict:

@@ -161,8 +161,17 @@ check("再累加", storage.add_upload(tok, 1024) == 5120)
 check("其它组不受影响", storage.pending(str(root_b)) == 0)
 desc = storage.describe_reservations(str(root_a))
 check("预留摘要含条数与字节", desc["count"] == 1 and desc["bytes"] == 5120, desc)
+# 2.1.20（审查 P1-3）口径：已落盘但还没被目录扫描算进去的字节记在 unbanked 里，
+# 未落盘的预留记在 reserved 里，两者都计入配额判定，且不会与扫描到的用量重复计。
+check("扫描前已写字节记在 unbanked", storage.unbanked_bytes(str(root_a)) == 5120,
+      storage.unbanked_bytes(str(root_a)))
+storage.reserve(tok, 8192)
+fp = storage.footprint(str(root_a))
+check("footprint 含未落盘预留且不与扫描重复计",
+      fp["reserved"] == 8192 and fp["used"] == fp["banked"] + fp["reserved"] + fp["unbanked"],
+      fp)
 info = storage.check_quota(str(root_a), 100, pending_bytes=0)
-check("配额判定会算上在途字节", info["pending"] >= 5120, info["pending"])
+check("配额判定会算上在途字节", info["pending"] >= 8192, info["pending"])
 tiny_root = TMP / "root_tiny"
 tiny_root.mkdir(exist_ok=True)
 (tiny_root / "big.bin").write_bytes(b"0" * (2 * 1024 * 1024))
