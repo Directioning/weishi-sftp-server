@@ -434,11 +434,24 @@ def _scan_one(real_path: str, vpath: str, ctx: dict) -> None:
         out = ((proc.stdout or "") + (proc.stderr or "")).strip()[:400]
         # MpCmdRun 返回码：0 未发现威胁，2 发现威胁，其他为扫描异常
         if proc.returncode == 2:
+            # 2.1.22：接线 upload_scan_action。设置里一直有这一项，但以前无论选什么
+            # 都只会隔离——「仅告警」等于没有实现。现在按设置分流，且只认白名单里的值：
+            # 写错/空值一律按隔离处理（安全侧默认，不能因为配置笔误放过威胁文件）。
+            action = (db.get_setting("upload_scan_action", "quarantine") or "").strip()
+            if action == "alert":
+                db.audit("virus", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
+                         path=vpath,
+                         detail=f"Defender 检出威胁，按设置仅告警（文件保留在原处）：{out}"[:400],
+                         success=False)
+                log.warning("上传文件检出威胁，按设置仅告警 path=%s", vpath)
+                return
             _quarantine_root.mkdir(parents=True, exist_ok=True)
             target = _quarantine_root / f"{time.strftime('%Y%m%d-%H%M%S')}-{_safe_name(os.path.basename(real_path))}"
             shutil.move(real_path, str(target))
             db.audit("virus", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),
-                     path=vpath, detail=f"Defender 检出威胁，已隔离：{out}", success=False)
+                     path=vpath,
+                     detail=f"Defender 检出威胁，已隔离到 quarantine（动作={action or 'quarantine'}）：{out}"[:400],
+                     success=False)
             log.warning("上传文件检出威胁并隔离 path=%s", vpath)
         elif proc.returncode == 0:
             db.audit("virus_scan", username=_ctx_user(ctx), ip=(ctx or {}).get("ip", ""),

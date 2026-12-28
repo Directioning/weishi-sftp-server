@@ -523,7 +523,10 @@
             <label for="upload_scan_action">检出后动作</label>
             <select id="upload_scan_action" name="upload_scan_action">
               <option value="quarantine" {{ 'selected' if s.upload_scan_action == 'quarantine' }}>隔离到 quarantine</option>
+              <option value="alert" {{ 'selected' if s.upload_scan_action == 'alert' }}>仅告警（保留文件）</option>
             </select>
+            <div class="hint">扫描是异步的，文件先落盘再检查，所以「仅告警」意味着威胁文件会留在原处——
+              只是多一条审计。默认隔离。</div>
           </div>
         </div>
       </div>

@@ -185,7 +185,10 @@ def build(app, ctx):
             daily_report_enabled = "1" if request.form.get("daily_report_enabled") else "0"
             daily_report_hour = _form_int("daily_report_hour", 7)
             upload_scan = "1" if request.form.get("upload_scan") else "0"
+            # 2.1.22：动作只收白名单值，写错按「隔离」存（安全侧默认，与扫描执行处一致）
             upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
+            if upload_action not in ("quarantine", "alert"):
+                upload_action = "quarantine"
             brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
             brand_company = (request.form.get("brand_company") or "").strip()[:40]
             brand_tagline = (request.form.get("brand_tagline") or "").strip()[:60]
