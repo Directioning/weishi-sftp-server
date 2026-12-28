@@ -351,6 +351,12 @@ ITEMS = [
     dict(key="backup_verify_stale_hours", group="磁盘保护与自动备份", label="备份过期阈值（小时）",
          hint="最新一份备份超过该小时数没有更新就发 P2 告警；建议至少大于两倍备份间隔（默认 36）。",
          recommend="36", effect="live"),
+    # 2.1.21：异地留档提醒
+    dict(key="backup_offsite_days", group="磁盘保护与自动备份", label="异地留档提醒周期（天）",
+         hint="备份只在本机，机器坏 / 中勒索就一起没了。台账记「上次拷到别处是哪天」，"
+              "超过该天数没登记就发 P2 提醒；填 0 关掉这条提醒（不改变备份本身）。"
+              "登记入口在「数据备份」页的备份台账里。",
+         recommend="7", effect="live"),
 
     # ---------------- 自愈与看门狗（2.1.1） ----------------
     dict(key="watchdog_enabled", group="自愈与看门狗", label="启用看门狗拉起",

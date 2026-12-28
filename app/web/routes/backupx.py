@@ -93,6 +93,20 @@ def build(app, ctx):
             flash(f"{target.name} 演练未通过：{record.get('detail') or '未知原因'}"[:200], "error")
         return redirect(url_for("backup_page"))
 
+    @_route(app, "/backup/offsite", methods=["POST"])
+    @login_required
+    def backup_offsite_mark():
+        """2.1.21：登记「备份已经拷到别处」，把异地留档提醒恢复掉。"""
+        denied = _owner_only()
+        if denied:
+            return denied
+        from ... import backupwatch
+        note = (request.form.get("note") or "").strip()[:120]
+        result = backupwatch.mark_offsite(note=note, actor=session["admin"])
+        flash(f"已登记异地留档：{result['date']}。提醒周期 "
+              f"{backupwatch.offsite_days()} 天后重新催。", "success")
+        return redirect(url_for("backup_page"))
+
     @_route(app, "/backup/restore-local", methods=["POST"])
     @login_required
     def backup_restore_local():

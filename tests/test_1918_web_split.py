@@ -151,7 +151,8 @@ def main():
     # 2.1.7 加 /selfcheck/export（自检报告一键导出）→ 129 条
     # 2.1.8 加 /onepager/export（一页纸）→ 130 条
     # 2.1.9 加 /upgrade/drill 与 /upgrade/drill/promote（沙盘回退演练 + 转正）→ 132 条
-    ok("#58 路由总数与基线一致（132）", len(live) == 132 and len(expected) == 132,
+    # 2.1.21 加 /backup/offsite（登记异地留档）→ 133 条
+    ok("#58 路由总数与基线一致（133）", len(live) == 133 and len(expected) == 133,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

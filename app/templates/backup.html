@@ -36,6 +36,22 @@
       未通过 <span class="mono">{{ watch.failed }}</span> 份。
     </p>
     {% if watch.rows %}
+    <p class="hint" style="margin-top:10px">
+      <strong>异地留档：</strong>{{ watch.offsite.detail }}
+      {% if watch.offsite.last %}（上次登记：<span class="mono">{{ watch.offsite.last }}</span>）{% endif %}
+      {% if watch.offsite.enabled %}
+      <form method="post" action="{{ url_for('backup_offsite_mark') }}" class="inline-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="text" name="note" id="offsite_note" maxlength="120"
+               aria-label="异地留档备注"
+               placeholder="备注，例如 拷到 U 盘 / 另一台机器"
+               style="width:220px">
+        <button class="btn btn-sm" type="submit">登记已异地留档</button>
+      </form>
+      {% endif %}
+      <br>周期在「系统设置 → 磁盘保护与自动备份 → 异地留档提醒周期（天）」改，填 0 关闭提醒。
+      这条提醒只记账，不动备份文件本身。
+    </p>
     <div class="table-scroll">
     <table>
       <tr><th style="width:26%" scope="col">备份文件</th><th style="width:14%" scope="col">生成时间</th>

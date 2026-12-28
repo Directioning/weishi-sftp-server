@@ -687,6 +687,12 @@
           <input id="backup_verify_stale_hours" name="backup_verify_stale_hours" type="number" min="1" max="720" value="{{ s.backup_verify_stale_hours }}">
           <div class="hint">最新一份备份超过该小时数未更新就发 P2 告警；建议大于两倍备份间隔。</div>
         </div>
+        <div class="field">
+          <label for="backup_offsite_days">异地留档提醒周期（天）</label>
+          <input id="backup_offsite_days" name="backup_offsite_days" type="number" min="0" max="365" value="{{ s.backup_offsite_days }}">
+          <div class="hint">备份只在本机，机器坏了就一起没了。超过该天数没在「数据备份」页登记
+            「已异地留档」就发 P2 提醒；填 0 关闭这条提醒（不影响备份本身）。</div>
+        </div>
       </div>
       {% if auto_backups %}
       <div class="hint" style="margin-top:8px">

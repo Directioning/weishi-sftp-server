@@ -1,5 +1,5 @@
 {
-  "count": 132,
+  "count": 134,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -182,6 +182,13 @@
     {
       "endpoint": "backup_drill_local",
       "rule": "/backup/drill-local",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "backup_offsite_mark",
+      "rule": "/backup/offsite",
       "methods": [
         "POST"
       ]
@@ -491,6 +498,13 @@
       ]
     },
     {
+      "endpoint": "onepager_export",
+      "rule": "/onepager/export",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "endpoint": "pending_page",
       "rule": "/pending",
       "methods": [
@@ -514,6 +528,27 @@
     {
       "endpoint": "pending_cleanup_now",
       "rule": "/pending/cleanup",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "pending_reconcile",
+      "rule": "/pending/reconcile",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "pending_reconcile_adopt",
+      "rule": "/pending/reconcile/adopt",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "pending_reconcile_clean",
+      "rule": "/pending/reconcile/clean",
       "methods": [
         "POST"
       ]
@@ -632,6 +667,20 @@
       ]
     },
     {
+      "endpoint": "selfcheck_export",
+      "rule": "/selfcheck/export",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "selfcheck_run",
+      "rule": "/selfcheck/run",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "endpoint": "server_control",
       "rule": "/server/<action>",
       "methods": [
@@ -736,6 +785,20 @@
       "rule": "/upgrade",
       "methods": [
         "GET"
+      ]
+    },
+    {
+      "endpoint": "upgrade_drill",
+      "rule": "/upgrade/drill",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "upgrade_drill_promote",
+      "rule": "/upgrade/drill/promote",
+      "methods": [
+        "POST"
       ]
     },
     {
@@ -882,62 +945,6 @@
     {
       "endpoint": "version_restore",
       "rule": "/versions/<int:snap_id>/restore",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "selfcheck_run",
-      "rule": "/selfcheck/run",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "pending_reconcile",
-      "rule": "/pending/reconcile",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "pending_reconcile_clean",
-      "rule": "/pending/reconcile/clean",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "pending_reconcile_adopt",
-      "rule": "/pending/reconcile/adopt",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "selfcheck_export",
-      "rule": "/selfcheck/export",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "onepager_export",
-      "rule": "/onepager/export",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "upgrade_drill",
-      "rule": "/upgrade/drill",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "upgrade_drill_promote",
-      "rule": "/upgrade/drill/promote",
       "methods": [
         "POST"
       ]

@@ -111,6 +111,11 @@ def main():
        rows[0]["size_text"])
     ok("视图说明提到检查通过", "通过" in rows[0]["detail"], rows[0]["detail"])
 
+    # 2.1.21 起「一切正常」的口径多了异地留档这一项：备份可用但只在本机，
+    # 摘要会给出 warn（异地留档有独立用例，见 test_2121_history_offsite.py）。
+    # 这里先登记一次异地留档，让本用例继续只测 2.1.0 的验真结论。
+    db.set_settings({"backup_offsite_last": time.strftime("%Y-%m-%d")})
+
     summary = backupwatch.summary()
     ok("摘要 total=1", summary["total"] == 1, summary["total"])
     ok("摘要 verified=1", summary["verified"] == 1)

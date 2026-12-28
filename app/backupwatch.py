@@ -37,6 +37,11 @@ ACTOR = "system"
 DEFAULT_STALE_HOURS = 36
 MIN_STALE_HOURS = 1
 MAX_STALE_HOURS = 24 * 30
+# 2.1.21：异地留档提醒。本机备份再多，机器本身坏了一样全没，所以另记一笔「拷到别处是哪天」。
+OFFSITE_LAST_KEY = "backup_offsite_last"
+OFFSITE_DAYS_KEY = "backup_offsite_days"
+DEFAULT_OFFSITE_DAYS = 7
+MAX_OFFSITE_DAYS = 365
 
 
 def ledger_path() -> Path:
@@ -138,6 +143,73 @@ def _size_text(size: int) -> str:
     if size >= 1024:
         return f"{size / 1024:.1f} KB"
     return f"{size} 字节"
+
+
+# ---------------- 2.1.21：异地留档 ----------------
+def offsite_days() -> int:
+    """异地留档的提醒周期（天）；0 表示关掉这条提醒。"""
+    value = db.get_int_setting(OFFSITE_DAYS_KEY, DEFAULT_OFFSITE_DAYS)
+    return max(0, min(MAX_OFFSITE_DAYS, value))
+
+
+def offsite_last() -> str:
+    return (db.get_setting(OFFSITE_LAST_KEY, "") or "").strip()
+
+
+def _days_since(stamp: str, today: datetime | None = None) -> int | None:
+    """「登记日期」到今天的整日差；日期解析不了返回 None（按未登记处理）。"""
+    today = (today or datetime.now()).date()
+    try:
+        when = datetime.strptime(stamp[:10], "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+    return (today - when).days
+
+
+def offsite_state(now: datetime | None = None) -> dict[str, Any]:
+    """异地留档状态：周期、上次登记日期、距今天数、是否逾期。
+
+    判定口径（写在这里以免以后被改乱）：
+
+    * 周期 0 → 关闭提醒，永远不逾期（用户明确不想被提醒这件事）；
+    * 从来没登记过 → 逾期，说明「还没拷出去过」；
+    * 备份目录里一份备份都没有 → 不单独提醒异地（先解决「有没有备份」）；
+    * 其余按「距上次登记的天数 > 周期」判逾期，正好等于周期那天不催。
+    """
+    limit = offsite_days()
+    last = offsite_last()
+    age = _days_since(last, now)
+    if limit == 0:
+        return {"enabled": False, "days": 0, "last": last, "age_days": age,
+                "overdue": False, "detail": "异地留档提醒已关闭"}
+    if not files():
+        return {"enabled": True, "days": limit, "last": last, "age_days": age,
+                "overdue": False, "detail": "备份目录里还没有备份，先让自动备份跑一次"}
+    if age is None:
+        return {"enabled": True, "days": limit, "last": last, "age_days": None,
+                "overdue": True,
+                "detail": f"还没有登记过异地留档（提醒周期 {limit} 天）："
+                          "备份只在本机，机器坏了就一起没了"}
+    overdue = age > limit
+    if overdue:
+        detail = f"上次异地留档是 {age} 天前（提醒周期 {limit} 天）：备份只在本机，建议拷一份到别处"
+    else:
+        detail = f"上次异地留档是 {age} 天前（周期 {limit} 天），在窗口内"
+    return {"enabled": True, "days": limit, "last": last, "age_days": age,
+            "overdue": overdue, "detail": detail}
+
+
+def mark_offsite(note: str = "", actor: str = ACTOR,
+                 now: datetime | None = None) -> dict[str, Any]:
+    """登记「已经拷到别处」：写日期、留审计、把提醒恢复掉。"""
+    stamp = (now or datetime.now()).strftime("%Y-%m-%d")
+    db.set_settings({OFFSITE_LAST_KEY: stamp})
+    detail = f"登记异地留档：{stamp}"
+    if (note or "").strip():
+        detail += f"，备注：{note.strip()[:120]}"
+    db.audit("backup_offsite_mark", username=actor or ACTOR, detail=detail[:400])
+    sent = notify()
+    return {"ok": True, "date": stamp, "detail": detail, "alerts": sent}
 
 
 def verify_file(path: Path, *, audit: bool = True) -> dict[str, Any]:
@@ -249,6 +321,7 @@ def summary(now: float | None = None) -> dict[str, Any]:
     failed = [r for r in rows if r["status"] == "failed"]
     latest = rows[0] if rows else None
     state = stale(now)
+    offsite = offsite_state(now)
     if not rows:
         headline = "还没有备份"
         level = "off"
@@ -260,6 +333,9 @@ def summary(now: float | None = None) -> dict[str, Any]:
         level = "warn"
     elif latest and latest["status"] == "unverified":
         headline = "最新备份尚未验真"
+        level = "warn"
+    elif offsite["overdue"]:
+        headline = "备份已可用，但还没异地留档"
         level = "warn"
     else:
         headline = f"最新备份已验真可用（{latest['verified_at']}）"
@@ -276,6 +352,7 @@ def summary(now: float | None = None) -> dict[str, Any]:
         "stale_detail": state["detail"],
         "threshold": state["threshold"],
         "enabled": enabled(),
+        "offsite": offsite,
         "headline": headline,
         "level": level,
         "rows": rows,
@@ -317,6 +394,15 @@ def notify() -> dict[str, Any]:
     elif latest and latest["status"] == "verified":
         sent["backup_verify_fail"] = (
             "resolved" if _resolve_all("backup_verify_fail") else "noop")
+    # 2.1.21：异地留档逾期。只提醒「有没有拷出去」，不改备份本身任何状态。
+    offsite = info["offsite"]
+    if offsite["overdue"]:
+        alerts.notify_event("backup_offsite", username=ACTOR,
+                            detail=offsite["detail"], success=False, level="P2")
+        sent["backup_offsite"] = "sent"
+    else:
+        sent["backup_offsite"] = (
+            "resolved" if _resolve_all("backup_offsite") else "noop")
     return sent
 
 
