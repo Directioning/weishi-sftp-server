@@ -116,8 +116,23 @@
       备份包含数据库、SSH 主机密钥、审计哈希链密钥（secret.key）、来源白名单与证书。
       主机密钥和 secret.key 属于凭证级文件：拿到备份即可冒充本服务器，请按密级保管。
     </div>
+    <div class="hint" style="color:#b42318">
+      <strong>未加密的包等同管理员凭证。</strong>
+      口令加密只对手工导出生效：自动备份的口令若存在本机配置里，而 secret.key 又必须随包带走，
+      拿到包的人可以顺链把口令解出来，所以自动备份固定不加密（文件名带 <span class="mono">-plain</span>），
+      要出门的包请用下面的口令加密导出。
+    </div>
     <form method="post" action="{{ url_for('backup_create') }}" class="inline-form">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <div class="form-grid one">
+        <div class="field">
+          <label for="passphrase">导出加密口令（可选，至少 8 位）</label>
+          <input id="passphrase" name="passphrase" type="password" autocomplete="new-password"
+                 placeholder="留空则导出明文包">
+          <div class="hint">填写后整包加密（scrypt + AES-256-GCM），文件名带 <span class="mono">-enc</span>；
+            口令不落盘、不进日志，<strong>丢了口令这个包就再也打不开</strong>。</div>
+        </div>
+      </div>
       <button class="btn btn-primary" type="submit">生成并下载备份</button>
     </form>
   </div>
@@ -139,6 +154,12 @@
           <label for="confirm">输入 RESTORE 确认</label>
           <input id="confirm" name="confirm" type="text" placeholder="RESTORE" autocomplete="off">
         </div>
+        <div class="field">
+          <label for="restore_passphrase">加密包口令（明文包留空）</label>
+          <input id="restore_passphrase" name="passphrase" type="password"
+                 autocomplete="off" placeholder="仅加密包需要填写">
+          <div class="hint">口令错误会在解出任何内容之前失败，现有数据不会被改动。</div>
+        </div>
       </div>
       <button class="btn btn-danger" type="submit">上传并暂存恢复</button>
     </form>
@@ -159,6 +180,10 @@
           <label for="plan_file">旧机导出的备份文件（.wftpbackup）</label>
           <input id="plan_file" name="file" type="file" accept=".wftpbackup,.zip" required>
           <div class="hint">只读检查：包是否完整、账号组目录在本机是否存在、配额是否超出盘余量、密钥是否齐全。不改任何文件。</div>
+        </div>
+        <div class="field">
+          <label for="plan_passphrase">加密包口令（明文包留空）</label>
+          <input id="plan_passphrase" name="passphrase" type="password" autocomplete="off">
         </div>
       </div>
       <button class="btn" type="submit">检查能否迁移</button>
@@ -196,6 +221,10 @@
           <label for="drill_file">要演练的备份文件（.wftpbackup）</label>
           <input id="drill_file" name="file" type="file" accept=".wftpbackup,.zip" required>
           <div class="hint">把包解到临时目录里真的恢复一遍：核对核心表、结构版本、条数、主机密钥可加载与审计链密钥，全部通过才清理临时目录。生产库与生产密钥全程不动。</div>
+        </div>
+        <div class="field">
+          <label for="drill_passphrase">加密包口令（明文包留空）</label>
+          <input id="drill_passphrase" name="passphrase" type="password" autocomplete="off">
         </div>
       </div>
       <button class="btn" type="submit">执行恢复演练</button>

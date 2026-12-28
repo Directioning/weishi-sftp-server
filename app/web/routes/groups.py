@@ -12,7 +12,7 @@ from flask import (Response, abort, current_app, flash, g, jsonify, redirect,
 
 from . import route as _route
 from .. import helpers as _helpers
-from ... import batch
+from ... import batch, pathguard
 
 
 def build(app, ctx):
@@ -72,7 +72,11 @@ def build(app, ctx):
             errors.append("访问文件夹必须是绝对路径，例如 D:\\SFTP\\人事部。")
         else:
             root_dir = os.path.normpath(root_dir)
-            if not os.path.isdir(root_dir):
+            # 2.1.12（审查 P0-4）：盘符根、系统目录、程序目录、数据目录一律拒绝
+            danger = pathguard.check_root(root_dir)
+            if danger:
+                errors.append(danger)
+            elif not os.path.isdir(root_dir):
                 if request.form.get("create_dir"):
                     try:
                         os.makedirs(root_dir, exist_ok=True)

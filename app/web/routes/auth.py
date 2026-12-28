@@ -162,8 +162,16 @@ def build(app, ctx):
                     flash("动态口令不正确，请确认手机时间准确后重试。", "error")
                 else:
                     recovery = [secrets.token_hex(4) for _ in range(8)]
-                    db.update_admin_totp(admin["username"], encrypt_secret(secret), 1,
-                                         encrypt_secret(" ".join(recovery)), step)
+                    # 2.1.12（审查 P1-8）：加密失败必须明确报错，不能把 TOTP 种子按明文存库
+                    try:
+                        enc_secret = encrypt_secret(secret)
+                        enc_recovery = encrypt_secret(" ".join(recovery))
+                    except SecretCryptoError as exc:
+                        db.audit("totp_enable", username=admin["username"], ip=_client_ip(),
+                                 detail=f"启用 TOTP 失败：{exc}", success=False)
+                        flash(f"启用失败：{exc}。请检查数据目录的 secret.key 是否可写。", "error")
+                        return redirect(url_for("account_totp"))
+                    db.update_admin_totp(admin["username"], enc_secret, 1, enc_recovery, step)
                     session.pop("totp_setup_secret", None)
                     db.audit("totp_enable", username=admin["username"], ip=_client_ip(),
                              detail="启用 TOTP 双因素")

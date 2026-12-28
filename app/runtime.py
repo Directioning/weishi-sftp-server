@@ -15,7 +15,7 @@ from typing import Any
 
 from . import database as db
 from .config import APP_NAME, APP_VERSION, DATA_DIR, LOG_PATH
-from . import autobackup, diskguard, heartbeat, limits
+from . import autobackup, diskguard, heartbeat, limits, storage
 from .maintenance import MaintenanceLoop
 from .monitor import start_samples
 from .security import LoginGuard, hash_password
@@ -490,6 +490,13 @@ class Runtime:
                                            else "；".join((report.get("warnings") or [])[:2])))
             return text + (f"；清理 {pruned} 份过期日报" if pruned else "")
 
+        def sweep_reservations() -> str:
+            """2.1.12（审查 Q4）：回收连接异常中断后遗留的配额预留，避免空间永远少一块。"""
+            result = storage.sweep_orphans()
+            if not result.get("removed"):
+                return "无超时上传预留"
+            return "回收超时上传预留 %d 个（%d 字节）" % (result["removed"], result["bytes"])
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("backup_verify", backup_verify),
                 ("integrity_check", integrity_check),
@@ -501,6 +508,7 @@ class Runtime:
                 ("db_integrity", db_integrity), ("audit_watch", audit_watch),
                 ("cleanup_pending", cleanup_pending), ("resume_reconcile", resume_reconcile),
                 ("retention_sweep", retention_sweep),
+                ("sweep_reservations", sweep_reservations),
                 ("scheduled_report", scheduled_report)]
 
     def maintenance_status(self) -> dict[str, Any]:

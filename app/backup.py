@@ -30,6 +30,7 @@ from typing import Any
 
 from .config import (APP_NAME, APP_VERSION, DATA_DIR, DB_PATH, HOST_KEY_PATH,
                      SECRET_KEY_PATH)
+from . import backupcrypto as _crypto
 
 log = logging.getLogger("backup")
 
@@ -241,8 +242,12 @@ def _ensure_credentials() -> None:
             f"SSH 主机密钥不存在且无法生成（{type(exc).__name__}），请先启动一次 SFTP 服务后再备份。")
 
 
-def create_backup() -> tuple[bytes, dict[str, Any]]:
-    """生成备份字节流与 manifest。"""
+def create_backup(passphrase: str | None = None) -> tuple[bytes, dict[str, Any]]:
+    """生成备份字节流与 manifest。
+
+    passphrase 非空时整包套一层口令保护（`backupcrypto`）；自动备份不传口令，
+    保持明文并在管理台挂红条（见模块说明里的循环保护问题）。
+    """
     if not DB_PATH.exists():
         raise BackupError("数据库不存在，无法备份。")
     _ensure_credentials()
@@ -288,6 +293,14 @@ def create_backup() -> tuple[bytes, dict[str, Any]]:
         zf.writestr(SUMS_NAME, _sums_text(entries))
     blob = buf.getvalue()
 
+    if passphrase:
+        try:
+            blob = _crypto.encrypt_blob(blob, str(passphrase), app_version=APP_VERSION,
+                                        created_at=manifest["created_at"])
+        except _crypto.BackupCryptoError as exc:
+            raise BackupError(f"备份加密失败：{exc}")
+        manifest["encrypted"] = True
+
     try:
         LAST_BACKUP.write_text(json.dumps(
             {"created_at": manifest["created_at"], "size": len(blob),
@@ -298,13 +311,37 @@ def create_backup() -> tuple[bytes, dict[str, Any]]:
     return blob, manifest
 
 
-def backup_filename(when: datetime | None = None) -> str:
+def backup_filename(when: datetime | None = None, encrypted: bool = False) -> str:
+    """备份文件名。
+
+    2.1.12：文件名里带上是否加密——`-enc` 表示口令保护，`-plain` 表示明文
+    （内含 host_key / secret.key，等同管理员凭证），避免拿到包的人误判。
+    """
     stamp = (when or datetime.now()).strftime("%Y%m%d-%H%M%S")
-    return f"WeishiFTP-backup-{stamp}{SUFFIX}"
+    mark = "-enc" if encrypted else "-plain"
+    return f"WeishiFTP-backup-{stamp}{mark}{SUFFIX}"
 
 
-def inspect_backup(blob: bytes) -> dict[str, Any]:
+def is_encrypted(blob: bytes) -> bool:
+    """这个包是不是口令保护的容器。"""
+    return _crypto.is_encrypted(blob)
+
+
+def _plain_blob(blob: bytes, passphrase: str | None = None) -> bytes:
+    """加密包先解开；明文包原样返回。口令错统一转成 BackupError。"""
+    if not _crypto.is_encrypted(blob):
+        return blob
+    if not passphrase:
+        raise BackupError("这是口令保护的备份包，请填写导出时设置的口令。")
+    try:
+        return _crypto.decrypt_blob(blob, str(passphrase))
+    except _crypto.BackupCryptoError as exc:
+        raise BackupError(str(exc))
+
+
+def inspect_backup(blob: bytes, passphrase: str | None = None) -> dict[str, Any]:
     """校验备份文件，返回 manifest；任一项不符抛 BackupError。"""
+    blob = _plain_blob(blob, passphrase)
     if not blob:
         raise BackupError("备份文件为空。")
     try:
@@ -366,15 +403,21 @@ def inspect_backup(blob: bytes) -> dict[str, Any]:
     return manifest
 
 
-def stage_restore(blob: bytes) -> dict[str, Any]:
-    """校验并暂存备份，服务下次启动时生效。"""
-    manifest = inspect_backup(blob)
+def stage_restore(blob: bytes, passphrase: str | None = None) -> dict[str, Any]:
+    """校验并暂存备份，服务下次启动时生效。
+
+    加密包在这里解成明文再暂存：暂存目录本身就在数据目录里（旁边就是 secret.key），
+    没有额外暴露面；口令本身不落盘，重启生效时不需要再输入。
+    """
+    manifest = inspect_backup(blob, passphrase)
+    plain = _plain_blob(blob, passphrase)
     PENDING_DIR.mkdir(parents=True, exist_ok=True)
-    PENDING_ZIP.write_bytes(blob)
+    PENDING_ZIP.write_bytes(plain)
     PENDING_META.write_text(json.dumps(
         {"staged_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-         "manifest": manifest, "size": len(blob),
-         "sha256": _sha256_bytes(blob)}, ensure_ascii=False, indent=2),
+         "manifest": manifest, "size": len(plain),
+         "encrypted_input": _crypto.is_encrypted(blob),
+         "sha256": _sha256_bytes(plain)}, ensure_ascii=False, indent=2),
         encoding="utf-8")
     log.warning("已暂存恢复包：%s（服务重启后生效）", manifest.get("created_at"))
     return manifest
@@ -428,7 +471,7 @@ def _free_mb(path: Path) -> int | None:
         return None
 
 
-def plan_migration(blob: bytes) -> dict[str, Any]:
+def plan_migration(blob: bytes, passphrase: str | None = None) -> dict[str, Any]:
     """跨机迁移前检查：这台机器能不能把备份里的账号 / 目录 / 配额原样落地。
 
     只做只读判断，不改任何文件。结论分三级：
@@ -442,7 +485,7 @@ def plan_migration(blob: bytes) -> dict[str, Any]:
         checks.append({"item": item, "status": status, "detail": detail})
 
     try:
-        manifest = inspect_backup(blob)
+        manifest = inspect_backup(blob, passphrase)
     except BackupError as exc:
         add("备份包校验", "block", str(exc))
         result = {"ok": False, "checks": checks, "conflicts": [str(exc)],
@@ -531,7 +574,7 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 DRILL_TABLES = ("groups", "users", "audit_logs", "db_migrations")
 
 
-def drill_restore(blob: bytes) -> dict[str, Any]:
+def drill_restore(blob: bytes, passphrase: str | None = None) -> dict[str, Any]:
     """恢复演练：把包解到临时目录里真恢复一遍并验证，生产数据完全不动。"""
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     checks: list[dict[str, Any]] = []
@@ -540,18 +583,19 @@ def drill_restore(blob: bytes) -> dict[str, Any]:
         checks.append({"item": item, "ok": bool(ok), "detail": detail})
 
     try:
-        manifest = inspect_backup(blob)
+        manifest = inspect_backup(blob, passphrase)
+        plain = _plain_blob(blob, passphrase)
     except BackupError as exc:
         add("备份包校验", False, str(exc))
         result = {"ok": False, "checks": checks, "drilled_at": stamp, "workdir": ""}
         _write_json(LAST_DRILL, result)
         return result
-    add("备份包校验", True, f"{len(blob)} 字节，逐文件 SHA256 通过")
+    add("备份包校验", True, f"{len(plain)} 字节，逐文件 SHA256 通过")
 
     workdir = Path(tempfile.mkdtemp(prefix="wftp-drill-"))
     kept = True
     try:
-        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
+        with zipfile.ZipFile(io.BytesIO(plain)) as zf:
             # 2.1.12（审查 P0-1）：不再 extractall，逐成员按白名单落盘（杜绝 ../ 与绝对路径）
             for item in manifest.get("files", []):
                 name = item["name"]

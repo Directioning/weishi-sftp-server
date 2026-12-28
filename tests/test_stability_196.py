@@ -355,12 +355,13 @@ check("生成的证书能装进 TLS 上下文", True)
 rt2 = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
 tasks = rt2._maintenance_tasks()
 names = [n for n, _ in tasks]
-check("维护任务含十七项（2.0.6 审计巡检 / 2.0.12 续传对账 / 2.0.14 到期提醒与空置 / 2.0.16 保留 / 2.1.0 备份验真 / 2.1.2 完整性体检 / 2.1.3 健康日报）",
+check("维护任务含十八项（2.0.6 审计巡检 / 2.0.12 续传对账 / 2.0.14 到期提醒 / 2.0.16 保留 / 2.1.0 备份验真 / 2.1.2 完整性体检 / 2.1.3 健康日报 / 2.1.12 预留清扫）",
       names == ["purge_recycle", "prune_logs", "auto_backup", "backup_verify",
                 "integrity_check", "daily_report", "expire_accounts",
                 "warn_expiring", "idle_watch", "check_disk",
                 "recover_audit", "db_integrity", "audit_watch", "cleanup_pending",
-                "resume_reconcile", "retention_sweep", "scheduled_report"],
+                "resume_reconcile", "retention_sweep", "sweep_reservations",
+                "scheduled_report"],
       names)
 funcs = dict(tasks)
 db.set_settings({"log_retention_days": "0"})
@@ -371,3 +372,4 @@ check("磁盘检查返回可读结果", bool(funcs["check_disk"]()), funcs["chec
 
 print("\n== 1.9.6 服务稳定性与自动备份测试：通过 %d 项，失败 %d 项 ==" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
+

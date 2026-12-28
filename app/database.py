@@ -744,19 +744,38 @@ _AUDIT_SUPPRESS: dict[tuple[str, str, str], dict[str, Any]] = {}
 _AUDIT_SUPPRESS_LAST = time.time()
 _AUDIT_SUPPRESS_WINDOW = 60.0
 _AUDIT_SECRET_CACHE: bytes | None = None
+# 2.1.12（审查 P1-8）：本进程是否因为 secret.key 缺失而临时生成了新密钥。
+# 为真时此前写入的审计行无法通过哈希校验，完整性页要显式说出来，而不是悄悄算错。
+_AUDIT_SECRET_GENERATED = False
+
+
+def audit_secret_generated() -> bool:
+    """审计链密钥是否在本次运行中被重新生成（缺失后新建）。"""
+    return _AUDIT_SECRET_GENERATED
 
 
 def _audit_secret() -> bytes:
-    global _AUDIT_SECRET_CACHE
+    """审计链哈希用的密钥。
+
+    2.1.12（审查 P1-8）：不再退回到公开常量 `b"weishi-audit-fallback"`——
+    那个常量谁都知道，等于任何人拿它就能重算整条链，篡改检测形同虚设。
+    现在缺失就生成并落盘（并标记，让完整性检查把「历史行无法校验」讲清楚）。
+    """
+    global _AUDIT_SECRET_CACHE, _AUDIT_SECRET_GENERATED
     if _AUDIT_SECRET_CACHE is None:
         try:
             from .config import SECRET_KEY_PATH
-            if SECRET_KEY_PATH.exists():
-                _AUDIT_SECRET_CACHE = SECRET_KEY_PATH.read_bytes()
-        except OSError:
-            log.debug("database.py:662 except OSError:", exc_info=True)
-        if not _AUDIT_SECRET_CACHE:
-            _AUDIT_SECRET_CACHE = b"weishi-audit-fallback"
+            from .security import load_or_create_secret
+            exists = SECRET_KEY_PATH.exists()
+            _AUDIT_SECRET_CACHE = load_or_create_secret(SECRET_KEY_PATH)
+            if not exists:
+                _AUDIT_SECRET_GENERATED = True
+                log.warning("审计链密钥 secret.key 缺失，已生成新密钥：%s；"
+                            "此前的审计行将无法通过哈希校验", SECRET_KEY_PATH)
+        except Exception:  # noqa: BLE001 - 无法落盘时仍然要能写审计，用进程内临时密钥
+            _AUDIT_SECRET_CACHE = os.urandom(32)
+            _AUDIT_SECRET_GENERATED = True
+            log.error("审计链密钥不可用，本次运行使用进程内临时密钥", exc_info=True)
     return _AUDIT_SECRET_CACHE
 
 

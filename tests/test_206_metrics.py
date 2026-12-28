@@ -318,7 +318,7 @@ from app import runtime as runtime_mod  # noqa: E402
 rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
 names = [n for n, _ in rt._maintenance_tasks()]
 check("维护任务含审计巡检", "audit_watch" in names, names)
-check("维护任务共十七项（2.0.16 保留策略 / 2.1.0 备份验真 / 2.1.2 完整性体检 / 2.1.3 健康日报）", len(names) == 17, names)
+check("维护任务共十八项（2.1.3 健康日报 / 2.1.12 预留清扫）", len(names) == 18, names)
 watch = dict(rt._maintenance_tasks())["audit_watch"]()
 check("审计巡检可执行", isinstance(watch, str) and watch, watch)
 
@@ -404,3 +404,4 @@ check("样式含 badge-warn", ".badge-warn" in css, css.find(".badge-warn"))
 
 print("\n结果：通过 %d 项，失败 %d 项" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
+

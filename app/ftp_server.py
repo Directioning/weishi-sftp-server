@@ -36,6 +36,50 @@ from .security import (
 
 log = logging.getLogger("ftp")
 
+# 2.1.12：FTP 侧权限位缓存。pyftpdlib 每个命令都会问一次 `authorizer.get_perms()`，
+# 原来每次都 `db.get_user_by_name()` 查库（含一次 group 查询），一个 dir 列表要查几十次。
+# 这里按账号缓存 10 秒；管理员改权限 / 踢会话时用 `invalidate_perms()` 立即失效，
+# 所以「改完立刻生效」仍然成立，只是不再把查询压到每条命令上。
+PERM_CACHE_TTL = 10.0
+_perm_cache: dict[str, tuple[float, str]] = {}
+_perm_lock = threading.Lock()
+
+
+def invalidate_perms(username: str = "") -> int:
+    """清掉某个账号（或全部）的权限缓存；返回清掉的条数。"""
+    with _perm_lock:
+        if username:
+            return 1 if _perm_cache.pop(str(username), None) is not None else 0
+        n = len(_perm_cache)
+        _perm_cache.clear()
+        return n
+
+
+def _perms_for(username: str) -> str:
+    """按账号权限位算 pyftpdlib 权限字符（带缓存）。"""
+    name = str(username or "")
+    if not name:
+        return ""
+    now = time.time()
+    with _perm_lock:
+        hit = _perm_cache.get(name)
+        if hit and now - hit[0] < PERM_CACHE_TTL:
+            return hit[1]
+    user = db.get_user_by_name(name)
+    chars = ""
+    if user:
+        bits = effective_perms(user)
+        if has_perm(bits, PERM_READ):
+            chars += "elr"      # 列表 / 进目录 / 下载
+        if has_perm(bits, PERM_WRITE):
+            chars += "awm"      # 上传 / 续写 / 建目录
+        if has_perm(bits, PERM_DELETE):
+            chars += "df"       # 删除 / 重命名
+    with _perm_lock:
+        _perm_cache[name] = (now, chars)
+    return chars
+
+
 CERT_PATH = DATA_DIR / "ftp_cert.pem"
 KEY_PATH = DATA_DIR / "ftp_key.pem"
 
@@ -731,18 +775,8 @@ class _Authorizer:
     def get_perms(self, username):
         # 2.1.12（审查 P0-3）：按账号真实权限位映射 pyftpdlib 权限字符，
         # 不再返回全集；M（chmod）永不给，FTP 侧不提供改属性能力。
-        user = db.get_user_by_name(str(username or ""))
-        if not user:
-            return ""
-        bits = effective_perms(user)
-        chars = ""
-        if has_perm(bits, PERM_READ):
-            chars += "elr"      # 列表 / 进目录 / 下载
-        if has_perm(bits, PERM_WRITE):
-            chars += "awm"      # 上传 / 续写 / 建目录
-        if has_perm(bits, PERM_DELETE):
-            chars += "df"       # 删除 / 重命名
-        return chars
+        # 2.1.12：结果按账号缓存（见 _perms_for），改权限 / 踢会话时立即失效。
+        return _perms_for(username)
 
     def has_perm(self, username, perm, path=None):
         # 2.1.12（审查 P0-3）：细粒度仍由 _VirtualFS 按路径判定，
@@ -955,6 +989,8 @@ class FTPServerApp:
 
     def kick_user(self, username: str) -> int:
         count = 0
+        # 2.1.12：踢人时顺手清掉权限缓存，避免「已降权但缓存里还是旧权限」的窗口
+        invalidate_perms(username)
         with self._session_lock:
             sids = [sid for sid, s in self.sessions.items() if s.username == username]
         for sid in sids:

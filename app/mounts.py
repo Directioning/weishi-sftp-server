@@ -52,6 +52,11 @@ def clean_path(value: str) -> tuple[str, str]:
         return "", "目录路径不能为空"
     if not os.path.isabs(path):
         return path, "目录路径必须是绝对路径，例如 D:\\data\\finance"
+    # 2.1.12（审查 P0-4）：与账号组根目录同一套护栏（盘符根 / 系统目录 / 程序目录 / 数据目录）
+    from . import pathguard
+    danger = pathguard.check_root(path)
+    if danger:
+        return path, danger
     if not os.path.isdir(path):
         return path, "目录不存在或不可访问：%s" % path
     return os.path.normpath(path), ""

@@ -348,19 +348,20 @@ def build(app, ctx):
         if denied:
             return denied
         from ... import backup as backup_mod
+        passphrase = (request.form.get("passphrase") or "").strip()
         try:
-            blob, manifest = backup_mod.create_backup()
+            blob, manifest = backup_mod.create_backup(passphrase or None)
         except backup_mod.BackupError as exc:
             flash(str(exc), "error")
             return redirect(url_for("backup_page"))
         db.audit("backup_create", username=session["admin"], ip=_client_ip(),
-                 detail=(f"生成备份 {len(blob)} 字节，程序 {manifest['app_version']}，"
-                         f"账号 {manifest['counts']['users']}、组 {manifest['counts']['groups']}、"
-                         f"审计 {manifest['counts']['audit']} 条"))
-        return Response(
-            blob, mimetype="application/zip",
-            headers=attachment_header(backup_mod.backup_filename(),
-                                      "WeishiFTP-backup.wftpbackup"))
+                 detail=(f"生成备份 {len(blob)} 字节（{'口令加密' if passphrase else '明文'}），"
+                         f"程序 {manifest['app_version']}，账号 {manifest['counts']['users']}、"
+                         f"组 {manifest['counts']['groups']}、审计 {manifest['counts']['audit']} 条"))
+        mime = "application/octet-stream" if passphrase else "application/zip"
+        name = backup_mod.backup_filename(encrypted=bool(passphrase))
+        return Response(blob, mimetype=mime,
+                        headers=attachment_header(name, "WeishiFTP-backup.wftpbackup"))
 
 
     @_route(app, "/backup/restore", methods=["POST"])
@@ -382,7 +383,8 @@ def build(app, ctx):
             flash("请输入 RESTORE 以确认恢复操作。", "error")
             return redirect(url_for("backup_page"))
         try:
-            manifest = backup_mod.stage_restore(blob)
+            passphrase = (request.form.get("passphrase") or "").strip() or None
+            manifest = backup_mod.stage_restore(blob, passphrase)
         except backup_mod.BackupError as exc:
             db.audit("backup_restore_stage", username=session["admin"], ip=_client_ip(),
                      detail=f"备份校验失败：{exc}", success=False)
@@ -434,7 +436,7 @@ def build(app, ctx):
         if err:
             flash(err, "error")
             return redirect(url_for("backup_page"))
-        plan = backup_mod.plan_migration(blob)
+        plan = backup_mod.plan_migration(blob, (request.form.get("passphrase") or "").strip() or None)
         blocked = [c for c in plan["checks"] if c["status"] == "block"]
         db.audit("backup_migration_plan", username=session["admin"], ip=_client_ip(),
                  detail=(f"迁移前检查：{len(plan['checks'])} 项，冲突 {len(plan['conflicts'])} 条，"
@@ -460,7 +462,7 @@ def build(app, ctx):
         if err:
             flash(err, "error")
             return redirect(url_for("backup_page"))
-        result = backup_mod.drill_restore(blob)
+        result = backup_mod.drill_restore(blob, (request.form.get("passphrase") or "").strip() or None)
         failed = [c for c in result["checks"] if not c["ok"]]
         db.audit("backup_restore_drill", username=session["admin"], ip=_client_ip(),
                  detail=(f"恢复演练：{len(result['checks'])} 项检查，失败 {len(failed)} 项，"

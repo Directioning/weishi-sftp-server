@@ -41,8 +41,8 @@ from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health,
 from ..config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
 from .. import buildinfo as _buildinfo_mod
 from ..monitor import (METRICS, build_storage_history, local_drives, volume_info)
-from ..security import (LoginGuard, check_password_policy, decrypt_secret, encrypt_secret,
-                       effective_perms, generate_totp_secret,
+from ..security import (LoginGuard, SecretCryptoError, check_password_policy, decrypt_secret,
+                       encrypt_secret, effective_perms, generate_totp_secret,
                        hash_password, ip_allowed, load_or_create_secret, parse_permissions,
                        perm_badges, perm_text, totp_step, totp_uri, valid_username,
                        verify_password, verify_totp)

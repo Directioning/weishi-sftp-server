@@ -132,7 +132,8 @@ MODE_TEXT = {"loose": "宽松（超额放行并告警）",
 # 已知量未超、但统计尚未完成时，为「新数据可能把余量吃掉」预留的比例
 QUOTA_HEADROOM = 0.02
 
-STATS = {"admitted": 0, "rejected": 0, "loose_allowed": 0, "strict_guarded": 0}
+STATS = {"admitted": 0, "rejected": 0, "loose_allowed": 0, "strict_guarded": 0,
+         "reservations_swept": 0}
 _stats_lock = threading.RLock()
 
 
@@ -162,7 +163,8 @@ def stats() -> dict:
 
 def reset_stats() -> None:
     with _stats_lock:
-        for k in ("admitted", "rejected", "loose_allowed", "strict_guarded"):
+        for k in ("admitted", "rejected", "loose_allowed", "strict_guarded",
+                  "reservations_swept"):
             STATS[k] = 0
 
 
@@ -172,15 +174,51 @@ def reset_stats() -> None:
 # 2.0.8 把「申请 → 预留 → 结算」做成原子序列：admit() 在锁内一次判定并登记预留，
 # 判定通过后才允许写这一块；写完 commit()，放弃则 release()，结束 end_upload()。
 _reserve_lock = threading.RLock()
-_reservations: dict[str, dict] = {}   # token -> {"root": str, "used": int, "reserved": int}
+_reservations: dict[str, dict] = {}   # token -> {"root": str, "used": int, "reserved": int, "at": float}
+
+# 2.1.12（审查 Q4）：预留令牌只在「上传结束」那一条正常路径上释放——进程被杀、
+# 客户端半路消失、连接被强关都会留下幽灵预留，让该目录的可用空间永远少一块。
+# 这里按「最后一次活动时间」做兜底清扫：超过 SWEEP_TTL 没有动静的令牌一律回收。
+SWEEP_TTL = 900.0        # 15 分钟没有任何块级活动就视为孤儿
+SWEEP_INTERVAL = 60.0    # 最频繁一分钟扫一次，不给关键路径加锁竞争
+_last_sweep = 0.0
 
 
 def begin_upload(root: str) -> str:
     """开始一次上传：返回预留令牌。调用方必须在完成/中断时 end_upload。"""
     token = os.urandom(8).hex()
     with _reserve_lock:
-        _reservations[token] = {"root": str(root or ""), "used": 0, "reserved": 0}
+        _reservations[token] = {"root": str(root or ""), "used": 0, "reserved": 0,
+                                "at": time.time()}
     return token
+
+
+def sweep_orphans(ttl: float = SWEEP_TTL, now: float | None = None) -> dict:
+    """回收长时间没有活动的预留令牌；返回 {removed, bytes}，并记入统计。"""
+    global _last_sweep
+    now = time.time() if now is None else float(now)
+    removed = 0
+    freed = 0
+    with _reserve_lock:
+        for token, entry in list(_reservations.items()):
+            last = float(entry.get("at") or 0)
+            if now - last < float(ttl):
+                continue
+            freed += int(entry.get("used") or 0) + int(entry.get("reserved") or 0)
+            _reservations.pop(token, None)
+            removed += 1
+        _last_sweep = now
+    if removed:
+        _bump("reservations_swept", removed)
+        log.warning("回收超时上传预留 %s 个（%s 字节），多半是连接异常中断留下的", removed, freed)
+    return {"removed": removed, "bytes": freed}
+
+
+def _maybe_sweep() -> None:
+    """关键路径上的轻量兜底：最多一分钟一次，且不阻塞太久。"""
+    if time.time() - _last_sweep < SWEEP_INTERVAL:
+        return
+    sweep_orphans()
 
 
 def reserve(token: str, nbytes: int) -> int:
@@ -191,6 +229,7 @@ def reserve(token: str, nbytes: int) -> int:
         if entry is None:
             return 0
         entry["reserved"] = int(entry["reserved"]) + n
+        entry["at"] = time.time()
         return int(entry["reserved"])
 
 
@@ -202,6 +241,7 @@ def release(token: str, nbytes: int) -> int:
         if entry is None:
             return 0
         entry["reserved"] = max(0, int(entry["reserved"]) - n)
+        entry["at"] = time.time()
         return int(entry["reserved"])
 
 
@@ -214,6 +254,7 @@ def commit(token: str, nbytes: int) -> int:
             return 0
         entry["reserved"] = max(0, int(entry["reserved"]) - n)
         entry["used"] = int(entry["used"]) + n
+        entry["at"] = time.time()
         return int(entry["used"])
 
 
@@ -230,6 +271,7 @@ def end_upload(token: str) -> None:
 
 def pending(root: str) -> int:
     """该目录下所有在途上传的（已写 + 已预留）字节数合计。"""
+    _maybe_sweep()
     root = str(root or "")
     total = 0
     with _reserve_lock:
@@ -267,6 +309,7 @@ def admit(token: str, root: str, quota_mb: int, nbytes: int, mode: str | None = 
         return {"ok": True, "state": "unlimited", "used": 0, "limit": 0, "pending": 0,
                 "mode": use_mode, "reason": ""}
     limit = quota * 1024 * 1024
+    _maybe_sweep()
     entry = usage(root)
     complete = bool(entry.get("complete", True))
     with _reserve_lock:

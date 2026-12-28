@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.1.11"
+APP_VERSION = "2.1.12"
 
 
 def _base_dir() -> Path:
@@ -210,6 +210,15 @@ DEFAULT_SETTINGS = {
 
 def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    # 2.1.12：启动就把 secret.key 建好。首次运行没有它时，审计链与 TOTP 加密会各自
+    # 临时生成并各告警一次；提前建好，告警就只在「文件真的被人删了」时出现。
+    key_path = DATA_DIR / "secret.key"
+    if not key_path.exists():
+        try:
+            from .security import load_or_create_secret
+            load_or_create_secret(key_path)
+        except Exception:  # noqa: BLE001 - 建不出来也不能拦住启动，后续写入时会再试
+            pass
 
 
 

@@ -87,7 +87,7 @@ def main():
     files = _backup_files()
     ok("备份目录有 1 份", len(files) == 1, files)
     newest = files[0]
-    ok("备份文件名带时间戳", re.match(r"WeishiFTP-backup-\d{8}-\d{6}\.(zip|wftpbackup)$", newest["name"]),
+    ok("备份文件名带时间戳", re.match(r"WeishiFTP-backup-\d{8}-\d{6}(-plain|-enc)?\.(zip|wftpbackup)$", newest["name"]),
        newest["name"])
 
     ok("验真前台账为空", not _ledger().get("items"))
@@ -224,7 +224,7 @@ def main():
 
     rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
     tasks = [n for n, _ in rt._maintenance_tasks()]
-    ok("维护任务 17 项", len(tasks) == 17, len(tasks))
+    ok("维护任务 18 项", len(tasks) == 18, len(tasks))
     ok("含 backup_verify", "backup_verify" in tasks, tasks)
     ok("backup_verify 紧跟在 auto_backup 之后",
        tasks.index("backup_verify") == tasks.index("auto_backup") + 1, tasks)

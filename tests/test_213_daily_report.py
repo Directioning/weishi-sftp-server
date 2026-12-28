@@ -215,7 +215,7 @@ def main():
 
     rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
     names = [n for n, _ in rt._maintenance_tasks()]
-    ok("维护任务增至 17 项", len(names) == 17, names)
+    ok("维护任务增至 18 项", len(names) == 18, names)
     ok("维护任务含 daily_report", "daily_report" in names, names)
     ok("daily_report 紧跟 integrity_check",
        names.index("daily_report") == names.index("integrity_check") + 1, names[:8])
@@ -302,3 +302,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

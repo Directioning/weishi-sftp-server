@@ -92,21 +92,35 @@ def totp_uri(secret: str, account: str, issuer: str = "WeishiFTP") -> str:
             f"&algorithm=SHA1&digits=6&period=30")
 
 
+class SecretCryptoError(Exception):
+    """敏感字段加解密失败（不留明文兜底）。"""
+
+
 def _fernet():
+    """取 Fernet 实例。
+
+    2.1.12（审查 P1-8）：`secret.key` 不存在时**先生成再加密**，不再退化成固定口令
+    `b"weishi"`——那个兜底是公开常量，等于把 TOTP 种子当成明文存。
+    """
     from cryptography.fernet import Fernet
     from .config import SECRET_KEY_PATH
-    raw = SECRET_KEY_PATH.read_bytes() if SECRET_KEY_PATH.exists() else b"weishi"
+    if SECRET_KEY_PATH.exists():
+        raw = SECRET_KEY_PATH.read_bytes()
+    else:
+        raw = load_or_create_secret(SECRET_KEY_PATH)
+        log.warning("secret.key 不存在，已生成新密钥用于加密敏感字段：%s", SECRET_KEY_PATH)
     key = base64.urlsafe_b64encode(hashlib.sha256(raw).digest())
     return Fernet(key)
 
 
 def encrypt_secret(text: str) -> str:
+    """加密敏感字段。失败直接抛错，绝不把明文写进数据库。"""
     if not text:
         return ""
     try:
         return "enc:" + _fernet().encrypt(text.encode("utf-8")).decode("ascii")
-    except Exception:
-        return text
+    except Exception as exc:  # noqa: BLE001 - 一律拒绝落明文
+        raise SecretCryptoError(f"敏感字段加密失败：{type(exc).__name__}") from exc
 
 
 def decrypt_secret(text: str) -> str:
@@ -114,7 +128,8 @@ def decrypt_secret(text: str) -> str:
         return text or ""
     try:
         return _fernet().decrypt(text[4:].encode("ascii")).decode("utf-8")
-    except Exception:
+    except Exception:  # noqa: BLE001 - 密钥换代后历史值读不出，按空处理并告警
+        log.warning("敏感字段解密失败（secret.key 可能已更换）", exc_info=True)
         return ""
 
 
