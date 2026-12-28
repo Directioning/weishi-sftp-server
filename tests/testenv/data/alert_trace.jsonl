@@ -1,1 +1,0 @@
-{"ts": 1798379979.4045115, "ts_text": "2026-12-27 21:59:39", "event": "ip_ban", "level": "P2", "ip": "127.0.0.1", "username": "u_full", "detail": "失败 3 次，第 1 次封禁（1 分钟）", "recovery": false, "channels": {}, "attempts": 1, "ok": false, "error": "未配置 Webhook 或邮件通道"}
