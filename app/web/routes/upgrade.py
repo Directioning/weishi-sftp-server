@@ -33,14 +33,49 @@ def build(app, ctx):
     @_route(app, "/upgrade")
     @login_required
     def upgrade_page():
-        """升级向导页：计划 + 预检 + 快照清单 + 台账。"""
+        """升级向导页：计划 + 预检 + 快照清单 + 台账 + 回退演练。"""
         from ... import upgrade as _upgrade
+        from ... import rollback_drill as _drill
         statuses = _statuses()
         return render_template(
             "upgrade.html", active="upgrade",
             plan=_upgrade.plan(), preflight=_upgrade.preflight(),
             self_check=_upgrade.self_check(statuses),
-            journal_rows=_upgrade.journal(30))
+            journal_rows=_upgrade.journal(30),
+            drill_info=_drill.summary())
+
+    @_route(app, "/upgrade/drill", methods=["POST"])
+    @login_required
+    def upgrade_drill():
+        """2.1.9：在副本上演练一次回退，主机什么都不动。"""
+        from ... import rollback_drill as _drill
+        name = (request.form.get("snapshot") or "").strip()
+        result = _drill.drill(name, actor=session.get("admin", "system"))
+        if not result.get("ok"):
+            flash("演练没法开始：%s" % (result.get("detail") or "未知原因"), "err")
+            return redirect(url_for("upgrade_page"))
+        counts = result.get("counts") or {}
+        flash("演练完成：%s（正常 %d / 注意 %d / 异常 %d）%s"
+              % (result.get("level_text"), counts.get("ok", 0), counts.get("warn", 0),
+                 counts.get("bad", 0),
+                 "；主机未改动，副本已清理" if result.get("cleaned") else "；副本清理失败，可手动删"),
+              "err" if counts.get("bad") else "ok")
+        return redirect(url_for("upgrade_page"))
+
+    @_route(app, "/upgrade/drill/promote", methods=["POST"])
+    @login_required
+    def upgrade_drill_promote():
+        """2.1.9：演练通过后一键转正，把演练结论提交为真回退。"""
+        from ... import rollback_drill as _drill
+        name = (request.form.get("snapshot") or "").strip()
+        result = _drill.promote(name, actor=session.get("admin", "system"))
+        if not result.get("ok"):
+            flash("没有转正：%s" % (result.get("detail") or "未知原因"), "err")
+            return redirect(url_for("upgrade_page"))
+        flash("演练转正完成：快照 %s，改写设置 %d 项。%s"
+              % (result.get("snapshot"), len(result.get("changed") or []),
+                 result.get("note") or ""), "ok")
+        return redirect(url_for("upgrade_page"))
 
     @_route(app, "/upgrade/snapshot", methods=["POST"])
     @login_required

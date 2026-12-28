@@ -1,5 +1,5 @@
 {
-  "count": 131,
+  "count": 132,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -924,6 +924,20 @@
     {
       "endpoint": "onepager_export",
       "rule": "/onepager/export",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "upgrade_drill",
+      "rule": "/upgrade/drill",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "upgrade_drill_promote",
+      "rule": "/upgrade/drill/promote",
       "methods": [
         "POST"
       ]

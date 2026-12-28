@@ -1679,6 +1679,44 @@ def prune_logs(days: int) -> int:
         return cur.rowcount
 
 
+def audit_logs_bytes() -> int:
+    """审计表的估算字节数（按文本列长度求和）：用来做「按大小」阈值。"""
+    row = None
+    with connect() as con:
+        row = con.execute(
+            "SELECT COALESCE(SUM(LENGTH(COALESCE(ts,'')) + LENGTH(COALESCE(event,'')) + "
+            "LENGTH(COALESCE(username,'')) + LENGTH(COALESCE(ip,'')) + "
+            "LENGTH(COALESCE(detail,''))), 0) AS b FROM audit_logs").fetchone()
+    return int((row["b"] if row else 0) or 0)
+
+
+def prune_logs_by_size(max_bytes: int) -> int:
+    """审计日志超过 ``max_bytes`` 时删最旧的行，直到估算字节回到阈值内（2.1.10）。"""
+    if max_bytes <= 0:
+        return 0
+    total = audit_logs_bytes()
+    if total <= max_bytes:
+        return 0
+    need = total - max_bytes
+    removed = 0
+    with connect() as con:
+        rows = con.execute(
+            "SELECT id, LENGTH(COALESCE(ts,'')) + LENGTH(COALESCE(event,'')) + "
+            "LENGTH(COALESCE(username,'')) + LENGTH(COALESCE(ip,'')) + "
+            "LENGTH(COALESCE(detail,'')) AS n FROM audit_logs ORDER BY id ASC").fetchall()
+        cut_ids = []
+        freed = 0
+        for row in rows:
+            if freed >= need:
+                break
+            cut_ids.append(int(row["id"]))
+            freed += int(row["n"] or 0)
+        if cut_ids:
+            con.executemany("DELETE FROM audit_logs WHERE id = ?", [(i,) for i in cut_ids])
+            removed = len(cut_ids)
+    return removed
+
+
 def clear_audit_logs() -> int:
     """清空全部审计日志，返回删除条数。
 

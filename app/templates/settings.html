@@ -227,6 +227,21 @@
             <input id="log_retention_days" name="log_retention_days" type="number" min="0" max="3650" value="{{ s.log_retention_days }}">
             <div class="hint">0 表示永久保留；可在审计日志页手动清理。</div>
           </div>
+          <div class="field">
+            <label for="log_max_mb">单个日志文件上限（MB）</label>
+            <input id="log_max_mb" name="log_max_mb" type="number" min="0" max="10240" value="{{ s.log_max_mb }}">
+            <div class="hint">2.1.10：data 目录下的 .log 超过该大小就轮转进 archive 并写 .sha256；0 表示不轮转。</div>
+          </div>
+          <div class="field">
+            <label for="audit_max_mb">审计日志上限（MB，估算）</label>
+            <input id="audit_max_mb" name="audit_max_mb" type="number" min="0" max="10240" value="{{ s.audit_max_mb }}">
+            <div class="hint">2.1.10：超过就从最旧的行开始删，避免库把磁盘吃满；0 表示只按天数。</div>
+          </div>
+          <div class="field">
+            <label for="log_keep_volumes">归档卷保留个数</label>
+            <input id="log_keep_volumes" name="log_keep_volumes" type="number" min="1" max="200" value="{{ s.log_keep_volumes }}">
+            <div class="hint">2.1.10：归档目录只留最近这么多卷；淘汰前先核对 .sha256，对不上只报告不删。</div>
+          </div>
         </div>
       </div>
     </section>

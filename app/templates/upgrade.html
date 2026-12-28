@@ -146,6 +146,57 @@
   </div>
 </section>
 
+<section class="card" id="drill-card">
+  <div class="card-head">
+    <h2>先演练再回退（2.1.9）</h2>
+    <span class="hint">在副本上跑一遍，主机什么都不动</span>
+  </div>
+  <div class="card-body">
+    <p>把快照里的设置、数据库与程序文件复制到临时目录，只核对<b>副本</b>：设置能不能解析、
+      库能不能打开、哈希对不对得上、主机密钥在不在、磁盘够不够。结论出来后副本自动删掉——
+      「回退」真正的写操作仍是下面那个按钮，演练不会改任何设置。</p>
+    {% if plan.snapshots %}
+    <form method="post" action="{{ url_for('upgrade_drill') }}" class="inline-form">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>演练哪个快照
+        <select name="snapshot">
+          <option value="">（用最新一份）</option>
+          {% for snap in plan.snapshots %}
+          <option value="{{ snap.name }}">{{ snap.name }}（{{ snap.version }}）</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn" type="submit">演练一次</button>
+    </form>
+    {% else %}
+    <p class="muted">没有快照可演练：先在上面创建一份。</p>
+    {% endif %}
+    <p class="muted">{{ drill_info.text }}</p>
+    {% if drill_info.latest %}
+      {% set run = drill_info.latest %}
+    <table class="table">
+      <tbody>
+        <tr><th scope="row" style="width:120px">结论</th>
+          <td><span class="badge {% if run.level == 'ok' %}badge-on{% endif %}">{{ run.level_text }}</span>
+            {% if run.ready %}可以回退{% else %}先处理异常项{% endif %}</td></tr>
+        <tr><th scope="row">快照</th><td class="mono">{{ run.snapshot }}（{{ run.version }}）</td></tr>
+        <tr><th scope="row">时间 / 耗时</th><td>{{ run.at }} · {{ run.elapsed_ms }} ms</td></tr>
+        <tr><th scope="row">计数</th><td>正常 {{ run.counts.ok }} / 注意 {{ run.counts.warn }} / 异常 {{ run.counts.bad }}</td></tr>
+        <tr><th scope="row">转正</th><td>{% if run.promoted %}已转正为真回退{% else %}未转正{% endif %}</td></tr>
+      </tbody>
+    </table>
+    {% if run.ready %}
+    <form method="post" action="{{ url_for('upgrade_drill_promote') }}"
+          onsubmit="return confirm('按演练通过的快照 {{ run.snapshot }} 真回退（设置 + 数据库排入回退队列）？');">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="snapshot" value="{{ run.snapshot }}">
+      <button class="btn btn-sm btn-ghost" type="submit">一键转正（按这次演练真回退）</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+</section>
+
 <section class="card">
   <div class="card-head">
     <h2>升级后自检</h2>

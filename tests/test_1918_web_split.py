@@ -149,8 +149,9 @@ def main():
     # 2.1.5 加 /selfcheck/run（自检总入口）→ 125 条
     # 2.1.6 加 /pending/reconcile 三件套（对账 / 按记录清理 / 按磁盘补登记）→ 128 条
     # 2.1.7 加 /selfcheck/export（自检报告一键导出）→ 129 条
-    # 2.1.8 加 /onepager/export（一页纸：日报 + 体检 + 备份验真）→ 130 条
-    ok("#58 路由总数与基线一致（130）", len(live) == 130 and len(expected) == 130,
+    # 2.1.8 加 /onepager/export（一页纸）→ 130 条
+    # 2.1.9 加 /upgrade/drill 与 /upgrade/drill/promote（沙盘回退演练 + 转正）→ 132 条
+    ok("#58 路由总数与基线一致（132）", len(live) == 132 and len(expected) == 132,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

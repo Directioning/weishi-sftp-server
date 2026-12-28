@@ -120,6 +120,49 @@
   </div>
 </section>
 
+<section class="card" id="logdiet-card">
+  <div class="card-head">
+    <h2>日志与归档占用（2.1.10）</h2>
+    <span class="badge {% if log_info.usage.level == 'ok' %}badge-on{% endif %}">{{ log_info.usage.level_text }}</span>
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead><tr><th scope="col">项目</th><th scope="col">占用</th><th scope="col">阈值</th></tr></thead>
+      <tbody>
+        <tr><td>日志文件（data\\*.log）</td><td>{{ log_info.usage.log_text }}</td>
+          <td>单文件 {{ log_info.usage.limit_file_text }} 轮转</td></tr>
+        <tr><td>归档目录（{{ log_info.usage.volumes }} 卷）</td><td>{{ log_info.usage.archive_text }}</td>
+          <td>留最近 {{ log_info.usage.keep_volumes }} 卷</td></tr>
+        <tr><td>审计日志（{{ log_info.usage.audit_rows }} 行，估算）</td><td>{{ log_info.usage.audit_text }}</td>
+          <td>{{ log_info.usage.limit_audit_text }}</td></tr>
+        <tr><th scope="row">合计</th><td><b>{{ log_info.usage.total_text }}</b></td><td class="muted">按天 + 按大小双阈值</td></tr>
+      </tbody>
+    </table>
+    <p class="muted">建议：{{ log_info.usage.advice_text }}</p>
+    <p class="muted">{{ log_info.text }}{% if log_info.recent %} · 最近一次：轮转 {{ log_info.recent[0].rotated }} 个、
+      淘汰归档卷 {{ log_info.recent[0].removed_volumes }} 个、审计删 {{ log_info.recent[0].audit_removed }} 行{% endif %}</p>
+    <p class="muted">归档卷淘汰前会核对 <code>.sha256</code>：对不上只报告、不删；需要完整档案请先导出 diag 包。</p>
+  </div>
+</section>
+
+<section class="card" id="weekly-card">
+  <div class="card-head">
+    <h2>一周一张纸（2.1.11）</h2>
+    <span class="badge {% if weekly_info.level == 'ok' %}badge-on{% endif %}">{{ weekly_info.level_text }}</span>
+  </div>
+  <div class="card-body">
+    <p>{{ weekly_info.headline }}</p>
+    {% if weekly_info.evidence %}
+    <ul>
+      {% for item in weekly_info.evidence %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    <p class="muted">按自然周聚合最近 {{ weekly_info.weeks }} 周：日报结论、崩溃/重启、备份验真失败、
+      对账偏差、磁盘最低余量。只做文字与表格，不做图表库与看板；缺数据的周写「该期间无记录」，
+      不参与结论也不判「稳」。</p>
+  </div>
+</section>
+
 <div class="stat-grid">
   <div class="stat">
     <div class="label">总体状态</div>

@@ -1,0 +1,298 @@
+# -*- coding: utf-8 -*-
+"""2.1.10 日志别把自己吃满：按天 + 按大小双阈值，归档卷先校验再删。
+
+自用机器半夜出事的第一名原因是磁盘被日志吃满。原来只有「审计日志保留天数」一条线，
+而且只删库里的行，`data\\*.log` 与 `archive\\` 下的旧卷没人管。
+
+三条规则：
+
+1. **双阈值**：库里的审计日志按「天数」和「估算字节」两条线，任一超限就删最旧的；
+   磁盘上的 `.log` 按大小轮转进 `archive\\`；两条线先判天数、再判大小（顺序固定，便于对账）；
+2. **删之前先归档**：文件日志先轮转成归档卷，归档卷写到 `.sha256` 再参与「留最近 N 卷」的淘汰；
+3. **校验不过不删**：淘汰旧卷前核对 `.sha256`，对不上就只报告、不删——宁可占点空间也别丢证据。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any
+
+from . import database as db
+from .config import DATA_DIR
+
+log = logging.getLogger("logdiet")
+
+KEEP_VOLUMES = 6
+DEFAULT_MAX_MB = 256
+DEFAULT_AUDIT_MB = 128
+CATEGORY = "日志减肥"
+
+OK = "ok"
+WARN = "warn"
+BAD = "bad"
+LEVEL_TEXT = {OK: "占用正常", WARN: "偏大，已自动收紧", BAD: "超阈值，已归档/清理"}
+
+
+def archive_dir() -> Path:
+    name = db.get_setting("log_archive_dir", "archive") or "archive"
+    path = Path(DATA_DIR) / name
+    return path
+
+
+def _mb(value: int) -> str:
+    if value >= 1024 * 1024 * 1024:
+        return "%.1f GB" % (value / 1024.0 / 1024.0 / 1024.0)
+    if value >= 1024 * 1024:
+        return "%.1f MB" % (value / 1024.0 / 1024.0)
+    return "%.1f KB" % (value / 1024.0)
+
+
+def max_file_bytes() -> int:
+    return max(0, db.get_int_setting("log_max_mb", DEFAULT_MAX_MB)) * 1024 * 1024
+
+
+def max_audit_bytes() -> int:
+    return max(0, db.get_int_setting("audit_max_mb", DEFAULT_AUDIT_MB)) * 1024 * 1024
+
+
+def keep_volumes() -> int:
+    return max(1, db.get_int_setting("log_keep_volumes", KEEP_VOLUMES))
+
+
+# ---------------------------------------------------------------- 占用
+def _log_files() -> list[Path]:
+    root = Path(DATA_DIR)
+    if not root.exists():
+        return []
+    return sorted([p for p in root.glob("*.log") if p.is_file()], key=lambda p: p.name)
+
+
+def audit_bytes() -> tuple[int, int]:
+    """审计表的估算字节数与行数（按文本列长度求和，不读文件）。"""
+    try:
+        with db.connect() as con:
+            row = con.execute(
+                "SELECT COUNT(*) AS n, "
+                "COALESCE(SUM(LENGTH(COALESCE(ts,'')) + LENGTH(COALESCE(event,'')) + "
+                "LENGTH(COALESCE(username,'')) + LENGTH(COALESCE(ip,'')) + "
+                "LENGTH(COALESCE(detail,''))), 0) AS b FROM audit_logs").fetchone()
+        return int(row["b"] or 0), int(row["n"] or 0)
+    except Exception:  # noqa: BLE001 - 读不到就按 0 处理，不要拖垮页面
+        log.debug("统计审计表占用失败", exc_info=True)
+        return 0, 0
+
+
+def usage() -> dict[str, Any]:
+    files = _log_files()
+    size = sum(p.stat().st_size for p in files if p.exists())
+    root = archive_dir()
+    volumes = sorted([p for p in root.glob("*.log")]) if root.exists() else []
+    arch = sum(p.stat().st_size for p in volumes if p.exists())
+    a_bytes, a_rows = audit_bytes()
+    limit_file = max_file_bytes()
+    limit_audit = max_audit_bytes()
+    over_file = bool(limit_file and size > limit_file)
+    over_audit = bool(limit_audit and a_bytes > limit_audit)
+    level = BAD if (over_file or over_audit) else OK
+    total = size + arch + a_bytes
+    if level == OK and total > (limit_file + limit_audit) * 0.8:
+        level = WARN
+    advice = []
+    if over_file:
+        advice.append("文件日志超过 %s 上限，下次维护会轮转进 archive\\" % _mb(limit_file))
+    if over_audit:
+        advice.append("审计日志超过 %s 上限，下次维护会把最旧的行清掉（先写审计）" % _mb(limit_audit))
+    if len(volumes) > keep_volumes():
+        advice.append("归档卷 %d 个，超过保留 %d 个，下次维护校验后淘汰最旧的"
+                      % (len(volumes), keep_volumes()))
+    if not advice:
+        advice.append("占用正常，不用管")
+    return {"files": [{"name": p.name, "size": p.stat().st_size, "size_text": _mb(p.stat().st_size)}
+                      for p in files],
+            "log_bytes": size, "log_text": _mb(size), "limit_file_text": _mb(limit_file),
+            "archive_bytes": arch, "archive_text": _mb(arch), "volumes": len(volumes),
+            "keep_volumes": keep_volumes(),
+            "audit_bytes": a_bytes, "audit_text": _mb(a_bytes), "audit_rows": a_rows,
+            "limit_audit_text": _mb(limit_audit),
+            "total_text": _mb(total), "level": level, "level_text": LEVEL_TEXT[level],
+            "over_file": over_file, "over_audit": over_audit,
+            "advice": advice, "advice_text": "；".join(advice)}
+
+
+# ---------------------------------------------------------------- 轮转与淘汰
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    try:
+        with open(str(path), "rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 512), b""):
+                digest.update(chunk)
+    except OSError:
+        log.debug("计算归档校验值失败：%s", path)
+        return ""
+    return digest.hexdigest()
+
+
+def rotate_logs() -> list[dict[str, Any]]:
+    """超过大小上限的 `.log` 轮转成归档卷（带 `.sha256`），返回每条动作。"""
+    limit = max_file_bytes()
+    if limit <= 0:
+        return []
+    root = archive_dir()
+    done: list[dict[str, Any]] = []
+    for path in _log_files():
+        try:
+            size = path.stat().st_size
+        except OSError:
+            log.debug("读不到日志大小，跳过：%s", path)
+            continue
+        if size <= limit:
+            continue
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        index = 1
+        vol = root / ("%s-%s.log" % (path.stem, stamp))
+        while vol.exists():
+            index += 1
+            vol = root / ("%s-%s-%d.log" % (path.stem, stamp, index))
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            os.replace(str(path), str(vol))
+            digest = _sha256(vol)
+            Path(str(vol) + ".sha256").write_text(digest + "  " + vol.name + "\n", encoding="utf-8")
+            done.append({"name": vol.name, "bytes": size, "size_text": _mb(size), "sha256": digest})
+        except OSError as exc:
+            log.warning("轮转日志失败 %s：%s", path, exc)
+    return done
+
+
+def prune_volumes(keep: int = 0) -> dict[str, Any]:
+    """归档卷只留最近 ``keep`` 个：先校验 `.sha256`，对不上不删。"""
+    keep = max(1, int(keep or keep_volumes()))
+    root = archive_dir()
+    if not root.exists():
+        return {"kept": 0, "removed": [], "skipped": []}
+    volumes = sorted([p for p in root.glob("*.log")], key=lambda p: p.stat().st_mtime, reverse=True)
+    removed: list[str] = []
+    skipped: list[dict[str, str]] = []
+    for old in volumes[keep:]:
+        side = Path(str(old) + ".sha256")
+        if not side.exists():
+            skipped.append({"name": old.name, "reason": "缺少 .sha256，没校验不删"})
+            continue
+        try:
+            expect = side.read_text(encoding="utf-8").split()[0].strip().lower()
+        except (OSError, IndexError) as exc:
+            skipped.append({"name": old.name, "reason": "校验值读不到：%s" % exc})
+            continue
+        got = _sha256(old)
+        if not got or got != expect:
+            skipped.append({"name": old.name, "reason": "校验不一致，保留备查"})
+            continue
+        try:
+            old.unlink()
+            side.unlink()
+            removed.append(old.name)
+        except OSError as exc:
+            skipped.append({"name": old.name, "reason": "删除失败：%s" % exc})
+    return {"kept": min(len(volumes), keep), "removed": removed, "skipped": skipped}
+
+
+def prune_audit(days: int = 0, max_bytes: int = 0) -> dict[str, Any]:
+    """审计日志双阈值：先按天数删，再按估算字节删最旧的。"""
+    days = int(days or db.get_int_setting("log_retention_days", 90))
+    max_bytes = int(max_bytes or max_audit_bytes())
+    by_days = 0
+    if days > 0:
+        try:
+            by_days = int(db.prune_logs(days) or 0)
+        except Exception:  # noqa: BLE001
+            log.exception("按天数清理审计日志失败")
+    by_size = 0
+    if max_bytes > 0:
+        try:
+            by_size = int(db.prune_logs_by_size(max_bytes) or 0)
+        except Exception:  # noqa: BLE001
+            log.exception("按大小清理审计日志失败")
+    return {"days": days, "by_days": by_days, "by_size": by_size,
+            "max_bytes": max_bytes, "removed": by_days + by_size}
+
+
+def diet(actor: str = "system") -> dict[str, Any]:
+    """一次完整的「减肥」：轮转文件日志 → 淘汰旧卷 → 审计双阈值，全程写审计。"""
+    before = usage()
+    rotated = rotate_logs()
+    pruned = prune_volumes()
+    audit = prune_audit()
+    after = usage()
+    result = {"ok": True, "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+              "before": before, "after": after, "rotated": rotated,
+              "volumes": pruned, "audit": audit,
+              "freed_text": _mb(max(0, before["log_bytes"] + before["audit_bytes"]
+                                    - after["log_bytes"] - after["audit_bytes"]))}
+    try:
+        db.audit("log_diet", username=actor,
+                 detail=("日志减肥：轮转 %d 个（%s），淘汰归档卷 %d 个%s，审计按天删 %d 行 / "
+                         "按大小删 %d 行，占用 %s → %s")
+                        % (len(rotated), _mb(sum(r["bytes"] for r in rotated)),
+                           len(pruned.get("removed") or []),
+                           ("（%d 个校验不过未删）" % len(pruned.get("skipped") or []))
+                           if pruned.get("skipped") else "",
+                           audit.get("by_days", 0), audit.get("by_size", 0),
+                           before.get("total_text"), after.get("total_text"))[:400])
+    except Exception:  # noqa: BLE001
+        log.debug("减肥写审计失败", exc_info=True)
+    return result
+
+
+def report_path() -> Path:
+    return Path(DATA_DIR) / "log_diet.json"
+
+
+def _load() -> dict[str, Any]:
+    path = report_path()
+    if not path.exists():
+        return {"version": 1, "runs": []}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log.debug("减肥台账读不到，按空台账处理")
+        return {"version": 1, "runs": []}
+    return data if isinstance(data, dict) else {"version": 1, "runs": []}
+
+
+def record(result: dict[str, Any], keep: int = 30) -> None:
+    data = _load()
+    rows = [r for r in (data.get("runs") or []) if isinstance(r, dict)]
+    rows.append({"at": result.get("at"), "rotated": len(result.get("rotated") or []),
+                 "removed_volumes": len((result.get("volumes") or {}).get("removed") or []),
+                 "skipped_volumes": len((result.get("volumes") or {}).get("skipped") or []),
+                 "audit_removed": int((result.get("audit") or {}).get("removed") or 0),
+                 "total_after": (result.get("after") or {}).get("total_text", "")})
+    data["version"] = 1
+    data["runs"] = rows[-max(1, int(keep)):]
+    tmp = report_path().with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(str(tmp), str(report_path()))
+    except OSError:
+        log.debug("写减肥台账失败", exc_info=True)
+
+
+def summary(limit: int = 5) -> dict[str, Any]:
+    rows = _load().get("runs") or []
+    rows = [r for r in rows if isinstance(r, dict)][-max(1, int(limit)):]
+    rows.reverse()
+    return {"usage": usage(), "recent": rows,
+            "text": ("上次减肥：%s，之后占用 %s" % (rows[0].get("at"), rows[0].get("total_after"))
+                     if rows else "还没跑过自动减肥（维护线程会按阈值自动跑）")}
+
+
+def reset_for_tests() -> None:
+    path = Path(DATA_DIR) / "log_diet.json"
+    try:
+        path.unlink()
+    except OSError:
+        log.debug("reset_for_tests：减肥台账不存在或删不掉")

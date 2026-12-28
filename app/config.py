@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.1.8"
+APP_VERSION = "2.1.11"
 
 
 def _base_dir() -> Path:
@@ -173,6 +173,10 @@ DEFAULT_SETTINGS = {
     "upload_scan": "0",
     "upload_scan_action": "quarantine",
     "log_archive_dir": "archive",
+    # 2.1.10：日志与归档的「按大小」阈值（MB）与归档卷保留个数
+    "log_max_mb": "256",
+    "audit_max_mb": "128",
+    "log_keep_volumes": "6",
     # 1.9.6：磁盘低空间保护（MB，0=不限制）与每日自动备份
     "min_free_mb": "2048",
     "auto_backup_enabled": "1",

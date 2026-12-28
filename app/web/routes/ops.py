@@ -47,6 +47,8 @@ def build(app, ctx):
         from ... import selfcheck as _selfcheck
         from ... import selfreport as _selfreport
         from ... import onepager as _onepager
+        from ... import logdiet as _logdiet
+        from ... import weeklysheet as _weekly
         return render_template("health.html", report=report, sessions=sessions,
                                active="health", sftp=sftp_status, ftp=ftp_status,
                                integrity_info=_integrity.summary(),
@@ -54,6 +56,8 @@ def build(app, ctx):
                                selfcheck_overall=_selfcheck.overall(),
                                selfreport_info=_selfreport.summary(),
                                onepager_info=_onepager.summary(),
+                               log_info=_logdiet.summary(),
+                               weekly_info=_weekly.summary(),
                                ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
 
     @_route(app, "/selfcheck/run", methods=["POST"])

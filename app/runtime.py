@@ -287,11 +287,20 @@ class Runtime:
             return f"清理 {removed} 个过期文件" if removed else "无过期文件"
 
         def prune_logs() -> str:
-            days = db.get_int_setting("log_retention_days", 90)
-            if days <= 0:
-                return "未启用日志保留策略"
-            removed = db.prune_logs(days)
-            return f"清理 {removed} 条超过 {days} 天的日志"
+            # 2.1.10：从「只按天数」升级为双阈值——文件日志轮转进 archive（带 .sha256）、
+            # 归档卷校验后只留最近 N 卷、审计日志按天数 + 估算大小两条线清理。
+            from . import logdiet
+            result = logdiet.diet()
+            logdiet.record(result)
+            prefix = "" if db.get_int_setting("log_retention_days", 90) > 0 else "未启用按天清理；"
+            return ("%s轮转 %d 个日志，淘汰归档卷 %d 个%s，审计删 %d 行，占用 %s → %s"
+                    % (prefix, len(result.get("rotated") or []),
+                       len((result.get("volumes") or {}).get("removed") or []),
+                       ("（%d 个校验不过未删）" % len((result.get("volumes") or {}).get("skipped") or []))
+                       if (result.get("volumes") or {}).get("skipped") else "",
+                       int((result.get("audit") or {}).get("removed") or 0),
+                       (result.get("before") or {}).get("total_text"),
+                       (result.get("after") or {}).get("total_text")))
 
         def auto_backup() -> str:
             result = autobackup.run_backup()
