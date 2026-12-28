@@ -45,11 +45,13 @@ def build(app, ctx):
         sessions = health.session_rows(sftp_app.online_sessions() + ftp_app.online_sessions())
         from ... import integrity as _integrity
         from ... import selfcheck as _selfcheck
+        from ... import selfreport as _selfreport
         return render_template("health.html", report=report, sessions=sessions,
                                active="health", sftp=sftp_status, ftp=ftp_status,
                                integrity_info=_integrity.summary(),
                                selfcheck_info=_selfcheck.summary(),
                                selfcheck_overall=_selfcheck.overall(),
+                               selfreport_info=_selfreport.summary(),
                                ftp_enabled=db.get_setting("ftp_enabled", "0") == "1")
 
     @_route(app, "/selfcheck/run", methods=["POST"])
@@ -65,6 +67,18 @@ def build(app, ctx):
         else:
             flash("自检结果：%s" % report.get("headline", ""), "ok")
         return redirect(url_for("health_page"))
+
+    @_route(app, "/selfcheck/export", methods=["POST"])
+    @login_required
+    def selfcheck_export():
+        """2.1.7：把最近 N 天的结论导成 Markdown + 附件包，直接下载 zip。"""
+        from ... import selfreport as _selfreport
+        days = request.form.get("days") or _selfreport.DEFAULT_WINDOW
+        result = _selfreport.export(days)
+        if not result.get("ok"):
+            flash("导出失败：%s" % result.get("error", "未知原因"), "err")
+            return redirect(url_for("health_page"))
+        return send_file(result["path"], as_attachment=True, download_name=result["name"])
 
     @_route(app, "/integrity/run", methods=["POST"])
     @login_required

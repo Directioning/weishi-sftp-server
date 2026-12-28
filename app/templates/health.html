@@ -55,6 +55,46 @@
   </div>
 </section>
 
+<section class="card" id="selfreport-card">
+  <div class="card-head">
+    <h2>交出证据：自检报告一键导出（2.1.7）</h2>
+    <span class="badge">Markdown + 附件包</span>
+  </div>
+  <div class="card-body">
+    <p>把最近 N 天的自检、体检、对账、备份验真、启动记账、日报与告警压成<b>一份自包含的报告</b>，
+      下载下来是一个 zip：里面一份 Markdown（第一屏就是三档总评 + 三条最主要证据）+ 若干脱敏 JSON 附件。</p>
+    <p class="muted">默认脱敏：只留计数、结论与时间，不含账号名、文件名、内网路径与文件内容；
+      缺数据的项会明确写「该期间无记录」，不留空。导出物存 <code>data\\reports\\</code>，保留最近 {{ selfreport_info.keep }} 份。</p>
+    <form method="post" action="{{ url_for('selfcheck_export') }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="days" value="7">
+      <button class="btn btn-sm" type="submit">导出最近 7 天</button>
+    </form>
+    <form method="post" action="{{ url_for('selfcheck_export') }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="days" value="30">
+      <button class="btn btn-sm" type="submit">导出最近 30 天</button>
+    </form>
+    <form method="post" action="{{ url_for('selfcheck_export') }}" style="display:inline">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="days" value="90">
+      <button class="btn btn-sm" type="submit">导出最近 90 天</button>
+    </form>
+    {% if selfreport_info.recent %}
+    <h3>最近导出</h3>
+    <table class="table">
+      <thead><tr><th scope="col">文件</th><th scope="col">大小</th><th scope="col">生成时间</th></tr></thead>
+      <tbody>
+      {% for item in selfreport_info.recent %}
+        <tr><td><code>{{ item.name }}</code></td><td>{{ item.size_text }}</td>
+          <td class="muted">{{ item.at_text }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+  </div>
+</section>
+
 <div class="stat-grid">
   <div class="stat">
     <div class="label">总体状态</div>

@@ -1,5 +1,5 @@
 {
-  "count": 129,
+  "count": 130,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -910,6 +910,13 @@
     {
       "endpoint": "pending_reconcile_adopt",
       "rule": "/pending/reconcile/adopt",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "selfcheck_export",
+      "rule": "/selfcheck/export",
       "methods": [
         "POST"
       ]
