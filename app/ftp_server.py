@@ -729,14 +729,25 @@ class _Authorizer:
         return bool(user and int(user.get("allow_ftp") or 0))
 
     def get_perms(self, username):
-        # MLSD/MLST 需要整串权限字符；这里返回全集，真正拦截在 _VirtualFS 里做，
-        # 保证目录列表能正常输出，同时写入/删除仍受账号策略限制。
-        return "elradfmwMT"
+        # 2.1.12（审查 P0-3）：按账号真实权限位映射 pyftpdlib 权限字符，
+        # 不再返回全集；M（chmod）永不给，FTP 侧不提供改属性能力。
+        user = db.get_user_by_name(str(username or ""))
+        if not user:
+            return ""
+        bits = effective_perms(user)
+        chars = ""
+        if has_perm(bits, PERM_READ):
+            chars += "elr"      # 列表 / 进目录 / 下载
+        if has_perm(bits, PERM_WRITE):
+            chars += "awm"      # 上传 / 续写 / 建目录
+        if has_perm(bits, PERM_DELETE):
+            chars += "df"       # 删除 / 重命名
+        return chars
 
     def has_perm(self, username, perm, path=None):
-        # 细节权限在 _VirtualFS 中按路径与账号策略执行；这里统一放行，
-        # 避免 pyftpdlib 用粗粒度权限位提前拦截造成提示含糊。
-        return True
+        # 2.1.12（审查 P0-3）：细粒度仍由 _VirtualFS 按路径判定，
+        # 但这里不再无条件放行——权限位不允许的命令（如 SITE CHMOD）直接拒。
+        return str(perm or "") in self.get_perms(username)
 
     # pyftpdlib 2.x 要求实现的两个钩子（本服务不做系统级用户切换）
     def impersonate_user(self, username, password):
@@ -794,7 +805,9 @@ class FTPServerApp:
             "timeout": self.idle_timeout or 300,
             "max_login_attempts": max(1, db.get_int_setting("max_auth_tries", 3)),
             "auth_failed_timeout": 3.0,
-            "permit_foreign_addresses": True,
+            # 2.1.12（审查 P0-3）：禁止主动模式连到与控制连接不同 IP 的地址，
+            # 堵掉经典 FTP bounce（借服务器扫描/打内网）。
+            "permit_foreign_addresses": False,
         }
         attrs.update({
             "certfile": cert,

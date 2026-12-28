@@ -53,6 +53,11 @@ GEO_ALLOW = DATA_DIR / "geo_allow.txt"
 REQUIRED = ("sftp.db", "host_key", "secret.key")
 OPTIONAL = ("geo_allow.txt", "web_cert.pem", "web_key.pem",
             "ftp_cert.pem", "ftp_key.pem")
+# 2.1.12（审查 P0-1）：包内只允许这份白名单，清单或包内出现别的名字一律拒绝整包。
+ALLOWED_NAMES = frozenset(REQUIRED + OPTIONAL + (MANIFEST_NAME, SUMS_NAME))
+MAX_ENTRY_MB = 4096          # 单个成员上限（库再大也够；防压缩炸弹）
+MAX_TOTAL_MB = 8192          # 解包总量上限
+CHUNK = 1024 * 256
 
 
 class BackupError(Exception):
@@ -66,13 +71,57 @@ def _sha256_bytes(data: bytes) -> str:
 def _sha256_file(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1024 * 256), b""):
+        for chunk in iter(lambda: fh.read(CHUNK), b""):
             h.update(chunk)
     return h.hexdigest()
 
 
+def _hash_zip_member(zf: zipfile.ZipFile, name: str) -> tuple[int, str]:
+    """2.1.12：分块读包内成员算大小与 SHA256，不再整文件读进内存。"""
+    h = hashlib.sha256()
+    size = 0
+    with zf.open(name) as fh:
+        for chunk in iter(lambda: fh.read(CHUNK), b""):
+            size += len(chunk)
+            h.update(chunk)
+    return size, h.hexdigest()
+
+
 def _source_path(name: str) -> Path:
     return DATA_DIR / name
+
+
+def _unsafe_name(name: str) -> bool:
+    """2.1.12（审查 P0-1）：只接受「纯文件名」，拒绝路径分隔符、盘符、绝对路径与控制字符。"""
+    text = "" if name is None else str(name)
+    if not text or text != text.strip():
+        return True
+    if text in (".", ".."):
+        return True
+    if "/" in text or "\\" in text:
+        return True
+    if os.path.isabs(text):
+        return True
+    if len(text) >= 2 and text[1] == ":":
+        return True
+    return any(ord(ch) < 32 for ch in text)
+
+
+def _target_path(name: str) -> Path:
+    """把包内名字落到数据目录下，并确认最终路径仍在数据目录内。"""
+    if _unsafe_name(name) or name not in ALLOWED_NAMES:
+        raise BackupError(f"备份包含不允许的文件名：{name!r}")
+    target = _source_path(name)
+    try:
+        root = DATA_DIR.resolve()
+        resolved = target.resolve()
+        if os.path.commonpath([str(resolved), str(root)]) != str(root):
+            raise BackupError(f"文件 {name!r} 的落盘路径超出数据目录，已拒绝整包。")
+    except BackupError:
+        raise
+    except (OSError, ValueError) as exc:
+        raise BackupError(f"文件 {name!r} 路径无法校验：{exc}")
+    return target
 
 
 def _db_counts() -> dict[str, int]:
@@ -279,14 +328,26 @@ def inspect_backup(blob: bytes) -> dict[str, Any]:
         for name in REQUIRED:
             if name not in listed:
                 raise BackupError(f"备份内容不完整：缺少 {name}。")
+        # 2.1.12（审查 P0-1）：清单里的名字与包内的名字都必须落在白名单内
+        for name in names:
+            if name not in ALLOWED_NAMES:
+                raise BackupError(f"备份包含清单外文件 {name!r}，已拒绝整包。")
+        total = 0
         for item in files:
             name = item.get("name") or ""
+            _target_path(name)
             if name not in names:
                 raise BackupError(f"备份内容缺失：{name}。")
-            data = zf.read(name)
-            if int(item.get("size") or -1) != len(data):
+            info = zf.getinfo(name)
+            if info.file_size > MAX_ENTRY_MB * 1024 * 1024:
+                raise BackupError(f"{name} 超过单文件上限 {MAX_ENTRY_MB} MB，已拒绝整包。")
+            total += info.file_size
+            if total > MAX_TOTAL_MB * 1024 * 1024:
+                raise BackupError(f"解包总量超过 {MAX_TOTAL_MB} MB 上限，已拒绝整包。")
+            size, digest = _hash_zip_member(zf, name)
+            if int(item.get("size") or -1) != size:
                 raise BackupError(f"{name} 大小与清单不符，文件可能被截断。")
-            if item.get("sha256") and item["sha256"] != _sha256_bytes(data):
+            if item.get("sha256") and item["sha256"] != digest:
                 raise BackupError(f"{name} 校验失败（SHA256 不匹配），文件已损坏或被篡改。")
         if SUMS_NAME in names:
             try:
@@ -491,7 +552,16 @@ def drill_restore(blob: bytes) -> dict[str, Any]:
     kept = True
     try:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-            zf.extractall(str(workdir))
+            # 2.1.12（审查 P0-1）：不再 extractall，逐成员按白名单落盘（杜绝 ../ 与绝对路径）
+            for item in manifest.get("files", []):
+                name = item["name"]
+                if _unsafe_name(name):
+                    raise BackupError(f"演练遇到非法文件名 {name!r}")
+                dest = workdir / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(name) as src, dest.open("wb") as out:
+                    for chunk in iter(lambda: src.read(CHUNK), b""):
+                        out.write(chunk)
         add("解包到临时目录", True, str(workdir))
 
         db_file = workdir / "sftp.db"
@@ -578,7 +648,8 @@ def apply_pending_restore() -> dict[str, Any] | None:
         with zipfile.ZipFile(io.BytesIO(blob)) as zf:
             for item in manifest.get("files", []):
                 name = item["name"]
-                target = _source_path(name)
+                # 2.1.12（审查 P0-1）：名字与落盘路径都必须是白名单内的纯文件名
+                target = _target_path(name)
                 if target.exists():
                     shutil.move(str(target), str(rollback / name))
                 target.parent.mkdir(parents=True, exist_ok=True)

@@ -204,6 +204,16 @@ class Runtime:
         self._start_heartbeat()
 
     # ---------------------------------------------------- 心跳（2.1.1）
+    def kick_user_everywhere(self, username: str) -> int:
+        """2.1.12（审查 P0-5）：停用 / 删除 / 改密后，SFTP 与 FTP 两侧会话一起断。"""
+        total = 0
+        for name, app_obj in (("SFTP", self.sftp), ("FTP", self.ftp)):
+            try:
+                total += int(app_obj.kick_user(username) or 0)
+            except Exception:  # noqa: BLE001 - 踢会话失败不该打断维护任务
+                log.exception("%s 侧断开账号 %s 失败", name, username)
+        return total
+
     def _start_heartbeat(self, interval: float = float(heartbeat.DEFAULT_INTERVAL_SECONDS)) -> None:
         """独立的续命线程：只写心跳文件，别的什么都不做，卡死时也不影响它暴露真相。"""
         if self._hb_thread and self._hb_thread.is_alive():
@@ -329,8 +339,11 @@ class Runtime:
         def expire_accounts() -> str:
             # 1.9.7：到期账号自动禁用，避免「已到期但还显示启用」的状态漂移
             # 2.0.14：停用时补一条原因（到期），生命周期页按原因分组
+            # 2.1.12（审查 P0-5）：停用后把 SFTP / FTP 在线会话一起踢掉
             from . import lifecycle
             done = lifecycle.expire_and_disable()
+            for name in done:
+                self.kick_user_everywhere(name)
             return f"禁用 {len(done)} 个到期账号：{', '.join(done[:5])}" if done else "无到期账号"
 
         def check_disk() -> str:

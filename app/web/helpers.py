@@ -51,6 +51,24 @@ def bind(ctx):
     globals().update(ctx)
 
 
+def kick_user_everywhere(username: str) -> int:
+    """2.1.12（审查 P0-5）：SFTP 与 FTP 两侧一起踢，返回断开总数。
+
+    之前删号 / 停用 / 改密只踢 SFTP，FTP 会话照旧能传；这里统一入口，
+    路由与生命周期自动停用都调它，保证「停用 = 立刻断开」。
+    """
+    total = 0
+    for name in ("sftp_app", "ftp_app"):
+        app_obj = globals().get(name)
+        if app_obj is None:
+            continue
+        try:
+            total += int(app_obj.kick_user(username) or 0)
+        except Exception:
+            log.exception("%s 侧断开账号 %s 会话失败", name, username)
+    return total
+
+
 def _protocol_names(allow_sftp: int | None, allow_ftp: int | None) -> list[str]:
     """账号接入协议显示名；老数据缺列时按“仅 SFTP”处理。"""
     names: list[str] = []

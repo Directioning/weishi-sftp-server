@@ -220,9 +220,13 @@ def build(app, ctx):
                     fields["password_hash"] = hash_password(password)
                 db.update_user(user_id, **fields)
                 db.replace_user_public_keys(user_id, public_keys)
+                # 2.1.12（审查 P0-5）：改密 / 改权限 / 停用 / 换组后，旧会话的权限快照必须失效
+                kicked = kick_user_everywhere(username)
                 db.audit("user_update", username=session["admin"],
-                         detail=f"更新账号 {username}，公钥 {len(public_keys)} 把")
-                flash("账号已更新。", "success")
+                         detail=f"更新账号 {username}，公钥 {len(public_keys)} 把"
+                                + (f"，断开在线会话 {kicked} 个" if kicked else ""))
+                flash("账号已更新。" + (f"已断开 {kicked} 个在线会话（新权限下次登录生效）。"
+                                        if kicked else ""), "success")
             else:
                 new_id = db.create_user(username, hash_password(password), group_id, perm_mode,
                                         custom_perms, enabled, ip_allowlist, max_sessions, note,
@@ -282,7 +286,7 @@ def build(app, ctx):
         if not user:
             flash("账号不存在。", "error")
         else:
-            sftp_app.kick_user(user["username"])
+            kick_user_everywhere(user["username"])
             db.delete_user(user_id)
             db.audit("user_delete", username=session["admin"],
                      detail=f"删除账号 {user['username']}")
@@ -295,7 +299,7 @@ def build(app, ctx):
     def user_kick(user_id: int):
         user = db.get_user(user_id)
         if user:
-            n = sftp_app.kick_user(user["username"])
+            n = kick_user_everywhere(user["username"])
             flash(f"已断开 {n} 个在线会话。" if n else "该账号当前没有在线会话。", "success")
         return redirect(url_for("users"))
 
@@ -355,7 +359,7 @@ def build(app, ctx):
         for user in users:
             try:
                 if action == "kick":
-                    sftp_app.kick_user(user["username"])
+                    kick_user_everywhere(user["username"])
                 elif action == "template":
                     _apply_template_to_user(user, template)
                 else:
@@ -367,7 +371,7 @@ def build(app, ctx):
         if action == "disable":
             for user in users:
                 if user["username"] in done:
-                    sftp_app.kick_user(user["username"])
+                    kick_user_everywhere(user["username"])
 
         detail = f"{labels[action]}{detail_extra}：成功 {len(done)} 个" + (
             f"，失败 {len(skipped)} 个（{'、'.join(skipped)}）" if skipped else "")

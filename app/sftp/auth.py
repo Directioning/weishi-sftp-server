@@ -35,6 +35,8 @@ class SSHServer(paramiko.ServerInterface):
         self.max_channels = max(1, int(max_channels or 4))
         self.channel_count = 0
         self.admission_released = False
+        # 2.1.12（审查 P0-6）：公钥校验通过后先挂起，真正开通道时才登记会话
+        self._pending_session: tuple[dict, dict, str] | None = None
 
     def touch(self) -> None:
         self._touched = time.time()
@@ -125,6 +127,10 @@ class SSHServer(paramiko.ServerInterface):
         return paramiko.AUTH_SUCCESSFUL
 
     def _start_user_session(self, user: dict, group: dict, method: str) -> None:
+        # 2.1.12（审查 P0-6）：同一连接只登记一次会话——OpenSSH 客户端会先发
+        # 「未签名公钥查询」再发签名请求，回调因此被调两次，之前会重复计入并发与审计。
+        if self.session_ctx is not None:
+            return
         username = str(user.get("username") or "")
         ip = self.ip
         perms = effective_perms(user)
@@ -231,12 +237,18 @@ class SSHServer(paramiko.ServerInterface):
             _audit("login_denied", {"username": username, "ip": ip}, "/", why, ok=False)
             return paramiko.AUTH_FAILED
         db.touch_public_key(int(matched["id"]))
-        self._start_user_session(user, group, "公钥")
+        # 2.1.12（审查 P0-6）：这里可能只是「未签名查询」，先不登记会话、不写登录成功审计，
+        # 等服务端真开通道（check_channel_request）时才登记，避免白占并发与刷审计。
+        self._pending_session = (user, group, "公钥")
         return paramiko.AUTH_SUCCESSFUL
 
     def check_channel_request(self, kind: str, chanid: int) -> int:
         if kind != "session":
             return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
+        # 2.1.12（审查 P0-6）：认证真的走到「开通道」这一步，才落地会话（公钥路径在此登记）
+        if self.session_ctx is None and self._pending_session is not None:
+            self._start_user_session(*self._pending_session)
+            self._pending_session = None
         if self.channel_count >= self.max_channels:
             log.warning("单连接通道数超限 ip=%s count=%s", self.ip, self.channel_count)
             return paramiko.OPEN_FAILED_ADMINISTRATIVELY_PROHIBITED
