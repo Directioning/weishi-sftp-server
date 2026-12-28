@@ -190,6 +190,15 @@ class Runtime:
         except Exception:  # noqa: BLE001
             log.debug("启动自检异常", exc_info=True)
             self.recovery_report = {}
+        # 2.1.6：崩溃后的账要对平——记录有磁盘没有 / 磁盘有半截记录已删，两类偏差只报告不动文件
+        try:
+            from . import reconcile as reconcile_mod
+            self.reconcile_report = reconcile_mod.scan(trigger="startup")
+            if not self.reconcile_report.get("ok"):
+                log.warning("启动对账有偏差：%s", self.reconcile_report.get("headline"))
+        except Exception:  # noqa: BLE001 - 对账失败不应拦住服务启动
+            log.debug("启动对账执行失败", exc_info=True)
+            self.reconcile_report = {}
         self.maintenance = MaintenanceLoop(self._maintenance_tasks(), interval=3600.0)
         self.maintenance.start()
         self._start_heartbeat()

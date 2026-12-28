@@ -123,6 +123,76 @@
   </div>
 </section>
 
+<section class="card" id="reconcile-card">
+  <div class="card-head">
+    <h2>崩溃后一致性对账（2.1.6）</h2>
+    {% if reconcile_info.available %}
+      {% if reconcile_info.ok %}
+      <span class="badge badge-on">账是平的</span>
+      {% else %}
+      <span class="badge badge-warn">有偏差</span>
+      {% endif %}
+    {% else %}
+    <span class="badge">还没跑过</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <p><strong>{{ reconcile_info.headline }}</strong>
+      {% if reconcile_info.available %}
+      <span class="muted">· {{ reconcile_info.at }}（{{ reconcile_info.age_text }}）· 触发 {{ reconcile_info.trigger }}</span>
+      {% endif %}
+    </p>
+    {% if reconcile_info.crash and reconcile_info.crash.is_crash %}
+    <p class="muted">本次是<b>崩溃后启动</b>（原因：{{ reconcile_info.crash.reason or '未知' }}，
+      连续崩溃 {{ reconcile_info.crash.crash_streak }} 次），所以这份对账是「崩溃后首次对账」。</p>
+    {% endif %}
+    <form method="post" action="{{ url_for('pending_reconcile') }}" style="display:inline">
+      <button class="btn btn-sm" type="submit">现在对账</button>
+    </form>
+    <form method="post" action="{{ url_for('pending_reconcile_clean') }}" style="display:inline"
+          onsubmit="return confirm('只删除「文件已经不见了」的登记行，磁盘上的文件一个都不动。继续？');">
+      <button class="btn btn-ghost btn-sm" type="submit">按记录清理（{{ reconcile_info.counts.missing or 0 }}）</button>
+    </form>
+    <form method="post" action="{{ url_for('pending_reconcile_adopt') }}" style="display:inline"
+          onsubmit="return confirm('给残片补一条未完成登记，文件本身不动。继续？');">
+      <button class="btn btn-ghost btn-sm" type="submit">按磁盘补登记（{{ reconcile_info.counts.orphan or 0 }}）</button>
+    </form>
+
+    {% if reconcile_info.missing %}
+    <h3>记录说存在、磁盘没有（{{ reconcile_info.counts.missing }}）</h3>
+    <table class="table">
+      <thead><tr><th scope="col">账号</th><th scope="col">协议</th><th scope="col">虚拟路径</th>
+        <th scope="col">原因</th><th scope="col">最后更新</th></tr></thead>
+      <tbody>
+      {% for m in reconcile_info.missing %}
+        <tr><td>{{ m.username or '—' }}</td><td>{{ m.protocol or '—' }}</td>
+          <td title="{{ m.local_path }}">{{ m.vpath }}</td>
+          <td>{{ m.why }}</td><td class="muted">{{ m.updated_at }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    {% if reconcile_info.orphan %}
+    <h3>磁盘有半截、记录已删（{{ reconcile_info.counts.orphan }}）</h3>
+    <table class="table">
+      <thead><tr><th scope="col">账号组</th><th scope="col">文件</th><th scope="col">大小</th>
+        <th scope="col">最后修改</th></tr></thead>
+      <tbody>
+      {% for o in reconcile_info.orphan %}
+        <tr><td>{{ o.group }}</td><td title="{{ o.path }}">{{ o.rel_path }}</td>
+          <td>{{ o.size_text }}</td><td class="muted">{{ o.mtime_text }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% endif %}
+
+    <p class="muted">两类偏差默认<b>只报告不动文件</b>：类型一按记录清理只删登记行；
+      类型二按磁盘补登记只加一条 <code>broken</code> 登记，之后由本页的「仅删记录 / 清理文件」处理。
+      报告存 <code>data\\reconcile.json</code>，保留最近 30 次。</p>
+  </div>
+</section>
+
 <section class="card">
   <div class="card-head">
     <h2>记录列表</h2>

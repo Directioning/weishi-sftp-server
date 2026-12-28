@@ -29,9 +29,52 @@ def build(app, ctx):
         auto_delete = db.get_setting("pending_auto_delete", "0") == "1"
         # 2.0.12：同页给出「可续传会话」与 TTL 对账入口
         resume_stats = resume.stats()
+        # 2.1.6：崩溃后一致性对账（记录有磁盘没有 / 磁盘有半截记录已删）
+        from ... import reconcile as _reconcile
+        reconcile_info = _reconcile.summary()
         return render_template("pending.html", rows=rows, stats=stats, keep_days=keep_days,
                                auto_delete=auto_delete, resume_stats=resume_stats,
-                               active="pending")
+                               reconcile_info=reconcile_info, active="pending")
+
+    @_route(app, "/pending/reconcile", methods=["POST"])
+    @login_required
+    def pending_reconcile():
+        """2.1.6：现在扫一遍崩溃对账（只报告，不动文件）。"""
+        from ... import reconcile as _reconcile
+        report = _reconcile.scan(trigger="manual")
+        if report.get("ok"):
+            flash("对账通过：%s" % report.get("headline", ""), "ok")
+        else:
+            flash("对账有偏差：%s" % report.get("headline", ""), "warn")
+        return redirect(url_for("pending_page"))
+
+    @_route(app, "/pending/reconcile/clean", methods=["POST"])
+    @login_required
+    def pending_reconcile_clean():
+        """2.1.6：按记录清理——只删「文件不见了」的登记行，磁盘不动。"""
+        denied = _owner_only()
+        if denied:
+            return denied
+        from ... import reconcile as _reconcile
+        result = _reconcile.clean_records()
+        flash("按记录清理：删除登记 %d / %d 条，磁盘文件未动"
+              % (result.get("removed", 0), result.get("total", 0)), "ok")
+        _reconcile.scan(trigger="after-clean")
+        return redirect(url_for("pending_page"))
+
+    @_route(app, "/pending/reconcile/adopt", methods=["POST"])
+    @login_required
+    def pending_reconcile_adopt():
+        """2.1.6：按磁盘补登记——给残片补一条 broken 登记，文件不动。"""
+        denied = _owner_only()
+        if denied:
+            return denied
+        from ... import reconcile as _reconcile
+        result = _reconcile.adopt_orphans()
+        flash("按磁盘补登记：登记 %d / %d 个残片，文件未动（可在下方清单里清理）"
+              % (result.get("adopted", 0), result.get("total", 0)), "ok")
+        _reconcile.scan(trigger="after-adopt")
+        return redirect(url_for("pending_page"))
 
 
     @_route(app, "/pending/<int:pending_id>/dismiss", methods=["POST"])

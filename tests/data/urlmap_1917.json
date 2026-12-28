@@ -1,5 +1,5 @@
 {
-  "count": 126,
+  "count": 129,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -889,6 +889,27 @@
     {
       "endpoint": "selfcheck_run",
       "rule": "/selfcheck/run",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "pending_reconcile",
+      "rule": "/pending/reconcile",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "pending_reconcile_clean",
+      "rule": "/pending/reconcile/clean",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "pending_reconcile_adopt",
+      "rule": "/pending/reconcile/adopt",
       "methods": [
         "POST"
       ]
