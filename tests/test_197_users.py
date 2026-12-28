@@ -9,6 +9,7 @@
 6. 协议侧：SFTP / FTP 登录对到期账号的拒绝（密码正确也不放行）。
 独立数据目录，绝不触碰生产数据。
 """
+import io
 import os
 import sys
 import tempfile
@@ -316,7 +317,11 @@ check("总览页 200", dash.status_code == 200, dash.status_code)
 check("总览有实时传输卡片", 'id="transfers-card"' in dbody and "实时传输" in dbody)
 check("实时传输表显示文件名", "对账单.xlsx" in dbody)
 check("实时传输显示进度条", 'class="progress"' in dbody)
-check("总览轮询 /api/transfers", "/api/transfers" in dbody)
+check("总览轮询 /api/transfers（2.1.13 起在 static/dashboard-transfer-live.js）",
+      "dashboard-transfer-live.js" in dbody and
+      "/api/transfers" in io.open(str(ROOT / "app" / "static" /
+                                     "dashboard-transfer-live.js"),
+                                  encoding="utf-8").read())
 
 api = client.get("/api/transfers")
 data = api.get_json()
@@ -385,3 +390,4 @@ check("到期任务返回可读结果", bool(tasks["expire_accounts"]()), tasks[
 
 print("\n== 1.9.7 用户管理 / 限速 / 实时传输测试：通过 %d 项，失败 %d 项 ==" % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
+

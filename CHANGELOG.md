@@ -1,5 +1,30 @@
 # 更新日志
 
+## 2.1.13（2026-12-28）
+
+**内联脚本全外移：CSP 下真正跑起来；/metrics 不再信"内网"**
+
+- **六处内联脚本搬到 `app/static/`**：这一版先修一个**实际功能缺陷**——CSP 一直是正式响应头
+  `script-src 'self'` 且没有 `unsafe-inline`/nonce/hash，按规范模板里的内联 `<script>` 一律不执行。
+  也就是说 2.1.12 及以前：首屏主题引导（闪白）、窄屏侧栏抽屉、总览实时传输 2 秒轮询、
+  日志归档进度条、账号批量勾选、账号表单公钥/FTP 联动，这六处脚本在真实浏览器里是**死的**。
+  现在分别外置为 `theme-boot.js` / `nav-drawer.js` / `dashboard-transfer-live.js` /
+  `logs-archive.js` / `users-bulk.js` / `user-form.js`，模板里只剩 `<script src>`；
+  主题引导仍在 `<head>`、早于样式表，避免首屏闪白；日志归档的接口地址改用
+  `data-status-url` 传递，脚本里不再出现模板变量；
+- **`/metrics` 不再把"内网"当信任边界**：没配 `metrics_token` 时**只放行回环地址**
+  （127.0.0.1 / ::1），局域网其他机器一律 403 并在响应里说明怎么配令牌；配了令牌则一律要
+  请求头里的令牌（`Authorization: Bearer` 或 `X-Metrics-Token`），**不再接受 URL 里的 `?token=`**
+  （避免令牌进代理日志与浏览器历史），比较改用 `hmac.compare_digest`；
+- **加密头去掉冗余摘要**：`plain_sha256` 从明文头移除——GCM 标签已经保证完整性，整包长度也
+  由 `plain_size` 校验，明面上的哈希只是多一个可被离线比对的字段，没有收益；老包仍能解（不做该字段校验）；
+- **测试**：新增 `tests/test_2113_csp.py`（33 项）覆盖"模板零内联、六个脚本到位、主题脚本位置、
+  data 属性、CSP 头口径、/metrics 五种请求组合、加密头字段与篡改检测"；
+  同步更新 `test_1910_health.py`（主题脚本改为检查外置文件）与 `test_1917_ui.py`（抽屉脚本改读
+  `static/nav-drawer.js`）；
+- 真机核对：启动服务后 `/login` 页 10 个外置脚本全部 200，页面内联脚本计数 0，CSP 头保持
+  `script-src 'self'`。
+
 ## 2.1.12（2026-12-28）
 
 **审查 P0 收口：备份能加密、账号目录不再能指到系统盘**

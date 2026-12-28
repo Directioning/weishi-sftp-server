@@ -1,12 +1,14 @@
 # -*- coding: utf-8 -*-
 """可观测性页与对外探针（2.0.6）。
 
-* `/metrics`：Prometheus 文本指标，供监控平台拉取；配置了 `metrics_token`
-  时要求 `?token=` 或 `Authorization: Bearer` 匹配；
+* `/metrics`：Prometheus 文本指标，供监控平台拉取；2.1.13 起「内网」不再算信任边界——
+  没配 `metrics_token` 时只放行回环地址，配了则一律要求请求头里的令牌
+  （`Authorization: Bearer` 或 `X-Metrics-Token`，不接受 `?token=`）；
 * `/healthz`：健康探针（实现在 dashboard.py 里，2.0.6 起按真实状态返回 200/503）；
 * `/observe`：管理台「可观测性」页，展示指标预览、告警分级与投递轨迹、静默与测试。
 """
 from __future__ import annotations
+import hmac as _hmac
 import time
 from flask import (Response, abort, current_app, flash, g, jsonify, redirect,
                    render_template, request, send_file, send_from_directory, session,
@@ -21,25 +23,44 @@ def build(app, ctx):
     # 2.0.6：只摊平名字，不覆盖 __name__ / __package__ 等模块元信息
     globals().update({k: v for k, v in vars(_helpers).items() if not k.startswith('__')})
 
+    def _is_loopback():
+        """只认 TCP 层的对端地址，不看 X-Forwarded-For（那个头谁都能伪造）。"""
+        addr = (request.remote_addr or "").strip().lower()
+        return addr in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost")
+
     def _metrics_allowed():
+        """2.1.13：没配令牌时只放行回环地址；配了令牌一律要请求头里的令牌。
+
+        「内网」不是信任边界——同网段任何一台被攻陷的设备都能拉指标，
+        指标里含账号数、在线会话、流量，足够做侦察。所以：
+        * 令牌只认请求头（`Authorization: Bearer` 或 `X-Metrics-Token`），
+          不再接受 `?token=`，避免令牌进代理日志；
+        * 比较用 `compare_digest`，不做前缀短路。
+        """
         try:
             token = (db.get_setting("metrics_token") or "").strip()
         except Exception:  # noqa: BLE001
             token = ""
         if not token:
-            return True
-        given = (request.args.get("token") or "").strip()
+            return _is_loopback()
+        given = (request.headers.get("X-Metrics-Token") or "").strip()
         if not given:
             auth = (request.headers.get("Authorization") or "").strip()
             if auth.lower().startswith("bearer "):
                 given = auth[7:].strip()
-        return given == token
+        if not given:
+            return False
+        return _hmac.compare_digest(given.encode("utf-8"), token.encode("utf-8"))
 
     @_route(app, "/metrics")
     def metrics_endpoint():
         """Prometheus 文本指标（不经过登录，用可选的 metrics_token 保护）。"""
         if not _metrics_allowed():
-            return Response("forbidden\n", status=403, mimetype="text/plain")
+            return Response(
+                "forbidden\n# 2.1.13：/metrics 默认只允许本机拉取；"
+                "要从其他机器拉，请在「系统设置 → 监控与可观测性」里配置 metrics_token，"
+                "并在请求头里带 Authorization: Bearer <token> 或 X-Metrics-Token: <token>\n",
+                status=403, mimetype="text/plain")
         from ... import metrics as _metrics
         body = _metrics.render(runtime)
         return Response(body, mimetype="text/plain; version=0.0.4; charset=utf-8")

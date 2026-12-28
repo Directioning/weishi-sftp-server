@@ -63,7 +63,8 @@ def main():
     base = read("base.html")
     ok("#51 侧栏抽屉按钮", 'id="navToggle"' in base and "nav-toggle" in base)
     ok("#51 抽屉遮罩", 'id="navBackdrop"' in base and "nav-backdrop" in base)
-    ok("#51 抽屉开关脚本", "nav-open" in base and "Escape" in base)
+    ok("#51 抽屉开关脚本（2.1.13 起外置到 static/nav-drawer.js）",
+       "nav-drawer.js" in base and "nav-open" in read("nav-drawer.js", "static"))
     ok("#51 视口声明", 'name="viewport"' in base)
 
     css = read("style.css", "static")

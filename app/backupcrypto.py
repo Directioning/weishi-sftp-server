@@ -100,7 +100,6 @@ def encrypt_blob(plain: bytes, password: str, app_version: str = "",
                 "dklen": KDF_DKLEN, "salt": salt.hex()},
         "chunk": CHUNK,
         "plain_size": len(plain),
-        "plain_sha256": hashlib.sha256(plain).hexdigest(),
         "app_version": app_version,
         "created_at": created_at,
         "note": "口令保护的备份包；口令错误时不会解出任何内容。",
@@ -206,8 +205,6 @@ def decrypt_blob(blob: bytes, password: str) -> bytes:
         index += 1
     if len(out) != plain_size:
         raise BackupCryptoError("解密结果长度与文件头不符，备份包可能被截断。")
-    if hashlib.sha256(bytes(out)).hexdigest() != str(header.get("plain_sha256") or ""):
-        raise BackupCryptoError("解密结果摘要不匹配，备份包已损坏。")
     return bytes(out)
 
 

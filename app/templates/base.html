@@ -5,18 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}{% endblock %} · {{ brand.product }}</title>
-  <script>
-    /* 1.9.10 深色模式：首屏前定主题，避免闪白。默认跟随系统，可在右上角手动切换。 */
-    (function () {
-      try {
-        var saved = localStorage.getItem("weishi-theme") || "auto";
-        var dark = saved === "dark" || (saved === "auto" &&
-          window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-        if (dark) document.documentElement.setAttribute("data-theme", "dark");
-        document.documentElement.setAttribute("data-theme-mode", saved);
-      } catch (e) {}
-    })();
-  </script>
+  <script src="{{ url_for('static', filename='theme-boot.js') }}?v={{ APP_VERSION }}"></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}?v={{ APP_VERSION }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='folder-picker.css') }}?v={{ APP_VERSION }}">
 </head>
@@ -229,36 +218,6 @@
 <script src="{{ url_for('static', filename='quick-search.js') }}?v={{ APP_VERSION }}"></script>
 <script src="{{ url_for('static', filename='folder-picker.js') }}?v={{ APP_VERSION }}"></script>
 <script src="{{ url_for('static', filename='a11y.js') }}?v={{ APP_VERSION }}"></script>
-<script>
-  /* 1.9.17（#51）：窄屏把侧栏收成抽屉，点汉堡开、点遮罩或 Esc 关。 */
-  (function () {
-    var toggle = document.getElementById("navToggle");
-    var backdrop = document.getElementById("navBackdrop");
-    if (!toggle) return;
-    function open() {
-      document.body.classList.add("nav-open");
-      toggle.setAttribute("aria-expanded", "true");
-      if (backdrop) backdrop.hidden = false;
-    }
-    function close() {
-      document.body.classList.remove("nav-open");
-      toggle.setAttribute("aria-expanded", "false");
-      if (backdrop) backdrop.hidden = true;
-    }
-    toggle.addEventListener("click", function () {
-      if (document.body.classList.contains("nav-open")) close(); else open();
-    });
-    if (backdrop) backdrop.addEventListener("click", close);
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape") close();
-    });
-    document.querySelectorAll(".sidebar .nav a").forEach(function (link) {
-      link.addEventListener("click", close);
-    });
-    window.addEventListener("resize", function () {
-      if (window.innerWidth > 860) close();
-    });
-  })();
-</script>
+<script src="{{ url_for('static', filename='nav-drawer.js') }}?v={{ APP_VERSION }}"></script>
 </body>
 </html>

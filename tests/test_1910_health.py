@@ -165,7 +165,8 @@ check("卡上显示 WAL / 空闲页", "WAL 日志" in page and "空闲页占比"
 check("卡上显示告警队列", "告警队列" in page)
 check("完整性检查结果显示为通过", "通过" in page)
 check("页面带主题切换按钮", 'id="themeToggle"' in page)
-check("首屏内联主题脚本存在", "weishi-theme" in page)
+check("首屏主题脚本外置（2.1.13：CSP 下内联脚本不执行）",
+      "theme-boot.js" in page and "weishi-theme" not in page)
 check("color-scheme 支持深色", 'content="light dark"' in page)
 
 resp = client.get("/static/theme.js")

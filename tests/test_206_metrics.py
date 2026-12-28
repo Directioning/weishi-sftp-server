@@ -345,10 +345,14 @@ check("/healthz 不泄露路径", str(TMP) not in json.dumps(hbody, ensure_ascii
 
 db.set_settings({"metrics_token": "s3cr3t"})
 check("配置令牌后无 token 被拒", client.get("/metrics").status_code == 403)
-check("?token= 放行", client.get("/metrics?token=s3cr3t").status_code == 200)
+check("2.1.13 起 ?token= 不再放行（令牌不进 URL）",
+      client.get("/metrics?token=s3cr3t").status_code == 403)
+check("X-Metrics-Token 请求头放行",
+      client.get("/metrics", headers={"X-Metrics-Token": "s3cr3t"}).status_code == 200)
 check("Authorization: Bearer 放行",
       client.get("/metrics", headers={"Authorization": "Bearer s3cr3t"}).status_code == 200)
-check("错误 token 被拒", client.get("/metrics?token=wrong").status_code == 403)
+check("错误 token 被拒",
+      client.get("/metrics", headers={"X-Metrics-Token": "wrong"}).status_code == 403)
 check("/healthz 不受令牌限制", client.get("/healthz").status_code in (200, 503))
 db.set_settings({"metrics_token": ""})
 

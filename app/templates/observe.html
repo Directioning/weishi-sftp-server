@@ -24,7 +24,7 @@
           <td class="mono">/metrics</td>
           <td>Prometheus 指标</td>
           <td>文本格式（version=0.0.4），覆盖存活时长、在线会话、CPU/内存、审计积压与隔离数、告警各级计数、账号组磁盘余量。
-            {% if metrics_token %}已配置访问令牌：需带 <span class="mono">?token=…</span> 或 <span class="mono">Authorization: Bearer …</span>。{% else %}当前未配置令牌（内网开放），可在「系统设置 → 监控与可观测性」里填。{% endif %}
+            {% if metrics_token %}已配置访问令牌：需带 <span class="mono">Authorization: Bearer …</span> 或 <span class="mono">X-Metrics-Token: …</span> 请求头（不再接受 URL 里的 <span class="mono">?token=</span>，避免令牌进代理日志）。{% else %}当前未配置令牌：<b>只有本机（回环地址）能拉</b>，局域网其他机器一律 403。要跨机拉取，请在「系统设置 → 监控与可观测性」里填一个令牌。{% endif %}
           </td>
         </tr>
       </tbody>

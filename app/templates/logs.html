@@ -28,7 +28,7 @@
   </div>
 </div>
 
-<div id="archive-progress" class="alert alert-info" style="display:none"></div>
+<div id="archive-progress" class="alert alert-info" style="display:none" data-status-url="{{ url_for('logs_archive_status') }}"></div>
 
 <section class="card">
   <div class="card-body tight">
@@ -131,36 +131,5 @@
 </section>
 {% endblock %}
 {% block scripts %}
-<script>
-(function () {
-  var box = document.getElementById('archive-progress');
-  if (!box) { return; }
-  var reloaded = false;
-  function paint(job) {
-    if (!job || job.state === 'idle') { box.style.display = 'none'; return; }
-    box.style.display = 'flex';
-    if (job.state === 'running') {
-      box.textContent = '正在归档：' + job.done + ' / ' + job.total + ' 条（' + job.percent +
-        '%），已写文件 ' + (job.files || []).length + ' 个，目录 ' + job.dir;
-    } else if (job.state === 'done') {
-      box.textContent = '归档完成：' + job.done + ' / ' + job.total + ' 条，文件 ' +
-        (job.files || []).join('、') + '（sha256 已写入同名 .sha256）';
-    } else {
-      box.className = 'alert alert-error';
-      box.textContent = '归档失败：' + (job.error || '未知原因');
-    }
-  }
-  function tick() {
-    fetch('{{ url_for("logs_archive_status") }}', {headers: {'X-Requested-With': 'fetch'}})
-      .then(function (r) { return r.json(); })
-      .then(function (job) {
-        paint(job);
-        if (job.state === 'running') { setTimeout(tick, 1500); }
-        else if (job.state === 'done' && !reloaded) { reloaded = true; setTimeout(function () { location.reload(); }, 1200); }
-      })
-      .catch(function () { setTimeout(tick, 4000); });
-  }
-  tick();
-})();
-</script>
+<script src="{{ url_for('static', filename='logs-archive.js') }}?v={{ APP_VERSION }}"></script>
 {% endblock %}
