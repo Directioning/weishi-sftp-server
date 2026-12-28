@@ -206,7 +206,9 @@ def main():
            early.get("skipped") is not True, early)
 
     # 删掉当天文件，把时刻设到 0 点模拟到点生成
-    dailyreport.path_of(day).unlink()
+    # 2.1.20：上面第 199 行已把当天文件删掉，白天跑（未到 23 点）时它不会被重新生成，
+    # 这里再 unlink 就会 FileNotFoundError——统一用 missing_ok，两条分支都能走通。
+    dailyreport.path_of(day).unlink(missing_ok=True)
     db.set_settings({"daily_report_hour": "0"})
     hit = dailyreport.run_daily()
     ok("到点后生成当天日报", (hit.get("report") or {}).get("day") == day, hit)
