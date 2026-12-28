@@ -46,6 +46,12 @@ def build(app, ctx):
         from ... import heartbeat as _heartbeat
         data["heartbeat"] = (runtime.heartbeat_summary() if runtime is not None
                              else _heartbeat.summary())
+        # 2.1.3：健康日报（今天的结论 + 最近 7 天）
+        try:
+            from ... import dailyreport as _dailyreport
+            data["daily"] = _dailyreport.summary()
+        except Exception:  # noqa: BLE001 - 日报摘要取不到不影响总览
+            data["daily"] = {}
         disk_paths = [("数据目录", str(DATA_DIR))]
         try:
             for group in db.list_groups():

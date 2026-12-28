@@ -362,6 +362,16 @@ ITEMS = [
          hint="维护线程每小时醒一次，这里控制「每个自然日只跑一次」。"
               "体检是只读的，不会删任何文件；发现偏差默认只报告，清理要先看清单再决定。",
          recommend="勾选", effect="live"),
+
+    # ---------------- 健康日报（2.1.3） ----------------
+    dict(key="daily_report_enabled", group="健康日报", label="每天生成健康日报",
+         hint="把可用性、传输、容量、异常、备份与完整性压成一份按天存档的 JSON，"
+              "总览页一张卡片直接看。关掉后不再自动生成，已有历史仍可在页面查看。",
+         recommend="勾选", effect="live"),
+    dict(key="daily_report_hour", group="健康日报", label="生成时刻（0-23 点）",
+         hint="维护线程每小时醒一次，到点且当天还没有日报时才生成，跨重启不会重复生成。"
+              "建议放在早上上班前（默认 7 点），开局先看一眼昨天的账。",
+         recommend="7", effect="live"),
 ]
 
 ITEMS_BY_KEY = {item["key"]: item for item in ITEMS}

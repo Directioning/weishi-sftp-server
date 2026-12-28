@@ -434,9 +434,25 @@ class Runtime:
                     % ((report.get("audit") or {}).get("checked", 0),
                        drift.get("total", 0), report.get("elapsed_ms", 0)))
 
+        def daily_report() -> str:
+            # 2.1.3：到点且当天还没有日报时生成一份，顺手清掉超过 90 天的旧日报
+            from . import dailyreport as _dailyreport
+            result = _dailyreport.run_daily()
+            if result.get("skipped"):
+                return f"跳过：{result.get('reason', '')}"
+            if result.get("error"):
+                raise RuntimeError(result["error"])
+            report = result.get("report") or {}
+            pruned = result.get("pruned") or 0
+            text = ("生成 %s 健康日报：%s" % (report.get("day", ""),
+                                           "正常" if report.get("ok")
+                                           else "；".join((report.get("warnings") or [])[:2])))
+            return text + (f"；清理 {pruned} 份过期日报" if pruned else "")
+
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("backup_verify", backup_verify),
                 ("integrity_check", integrity_check),
+                ("daily_report", daily_report),
                 ("expire_accounts", expire_accounts),
                 ("warn_expiring", warn_expiring_accounts),
                 ("idle_watch", idle_accounts_watch),

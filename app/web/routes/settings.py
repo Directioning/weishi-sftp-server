@@ -181,6 +181,9 @@ def build(app, ctx):
             # 2.1.2：完整性体检（每天一次 + 异常告警）
             integrity_enabled = "1" if request.form.get("integrity_enabled") else "0"
             integrity_daily = "1" if request.form.get("integrity_daily") else "0"
+            # 2.1.3：健康日报（每天固定时刻生成一份）
+            daily_report_enabled = "1" if request.form.get("daily_report_enabled") else "0"
+            daily_report_hour = _form_int("daily_report_hour", 7)
             upload_scan = "1" if request.form.get("upload_scan") else "0"
             upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
             brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
@@ -224,6 +227,7 @@ def build(app, ctx):
                 ("自动备份保留份数", auto_backup_keep, 1, 365),
                 ("备份过期阈值", backup_verify_stale_hours, 1, 720),
                 ("心跳超时阈值", watchdog_stale_minutes, 1, 720),
+                ("健康日报生成时刻", daily_report_hour, 0, 23),
                 ("FTP 端口", ftp_port, 1, 65535),
                 ("FTP 被动起始端口", ftp_passive_start, 1024, 65535),
                 ("FTP 被动结束端口", ftp_passive_end, 1024, 65535),
@@ -371,6 +375,8 @@ def build(app, ctx):
                 "watchdog_stale_minutes": str(watchdog_stale_minutes),
                 "integrity_enabled": integrity_enabled,
                 "integrity_daily": integrity_daily,
+                "daily_report_enabled": daily_report_enabled,
+                "daily_report_hour": str(daily_report_hour),
                 "upload_scan": upload_scan, "upload_scan_action": upload_action,
                 "log_connect": log_connect, "geo_mode": geo_mode,
                 "geo_log_policy": geo_log_policy,

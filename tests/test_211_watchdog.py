@@ -270,7 +270,7 @@ def main():
 
     rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
     tasks = [n for n, _ in rt._maintenance_tasks()]
-    ok("维护任务 16 项（心跳不是维护任务，2.1.2 加完整性体检）", len(tasks) == 16, len(tasks))
+    ok("维护任务 17 项（心跳不是维护任务，2.1.3 加健康日报）", len(tasks) == 17, len(tasks))
 
     # ------------------------------------------------------------------ 8. 管理台接线
     from app.security import LoginGuard, hash_password

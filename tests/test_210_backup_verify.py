@@ -224,7 +224,7 @@ def main():
 
     rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
     tasks = [n for n, _ in rt._maintenance_tasks()]
-    ok("维护任务 16 项", len(tasks) == 16, len(tasks))
+    ok("维护任务 17 项", len(tasks) == 17, len(tasks))
     ok("含 backup_verify", "backup_verify" in tasks, tasks)
     ok("backup_verify 紧跟在 auto_backup 之后",
        tasks.index("backup_verify") == tasks.index("auto_backup") + 1, tasks)

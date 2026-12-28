@@ -1,0 +1,344 @@
+# -*- coding: utf-8 -*-
+"""2.1.3 健康日报（一张纸看懂今天）。
+
+四个「今天好不好」的问题以前要翻五六个页面：进程还在吗、昨天传了什么、
+磁盘会不会满、有没有需要人看的异常、备份还是不是验真过的。
+这里把它们压成一份按天存档的 JSON，首页一张卡片直接看，历史保留 90 天。
+
+口径说明：
+- 可用性取启动记账（本次启动时间 / 连续崩溃 / 看门狗累计拉起）；
+- 传输取审计事件 upload / download / delete 的当天计数与失败数；
+- 流量取 traffic_daily 的当天上行 / 下行字节；
+- 容量取 storage_samples 各盘最近一次采样（只给趋势，不给预测）；
+- 异常取当天失败审计里出现次数最多的 5 类事件；
+- 备份与完整性分别取 2.1.0 台账与 2.1.2 体检的最近结论。
+
+生成时机：维护线程每小时醒一次，到了设定小时且当天还没有文件才生成，
+跨重启不会重复生成；已有的当天文件不会被覆盖（force=True 才重算）。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from . import alerts
+from . import database as db
+from .config import DATA_DIR
+
+log = logging.getLogger("dailyreport")
+
+DIRNAME = "daily_reports"
+KEEP_DAYS = 90
+DEFAULT_HOUR = 7
+MIN_HOUR = 0
+MAX_HOUR = 23
+ACTOR = "system"
+
+TRANSFER_EVENTS = ("upload", "download", "delete")
+
+
+def _dir() -> Path:
+    return Path(DATA_DIR) / DIRNAME
+
+
+def _today() -> str:
+    return datetime.now().strftime("%Y-%m-%d")
+
+
+def _now_text(ts: float | None = None) -> str:
+    return datetime.fromtimestamp(ts or time.time()).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def enabled() -> bool:
+    try:
+        return db.get_setting("daily_report_enabled", "1") == "1"
+    except Exception:  # noqa: BLE001 - 设置读不到按默认开处理
+        return True
+
+
+def report_hour() -> int:
+    try:
+        hour = int(db.get_setting("daily_report_hour", str(DEFAULT_HOUR)))
+    except (TypeError, ValueError):
+        hour = DEFAULT_HOUR
+    return max(MIN_HOUR, min(MAX_HOUR, hour))
+
+
+def path_of(day: str) -> Path:
+    return _dir() / ("%s.json" % day)
+
+
+def _size_text(size: int) -> str:
+    value = float(max(0, int(size)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if value < 1024 or unit == "TB":
+            return ("%.0f %s" % (value, unit)) if unit in ("B", "KB") else ("%.2f %s" % (value, unit))
+        value /= 1024.0
+    return "%.2f TB" % value
+
+
+# ------------------------------------------------------------------ 采集
+def _availability() -> dict[str, Any]:
+    from . import heartbeat
+    info = heartbeat.summary()
+    boot = info.get("boot") or {}
+    beat = info.get("heartbeat") or {}
+    watchdog_info = info.get("watchdog") or {}
+    return {
+        "start_reason": boot.get("reason", ""),
+        "started_at": boot.get("started_at", ""),
+        "heartbeat_state": beat.get("state", ""),
+        "heartbeat_age": beat.get("age_text", ""),
+        "crash_streak": int(boot.get("crash_streak") or 0),
+        "degraded": bool(info.get("degraded")),
+        "watchdog_restarts": int(watchdog_info.get("restarts") or 0),
+        "watchdog_last_action": watchdog_info.get("last_action", ""),
+    }
+
+
+def _transfers(day: str) -> dict[str, Any]:
+    counts = {name: {"ok": 0, "fail": 0} for name in TRANSFER_EVENTS}
+    try:
+        with db.connect() as con:
+            rows = con.execute(
+                "SELECT event, success, COUNT(*) AS n FROM audit_logs WHERE ts LIKE ? "
+                "GROUP BY event, success", (day + "%",)).fetchall()
+    except Exception:  # noqa: BLE001 - 审计读不到不影响其余结论
+        log.debug("统计当天审计失败", exc_info=True)
+        rows = []
+    for row in rows:
+        event = str(row["event"])
+        if event not in counts:
+            continue
+        key = "ok" if int(row["success"] or 0) == 1 else "fail"
+        counts[event][key] += int(row["n"] or 0)
+    return counts
+
+
+def _traffic(day: str) -> dict[str, Any]:
+    try:
+        rows = db.traffic_rows(day, day)
+    except Exception:  # noqa: BLE001
+        log.debug("读取流量统计失败", exc_info=True)
+        rows = []
+    up = sum(int(r.get("up_bytes") or 0) for r in rows)
+    down = sum(int(r.get("down_bytes") or 0) for r in rows)
+    return {"users": len({r.get("username") for r in rows}), "up_bytes": up, "down_bytes": down,
+            "up_text": _size_text(up), "down_text": _size_text(down)}
+
+
+def _capacity() -> list[dict[str, Any]]:
+    try:
+        with db.connect() as con:
+            rows = [dict(r) for r in con.execute(
+                "SELECT drive, MAX(sampled_at) AS at FROM storage_samples GROUP BY drive")]
+        out = []
+        for row in rows:
+            sample = db.latest_storage_sample(str(row["drive"])) or {}
+            total = int(sample.get("total") or 0)
+            free = int(sample.get("free") or 0)
+            out.append({"drive": row["drive"], "total": total, "free": free,
+                        "used_pct": (int(round(100.0 * (total - free) / total)) if total else 0)})
+        return out
+    except Exception:  # noqa: BLE001
+        log.debug("读取容量采样失败", exc_info=True)
+        return []
+
+
+def _anomalies(day: str, limit: int = 5) -> list[dict[str, Any]]:
+    try:
+        with db.connect() as con:
+            rows = con.execute(
+                "SELECT event, COUNT(*) AS n FROM audit_logs WHERE ts LIKE ? AND success=0 "
+                "AND event NOT IN ('probe') GROUP BY event ORDER BY n DESC LIMIT ?",
+                (day + "%", limit)).fetchall()
+    except Exception:  # noqa: BLE001
+        log.debug("统计异常事件失败", exc_info=True)
+        return []
+    return [{"event": str(r["event"]), "count": int(r["n"] or 0), "level": alerts.level_of(str(r["event"]))}
+            for r in rows]
+
+
+def _backup() -> dict[str, Any]:
+    try:
+        from . import backupwatch
+        info = backupwatch.summary()
+    except Exception:  # noqa: BLE001
+        log.debug("读取备份台账失败", exc_info=True)
+        return {}
+    latest = info.get("latest") or {}
+    return {"name": latest.get("name", ""), "created_at": latest.get("created_at", ""),
+            "verified_ok": bool(info.get("latest_verified")),
+            "age_hours": info.get("age_hours"), "stale": bool(info.get("stale"))}
+
+
+def _integrity() -> dict[str, Any]:
+    try:
+        from . import integrity as _integrity
+        info = _integrity.summary()
+    except Exception:  # noqa: BLE001
+        log.debug("读取完整性结论失败", exc_info=True)
+        return {}
+    if not info.get("available"):
+        return {"available": False}
+    return {"available": True, "at": info.get("at", ""), "ok": bool(info.get("ok")),
+            "db_ok": bool((info.get("db") or {}).get("ok")),
+            "audit_ok": bool((info.get("audit") or {}).get("ok")),
+            "drift": int((info.get("drift") or {}).get("total") or 0)}
+
+
+def collect(day: str | None = None) -> dict[str, Any]:
+    day = day or _today()
+    availability = _availability()
+    transfers = _transfers(day)
+    traffic = _traffic(day)
+    backup = _backup()
+    integrity = _integrity()
+    anomalies = _anomalies(day)
+    warnings: list[str] = []
+    if availability.get("degraded"):
+        warnings.append("处于只读降级")
+    if availability.get("crash_streak"):
+        warnings.append("连续崩溃 %d 次" % availability["crash_streak"])
+    if backup and (not backup.get("verified_ok") or backup.get("stale")):
+        warnings.append("备份未验真或已过期")
+    if integrity and integrity.get("available") is False:
+        warnings.append("完整性体检尚未跑过")
+    elif integrity and not integrity.get("db_ok", True):
+        warnings.append("数据库体检未通过")
+    if integrity and integrity.get("drift"):
+        warnings.append("对账偏差 %d 项" % integrity["drift"])
+    for item in anomalies:
+        if item.get("level") == "P1":
+            warnings.append("P1 异常：%s × %d" % (item["event"], item["count"]))
+    return {
+        "day": day,
+        "generated_at": _now_text(),
+        "ok": not warnings,
+        "warnings": warnings[:6],
+        "availability": availability,
+        "transfers": transfers,
+        "traffic": traffic,
+        "capacity": _capacity(),
+        "anomalies": anomalies,
+        "backup": backup,
+        "integrity": integrity,
+    }
+
+
+# ------------------------------------------------------------------ 生成与读取
+def generate(day: str | None = None, force: bool = False) -> dict[str, Any]:
+    day = day or _today()
+    path = path_of(day)
+    if path.exists() and not force:
+        return {"skipped": True, "reason": "%s 的日报已存在" % day, "day": day}
+    report = collect(day)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+    except OSError:
+        log.warning("写健康日报失败：%s", path, exc_info=True)
+        return {"skipped": False, "ok": False, "error": "写日报文件失败", "day": day}
+    try:
+        db.audit("daily_report", username=ACTOR,
+                 detail=("生成 %s 健康日报：%s" % (day, "正常" if report["ok"] else
+                                                 "；".join(report["warnings"][:3]))),
+                 success=report["ok"])
+    except Exception:  # noqa: BLE001
+        log.debug("写日报审计失败", exc_info=True)
+    return {"skipped": False, "day": day, "report": report}
+
+
+def get(day: str) -> dict[str, Any]:
+    path = path_of(day)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        log.warning("健康日报损坏：%s", path)
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def days(limit: int = 14) -> list[str]:
+    root = _dir()
+    if not root.exists():
+        return []
+    names = [p.stem for p in root.glob("*.json") if p.stem[:4].isdigit()]
+    return sorted(names, reverse=True)[:max(1, limit)]
+
+
+def list_reports(limit: int = 14) -> list[dict[str, Any]]:
+    out = []
+    for day in days(limit):
+        data = get(day)
+        if not data:
+            continue
+        traffic = data.get("traffic") or {}
+        out.append({"day": day, "ok": bool(data.get("ok")),
+                    "warnings": len(data.get("warnings") or []),
+                    "up": traffic.get("up_text", "0 B"), "down": traffic.get("down_text", "0 B")})
+    return out
+
+
+def latest() -> dict[str, Any]:
+    for day in days(1):
+        data = get(day)
+        if data:
+            return data
+    return {}
+
+
+def prune(keep_days: int = KEEP_DAYS) -> int:
+    root = _dir()
+    if not root.exists():
+        return 0
+    cutoff = time.time() - max(1, keep_days) * 86400
+    removed = 0
+    for path in root.glob("*.json"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError:
+            log.debug("删除过期日报失败：%s", path)
+    return removed
+
+
+def summary() -> dict[str, Any]:
+    """首页卡片用的摘要：今天（可能还没生成）、昨天与最近 7 天。"""
+    today = _today()
+    today_report = get(today)
+    reports = list_reports(7)
+    return {
+        "enabled": enabled(),
+        "hour": report_hour(),
+        "today": today,
+        "today_report": today_report,
+        "generated": bool(today_report),
+        "reports": reports,
+        "keep_days": KEEP_DAYS,
+    }
+
+
+# ------------------------------------------------------------------ 维护入口
+def run_daily() -> dict[str, Any]:
+    """维护任务：到点且当天还没生成才生成一次。"""
+    if not enabled():
+        return {"skipped": True, "reason": "未启用健康日报"}
+    now = datetime.now()
+    if now.hour < report_hour():
+        return {"skipped": True, "reason": "未到生成时间（%d 点）" % report_hour()}
+    result = generate(now.strftime("%Y-%m-%d"))
+    removed = prune()
+    if removed:
+        result["pruned"] = removed
+    return result

@@ -333,7 +333,7 @@ def main():
         ok("维护任务清单可读取", False, repr(exc))
     ok("维护任务包含到期提醒", "warn_expiring" in tasks, tasks)
     ok("维护任务包含空置盘点", "idle_watch" in tasks, tasks)
-    ok("维护任务总数 16（2.1.2 起加完整性体检）", len(tasks) == 16, len(tasks))
+    ok("维护任务总数 17（2.1.3 起加健康日报）", len(tasks) == 17, len(tasks))
 
     # ================= 设置页与说明元数据 =================
     from app import settings_meta

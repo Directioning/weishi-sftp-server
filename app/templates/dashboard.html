@@ -409,6 +409,60 @@
       </div>
     </div>
   </section>
+
+  <section class="card" id="daily-card">
+    <div class="card-head">
+      <h2>健康日报</h2>
+      {% set dl = stats.daily or {} %}
+      {% set dr = dl.today_report or {} %}
+      {% if dr %}
+        <span class="badge {{ 'badge-on' if dr.ok else 'badge-warn' }}">{{ '今天一切正常' if dr.ok else '今天有 ' ~ (dr.warnings|length) ~ ' 条需要看' }}</span>
+      {% else %}
+        <span class="badge">今天还没生成</span>
+      {% endif %}
+    </div>
+    <div class="card-body tight">
+      {% if dr %}
+      <div class="stats">
+        <div class="stat"><span class="label">生成时间</span><span class="value">{{ dr.generated_at }}</span><span class="hint">{{ dr.day }}</span></div>
+        <div class="stat"><span class="label">上传 / 下载</span><span class="value">{{ (dr.transfers or {}).get('upload', {}).get('ok', 0) }} / {{ (dr.transfers or {}).get('download', {}).get('ok', 0) }}</span>
+          <span class="hint">失败 {{ ((dr.transfers or {}).get('upload', {}).get('fail', 0)) + ((dr.transfers or {}).get('download', {}).get('fail', 0)) }} 次</span></div>
+        <div class="stat"><span class="label">流量</span><span class="value">{{ (dr.traffic or {}).get('up_text', '0 B') }} / {{ (dr.traffic or {}).get('down_text', '0 B') }}</span><span class="hint">上行 / 下行</span></div>
+        <div class="stat"><span class="label">备份</span><span class="value">{{ '已验真' if (dr.backup or {}).get('verified_ok') else '未验真' }}</span>
+          <span class="hint">{{ (dr.backup or {}).get('name') or '还没有备份' }}{% if (dr.backup or {}).get('stale') %}（已过期）{% endif %}</span></div>
+      </div>
+      {% if dr.warnings %}
+      <ul class="hint" style="padding:0 14px 6px;margin:0">
+        {% for w in dr.warnings %}<li>{{ w }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% else %}
+      <div class="hint" style="padding:12px 14px">
+        维护线程每天 {{ dl.hour }} 点后自动生成一份当天日报（可用性 / 传输 / 流量 / 容量 / 异常 / 备份 / 完整性），
+        每份按天存档保留 {{ dl.keep_days }} 天，跨重启不会重复生成。
+      </div>
+      {% endif %}
+      {% if dl.reports %}
+      <table class="table" data-table-tools="daily-1" style="margin:0">
+        <thead><tr><th scope="col">日期</th><th scope="col">结论</th><th scope="col">上行</th><th scope="col">下行</th></tr></thead>
+        <tbody>
+          {% for r in dl.reports %}
+          <tr>
+            <td class="mono">{{ r.day }}</td>
+            <td>{% if r.ok %}<span class="badge badge-on">正常</span>{% else %}<span class="badge badge-warn">需关注 {{ r.warnings }} 条</span>{% endif %}</td>
+            <td>{{ r.up }}</td>
+            <td>{{ r.down }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+      <div class="hint" style="padding:10px 14px 12px">
+        日报只读：不改数据、不发告警；它只是把「今天好不好」压成一张纸，历史存在数据目录
+        <span class="mono">daily_reports/YYYY-MM-DD.json</span>。
+      </div>
+    </div>
+  </section>
 </div>
 
 <div class="split">

@@ -749,6 +749,30 @@
     </div>
   </section>
 
+  <section class="card" style="margin-top:18px">
+    <div class="card-head">
+      <h2>健康日报</h2>
+      <span class="badge {{ 'badge-on' if s.daily_report_enabled == '1' else 'badge-off' }}">{{ '已启用' if s.daily_report_enabled == '1' else '未启用' }}</span>
+    </div>
+    <div class="card-body">
+      <p class="hint" style="margin-top:0">
+        每天固定时刻生成一份按天存档的日报：可用性、传输成功/失败、流量、容量、异常 Top5、备份验真与完整性结论。
+        总览页「健康日报」卡片直接看，历史保留 90 天。
+      </p>
+      <div class="field">
+        <label class="check" style="font-weight:600">
+          <input type="checkbox" name="daily_report_enabled" value="1" {{ 'checked' if s.daily_report_enabled == '1' }}> 每天生成健康日报
+        </label>
+        <div class="hint">关掉后不再自动生成，已有的历史日报仍保留在数据目录 <span class="mono">daily_reports/</span>。</div>
+      </div>
+      <div class="field">
+        <label for="daily_report_hour">生成时刻（0-23 点）</label>
+        <input id="daily_report_hour" name="daily_report_hour" type="number" min="0" max="23" value="{{ s.daily_report_hour }}">
+        <div class="hint">维护线程每小时醒一次，到点且当天还没有日报才生成，跨重启不会重复生成。建议放在上班前（默认 7 点）。</div>
+      </div>
+    </div>
+  </section>
+
   <div class="form-actions">
     <button class="btn btn-primary" type="submit">保存设置</button>
     <a class="btn" href="{{ url_for('dashboard') }}">取消</a>
