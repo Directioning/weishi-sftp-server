@@ -57,9 +57,9 @@ def main():
     for name in ("__init__.py", "factory.py", "helpers.py"):
         ok("#58 存在 web/%s" % name, os.path.exists(os.path.join(WEB, name)))
     route_mods = sorted(f[:-3] for f in os.listdir(os.path.join(WEB, "routes")) if f.endswith(".py"))
-    expected_mods = ["__init__", "api", "auth", "dashboard", "files", "groups", "logs",
+    expected_mods = ["__init__", "api", "auth", "backupx", "dashboard", "files", "groups", "logs",
                      "observe", "ops", "reports", "security", "settings", "upgrade", "users"]
-    ok("#58 路由按业务分 13 组（2.0.6 新增 observe、2.0.10 新增 upgrade）",
+    ok("#58 路由按业务分 14 组（2.0.6 observe、2.0.10 upgrade、2.1.0 backupx）",
        route_mods == expected_mods, str(route_mods))
 
     init_py = read(os.path.join(WEB, "__init__.py"))
@@ -142,8 +142,9 @@ def main():
     # 2.0.6 +4（/metrics 与可观测性页的三个入口）、2.0.9 +6（批量套用预览 / 执行、
     # 批次列表 / 详情 / 回滚 / 明细 CSV）、2.0.10 +4（升级页、快照、回滚、自检）
     # → 111 条（/healthz 沿用原 endpoint 做了升级；2.0.11 加 /observe/thresholds、/observe/rota；
-    # 2.0.12 加 /pending/resume/reconcile；2.0.14 加 /accounts/lifecycle 与四个生命周期动作）
-    ok("#58 路由总数与基线一致（118）", len(live) == 118 and len(expected) == 118,
+    # 2.0.12 加 /pending/resume/reconcile；2.0.14 加 /accounts/lifecycle 与四个生命周期动作；
+    # 2.1.0 加 /backup/verify、/backup/drill-local、/backup/restore-local → 121 条
+    ok("#58 路由总数与基线一致（121）", len(live) == 121 and len(expected) == 121,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))

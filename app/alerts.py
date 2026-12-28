@@ -42,6 +42,9 @@ ALERT_EVENTS = {
     "account_expiring": "账号即将到期",
     # 2.0.16：账号组用量跨 80/90/100% 分档（等级随档位 P3/P2/P1）
     "storage_band": "账号组空间超阈值",
+    # 2.1.0：备份时效与可恢复性（自用时最要紧的两件事）
+    "backup_stale": "备份长时间未更新",
+    "backup_verify_fail": "备份验真未通过",
 }
 
 # 2.0.6：告警分级。P1 需要立刻处理，P2 当天处理，P3 记录观察。
@@ -59,6 +62,8 @@ SEVERITY = {
     "alert_backlog": "P3",
     "account_expiring": "P3",
     "storage_band": "P2",
+    "backup_stale": "P2",
+    "backup_verify_fail": "P1",
 }
 LEVEL_ORDER = {"P1": 1, "P2": 2, "P3": 3}
 LEVEL_TEXT = {"P1": "P1 紧急", "P2": "P2 重要", "P3": "P3 提示"}

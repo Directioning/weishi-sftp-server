@@ -334,6 +334,14 @@ ITEMS = [
     dict(key="auto_backup_dir", group="磁盘保护与自动备份", label="备份目录",
          hint="相对数据目录的子目录名；建议放在与数据盘不同的物理盘上，避免整盘故障一起丢。",
          recommend="backups", effect="live"),
+    # 2.1.0
+    dict(key="backup_verify_enabled", group="磁盘保护与自动备份", label="备份后自动验真",
+         hint="每次自动备份后用临时目录真恢复一遍（不动生产数据），结论写进备份台账。"
+              "关掉后新备份只会显示「未验真」，不会自动告诉你它是不是坏的。",
+         recommend="勾选", effect="live"),
+    dict(key="backup_verify_stale_hours", group="磁盘保护与自动备份", label="备份过期阈值（小时）",
+         hint="最新一份备份超过该小时数没有更新就发 P2 告警；建议至少大于两倍备份间隔（默认 36）。",
+         recommend="36", effect="live"),
 ]
 
 ITEMS_BY_KEY = {item["key"]: item for item in ITEMS}

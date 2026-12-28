@@ -225,6 +225,20 @@ class Runtime:
             alerts.resolve_event("auto_backup_fail", username="system", detail="自动备份")
             return f"已备份 {Path(result['file']).name}（{result['size']} 字节）"
 
+        def backup_verify() -> str:
+            # 2.1.0：自动备份之后对最新一份真跑一次恢复演练，结论进备份台账；
+            # 同时检查备份时效（过旧发 P2），验真失败发 P1，恢复后自动「已恢复」。
+            from . import backupwatch
+            result = backupwatch.verify_after_backup()
+            backupwatch.notify()
+            if result.get("skipped"):
+                return f"跳过：{result.get('reason', '')}"
+            if not result.get("ok"):
+                raise RuntimeError(result.get("detail") or "备份验真未通过")
+            return ("验真 %s：%s 项检查通过，%s 秒"
+                    % (result.get("name", ""), result.get("checks", 0),
+                       result.get("seconds", 0)))
+
         def expire_accounts() -> str:
             # 1.9.7：到期账号自动禁用，避免「已到期但还显示启用」的状态漂移
             # 2.0.14：停用时补一条原因（到期），生命周期页按原因分组
@@ -347,7 +361,8 @@ class Runtime:
                        ", ".join([u["username"] for u in names[:5]])))
 
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
-                ("auto_backup", auto_backup), ("expire_accounts", expire_accounts),
+                ("auto_backup", auto_backup), ("backup_verify", backup_verify),
+                ("expire_accounts", expire_accounts),
                 ("warn_expiring", warn_expiring_accounts),
                 ("idle_watch", idle_accounts_watch),
                 ("check_disk", check_disk), ("recover_audit", recover_audit),

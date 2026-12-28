@@ -1,5 +1,5 @@
 {
-  "count": 119,
+  "count": 122,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -180,6 +180,13 @@
       ]
     },
     {
+      "endpoint": "backup_drill_local",
+      "rule": "/backup/drill-local",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
       "endpoint": "backup_plan",
       "rule": "/backup/plan",
       "methods": [
@@ -189,6 +196,20 @@
     {
       "endpoint": "backup_restore",
       "rule": "/backup/restore",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "backup_restore_local",
+      "rule": "/backup/restore-local",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "backup_verify",
+      "rule": "/backup/verify",
       "methods": [
         "POST"
       ]

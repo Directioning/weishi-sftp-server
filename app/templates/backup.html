@@ -22,6 +22,76 @@
 {% endif %}
 
 <section class="card">
+  <div class="card-head"><h2>备份台账</h2>
+    <span class="badge {{ 'badge-on' if watch.level == 'good' else ('badge-off' if watch.level in ['bad', 'off'] else 'badge-warn') }}">
+      {{ watch.headline }}</span></div>
+  <div class="card-body">
+    <p class="hint">
+      想解决的不是「有没有备份」，而是「这份备份能不能用」。勾选「备份后自动验真」后，每次自动备份
+      都会在临时目录里真恢复一遍（核对表结构、条数、主机密钥、审计链密钥），结论记在这里；
+      最新备份超过 <span class="mono">{{ watch.threshold }}</span> 小时没更新会发 P2 告警，
+      验真未通过发 P1 告警。当前：共 <span class="mono">{{ watch.total }}</span> 份、
+      已验真 <span class="mono">{{ watch.verified }}</span> 份、
+      未验真 <span class="mono">{{ watch.unverified }}</span> 份、
+      未通过 <span class="mono">{{ watch.failed }}</span> 份。
+    </p>
+    {% if watch.rows %}
+    <div class="table-scroll">
+    <table>
+      <tr><th style="width:26%" scope="col">备份文件</th><th style="width:14%" scope="col">生成时间</th>
+          <th style="width:9%" scope="col">大小</th><th style="width:10%" scope="col">验真</th>
+          <th style="width:14%" scope="col">验真时间 / 耗时</th><th scope="col">说明</th>
+          <th style="width:20%" scope="col">操作</th></tr>
+      {% for row in watch.rows %}
+      <tr>
+        <td class="mono">{{ row.name }}</td>
+        <td class="mono">{{ row.created }}</td>
+        <td class="mono">{{ row.size_text }}</td>
+        <td>
+          {% if row.status == 'verified' %}<span class="badge badge-on">已验真</span>
+          {% elif row.status == 'failed' %}<span class="badge badge-off">未通过</span>
+          {% else %}<span class="badge badge-warn">未验真</span>{% endif %}
+        </td>
+        <td class="mono">{{ row.verified_at or '—' }}{% if row.seconds is not none %} / {{ row.seconds }} 秒{% endif %}</td>
+        <td>{{ row.detail or '还没有对这份备份做过恢复演练。' }}</td>
+        <td>
+          <form method="post" action="{{ url_for('backup_verify') }}" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="name" value="{{ row.name }}">
+            <button class="btn btn-sm" type="submit">验真</button>
+          </form>
+          <form method="post" action="{{ url_for('backup_drill_local') }}" class="inline-form">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="name" value="{{ row.name }}">
+            <button class="btn btn-sm" type="submit">演练</button>
+          </form>
+          <form method="post" action="{{ url_for('backup_restore_local') }}" class="inline-form"
+                data-confirm="确认用 {{ row.name }} 替换现有数据？重启服务后生效。">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="hidden" name="name" value="{{ row.name }}">
+            <input type="hidden" name="confirm" value="RESTORE">
+            <button class="btn btn-sm btn-danger" type="submit">恢复</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </table>
+    </div>
+    {% if watch.latest and watch.latest.status == 'failed' %}
+    <p class="hint"><strong>注意：最新一份备份验真未通过。</strong>
+      先保留更早一份可用备份，再排查失败项（{{ watch.latest.failed_item or '未知项' }}）：
+      {{ watch.latest.detail }}</p>
+    {% endif %}
+    {% else %}
+    <div class="empty"><strong>备份目录里还没有备份</strong>
+      到「系统设置 → 磁盘保护与自动备份」确认每日自动备份已开启，或在本页点「生成并下载备份」。</div>
+    {% endif %}
+    <div class="hint">台账文件：数据目录下的 <span class="mono">backup_verify.json</span>。
+      它只记录结论、不参与恢复；删掉它只会让验真历史归零，不影响备份与还原。</div>
+  </div>
+</section>
+
+<section class="card">
   <div class="card-head"><h2>生成备份</h2></div>
   <div class="card-body">
     <div class="form-grid">

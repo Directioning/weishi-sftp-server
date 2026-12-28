@@ -170,6 +170,9 @@ def build(app, ctx):
             auto_backup_hour = _form_int("auto_backup_hour", 3)
             auto_backup_keep = _form_int("auto_backup_keep", 7)
             auto_backup_dir = (request.form.get("auto_backup_dir") or "backups").strip()[:40]
+            # 2.1.0：备份自动验真与过期阈值
+            backup_verify_enabled = ("1" if request.form.get("backup_verify_enabled") else "0")
+            backup_verify_stale_hours = _form_int("backup_verify_stale_hours", 36)
             upload_scan = "1" if request.form.get("upload_scan") else "0"
             upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
             brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
@@ -211,6 +214,7 @@ def build(app, ctx):
                 ("磁盘保护阈值", min_free_mb, 0, 1048576),
                 ("自动备份小时", auto_backup_hour, 0, 23),
                 ("自动备份保留份数", auto_backup_keep, 1, 365),
+                ("备份过期阈值", backup_verify_stale_hours, 1, 720),
                 ("FTP 端口", ftp_port, 1, 65535),
                 ("FTP 被动起始端口", ftp_passive_start, 1024, 65535),
                 ("FTP 被动结束端口", ftp_passive_end, 1024, 65535),
@@ -352,6 +356,8 @@ def build(app, ctx):
                 "auto_backup_hour": str(auto_backup_hour),
                 "auto_backup_keep": str(auto_backup_keep),
                 "auto_backup_dir": auto_backup_dir or "backups",
+                "backup_verify_enabled": backup_verify_enabled,
+                "backup_verify_stale_hours": str(backup_verify_stale_hours),
                 "upload_scan": upload_scan, "upload_scan_action": upload_action,
                 "log_connect": log_connect, "geo_mode": geo_mode,
                 "geo_log_policy": geo_log_policy,

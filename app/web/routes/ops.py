@@ -250,6 +250,7 @@ def build(app, ctx):
         if denied:
             return denied
         from ... import backup as backup_mod
+        from ... import backupwatch
         db_file = DATA_DIR / "sftp.db"
         return render_template(
             "backup.html",
@@ -258,6 +259,7 @@ def build(app, ctx):
             last_drill=backup_mod.last_drill_info(),
             migration=backup_mod.last_migration_info(),
             pending=backup_mod.pending_info(),
+            watch=backupwatch.summary(),
             db_size=db_file.stat().st_size if db_file.exists() else 0,
             data_dir=str(DATA_DIR),
             active="backup")

@@ -661,6 +661,17 @@
           <input id="auto_backup_dir" name="auto_backup_dir" type="text" maxlength="40" value="{{ s.auto_backup_dir }}">
           <div class="hint">默认 <span class="mono">backups</span>，实际路径 <span class="mono">{{ auto_backup_dir }}</span>。</div>
         </div>
+        <div class="field">
+          <label class="check" style="font-weight:600">
+            <input type="checkbox" name="backup_verify_enabled" value="1" {{ 'checked' if s.backup_verify_enabled == '1' }}> 备份后自动验真
+          </label>
+          <div class="hint">每次自动备份后在临时目录里真恢复一遍（不动生产数据），结论进「数据备份」页的备份台账。</div>
+        </div>
+        <div class="field">
+          <label for="backup_verify_stale_hours">备份过期阈值（小时）</label>
+          <input id="backup_verify_stale_hours" name="backup_verify_stale_hours" type="number" min="1" max="720" value="{{ s.backup_verify_stale_hours }}">
+          <div class="hint">最新一份备份超过该小时数未更新就发 P2 告警；建议大于两倍备份间隔。</div>
+        </div>
       </div>
       {% if auto_backups %}
       <div class="hint" style="margin-top:8px">
