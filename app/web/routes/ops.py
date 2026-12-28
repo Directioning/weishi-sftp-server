@@ -501,3 +501,21 @@ def build(app, ctx):
                  detail=f"删除管理员 {target['username']}（{target.get('role')}）")
         flash(f"已删除管理员 {target['username']}。", "success")
         return redirect(url_for("admins_page"))
+
+    @_route(app, "/degrade/clear", methods=["POST"])
+    @login_required
+    def degrade_clear():
+        """2.1.1：解除只读降级。必须由拥有者手动点，并写清排查结论（进审计）。"""
+        denied = _owner_only()
+        if denied:
+            return denied
+        from ... import heartbeat
+        note = (request.form.get("note") or "").strip()[:120]
+        if not heartbeat.degrade_active():
+            flash("当前不在降级状态，无需解除。", "info")
+            return redirect(url_for("dashboard"))
+        if heartbeat.clear_degrade(actor=session.get("admin", ""), note=note):
+            flash("已解除只读降级，写操作恢复正常。请确认根因，避免再次连续崩溃。", "success")
+        else:
+            flash("解除失败：降级标记删不掉，请到数据目录手动删除 degraded.flag。", "error")
+        return redirect(url_for("dashboard"))

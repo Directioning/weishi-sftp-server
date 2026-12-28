@@ -34,6 +34,9 @@ class WeishiFTPService(win32serviceutil.ServiceFramework):
                               servicemanager.PYS_SERVICE_STARTED,
                               (self._svc_name_, ""))
         try:
+            import os
+            # 2.1.1：启动原因写进 boot.json，总览页直接说明「这次是谁把我拉起来的」
+            os.environ.setdefault("SFTP_START_REASON", "Windows 服务启动")
             from .runtime import Runtime
             self.runtime = Runtime()
             for name, ok, msg in self.runtime.start_services():

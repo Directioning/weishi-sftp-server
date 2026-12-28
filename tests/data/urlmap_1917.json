@@ -1,5 +1,5 @@
 {
-  "count": 122,
+  "count": 123,
   "rules": [
     {
       "endpoint": "dashboard",
@@ -252,6 +252,13 @@
     {
       "endpoint": "browse_mkdir",
       "rule": "/browse/mkdir",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "degrade_clear",
+      "rule": "/degrade/clear",
       "methods": [
         "POST"
       ]

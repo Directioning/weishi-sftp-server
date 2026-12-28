@@ -1,0 +1,341 @@
+"""心跳、启动记账与只读降级（2.1.1「坏了自己起来」）。
+
+自用的服务器没有人值班，所以「坏了自己起来」不能靠人盯，只能靠机器自己保证：
+
+1. **心跳**：运行期每 30 秒把 ``data/heartbeat.json`` 原子重写一次（pid / 版本 /
+   启动时刻 / 运行时长 / 最近一次维护结论）。看门狗只看这个文件的年龄：
+   超过阈值（默认 90 秒）就认为进程卡死或已退出。
+2. **启动记账**：每次启动读 ``data/boot.json``，判断上次是不是干净退出、
+   上次运行撑了多久。上次没干净退出且运行不足 5 分钟就再次启动，记一次「连续崩溃」；
+   有连续崩溃历史时，启动原因会带上一句「上次是崩溃退出」。
+3. **只读降级**：连续崩溃达到 3 次，写 ``data/degraded.flag`` —— 管理台拒绝一切写操作，
+   SFTP/FTP 的上传、删除、改名一并拒绝，只保留读与下载；同时发 P1 告警。
+   降级不会自己消失，必须由管理员在总览页点「解除只读降级」并写明原因。
+
+所有状态文件都按「写临时文件 → ``os.replace``」原子替换，断电只会丢掉最后一次心跳，
+不会留下半截 JSON 让下一次启动读不出来。
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .config import APP_VERSION, DATA_DIR
+
+log = logging.getLogger("heartbeat")
+
+HEARTBEAT_NAME = "heartbeat.json"
+BOOT_NAME = "boot.json"
+DEGRADE_NAME = "degraded.flag"
+WATCHDOG_NAME = "watchdog.json"
+STATE_VERSION = 1
+
+DEFAULT_INTERVAL_SECONDS = 30
+DEFAULT_STALE_SECONDS = 90          # 正常 30 秒一跳，三跳没动静就判定卡死
+MAX_CRASH_STREAK = 3                # 连续崩溃到 3 次自动降级只读
+CRASH_WINDOW_SECONDS = 300          # 上次运行不足 5 分钟又起来，算「连续崩溃」
+
+_lock = threading.Lock()
+_cache: dict[str, tuple[float, int, dict]] = {}
+
+
+def now_text(ts: float | None = None) -> str:
+    return datetime.fromtimestamp(ts or time.time()).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def path_of(name: str) -> Path:
+    return DATA_DIR / name
+
+
+# ------------------------------------------------------------------ 文件读写
+def _read_json(path: Path) -> dict:
+    """读 JSON；按 (mtime, size) 缓存，避免每个请求都摸一次磁盘。"""
+    try:
+        stat = path.stat()
+    except OSError:
+        return {}
+    key = str(path)
+    sig = (stat.st_mtime, stat.st_size)
+    with _lock:
+        hit = _cache.get(key)
+        if hit and hit[0] == sig[0] and hit[1] == sig[1]:
+            return dict(hit[2])
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        log.warning("读取状态文件失败 %s：%s", path.name, exc)
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    with _lock:
+        _cache[key] = (sig[0], sig[1], dict(data))
+    return data
+
+
+def _write_json(path: Path, data: dict) -> bool:
+    """原子写：临时文件 + os.replace；失败只记日志，不抛给调用方。"""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+        return True
+    except OSError as exc:
+        log.warning("写状态文件失败 %s：%s", path.name, exc)
+        return False
+
+
+# ------------------------------------------------------------------ 心跳
+def read_heartbeat() -> dict:
+    return _read_json(path_of(HEARTBEAT_NAME))
+
+
+def write_heartbeat(pid: int | None = None, version: str = APP_VERSION,
+                    extra: dict | None = None) -> dict:
+    """写一次心跳。``started_ts`` 由 ``begin_start`` 落在 boot.json，这里读回来带上。"""
+    ts = time.time()
+    boot = read_boot()
+    data: dict[str, Any] = {
+        "version": STATE_VERSION,
+        "app_version": version,
+        "pid": int(pid or os.getpid()),
+        "beat_ts": ts,
+        "beat_at": now_text(ts),
+        "started_ts": float(boot.get("started_ts") or ts),
+        "started_at": boot.get("started_at") or now_text(ts),
+        "start_reason": boot.get("reason") or "服务启动",
+        "crash_streak": int(boot.get("crash_streak") or 0),
+        "uptime_sec": int(max(0.0, ts - float(boot.get("started_ts") or ts))),
+    }
+    if extra:
+        data.update({k: v for k, v in extra.items() if k not in ("version", "pid")})
+    _write_json(path_of(HEARTBEAT_NAME), data)
+    return data
+
+
+def beat(extra: dict | None = None) -> dict:
+    return write_heartbeat(extra=extra)
+
+
+def age_seconds() -> float | None:
+    """心跳距今多少秒；没有心跳文件返回 None。"""
+    data = read_heartbeat()
+    ts = data.get("beat_ts")
+    try:
+        return max(0.0, time.time() - float(ts))
+    except (TypeError, ValueError):
+        return None
+
+
+def stale_seconds_default() -> int:
+    try:
+        from . import database as db
+        value = db.get_int_setting("watchdog_stale_minutes", 3)
+    except Exception:  # noqa: BLE001 - 库还没初始化时用默认值
+        value = 3
+    value = max(1, min(720, int(value or 3)))
+    return value * 60
+
+
+def status(stale_seconds: int | None = None) -> dict:
+    """心跳状态：fresh / stale / missing。"""
+    limit = int(stale_seconds or stale_seconds_default())
+    data = read_heartbeat()
+    age = age_seconds()
+    if not data or age is None:
+        return {"state": "missing", "age_sec": None, "age_text": "没有心跳文件",
+                "stale_sec": limit, "heartbeat": {}}
+    state = "fresh" if age <= limit else "stale"
+    return {"state": state, "age_sec": int(age),
+            "age_text": ("%d 秒前" % int(age) if age < 120
+                         else "%d 分钟前" % int(age // 60)),
+            "stale_sec": limit, "heartbeat": data}
+
+
+# ------------------------------------------------------------------ 启动记账
+def read_boot() -> dict:
+    return _read_json(path_of(BOOT_NAME))
+
+
+def begin_start(reason: str = "", pid: int | None = None,
+                version: str = APP_VERSION) -> dict:
+    """启动时记账，返回本次启动信息。
+
+    ``crash_streak`` 的判定：上次没有标记 clean_exit，且上次运行时长不足
+    ``CRASH_WINDOW_SECONDS``，就算一次连续崩溃；否则从 1 重新计数。
+    """
+    prev = read_boot()
+    now = time.time()
+    prev_started = float(prev.get("started_ts") or 0) or 0.0
+    prev_stopped = float(prev.get("stopped_ts") or 0) or 0.0
+    prev_clean = bool(prev.get("clean_exit"))
+    streak = 0
+    last_exit = "首次启动"
+    if prev_started:
+        ran_for = (prev_stopped or now) - prev_started
+        if prev_clean:
+            last_exit = "上次正常停止"
+        elif ran_for < CRASH_WINDOW_SECONDS:
+            streak = int(prev.get("crash_streak") or 0) + 1
+            last_exit = "上次异常退出（运行 %d 秒）" % int(max(0, ran_for))
+        else:
+            streak = 1
+            last_exit = "上次异常退出（运行 %d 分钟）" % int(max(0, ran_for) // 60 or 1)
+    elif prev.get("crash_streak"):
+        streak = int(prev.get("crash_streak") or 0)
+
+    text = (reason or "服务启动").strip()
+    if streak:
+        text = "%s（%s，连续第 %d 次）" % (text, last_exit, streak)
+    boot = {
+        "version": STATE_VERSION,
+        "started_ts": now,
+        "started_at": now_text(now),
+        "pid": int(pid or os.getpid()),
+        "app_version": version,
+        "reason": text,
+        "reason_raw": (reason or "服务启动").strip(),
+        "last_exit": last_exit,
+        "crash_streak": streak,
+        "clean_exit": False,
+        "run_count": int(prev.get("run_count") or 0) + 1,
+    }
+    _write_json(path_of(BOOT_NAME), boot)
+    write_heartbeat(pid=boot["pid"], version=version)
+    return boot
+
+
+def end_clean(reason: str = "") -> dict:
+    """关停时标记干净退出，让下一次启动不再算崩溃。"""
+    boot = read_boot()
+    ts = time.time()
+    boot.update({"clean_exit": True, "stopped_ts": ts, "stopped_at": now_text(ts),
+                 "stop_reason": reason or "正常停止"})
+    _write_json(path_of(BOOT_NAME), boot)
+    return boot
+
+
+def boot_info() -> dict:
+    boot = read_boot()
+    if not boot:
+        return {"started_at": "", "reason": "", "crash_streak": 0, "clean_exit": False,
+                "run_count": 0, "last_exit": ""}
+    return boot
+
+
+# ------------------------------------------------------------------ 只读降级
+def degrade_active() -> bool:
+    return path_of(DEGRADE_NAME).exists()
+
+
+def degrade_info() -> dict:
+    data = _read_json(path_of(DEGRADE_NAME))
+    if not data:
+        return {"active": False}
+    data["active"] = True
+    return data
+
+
+def set_degrade(reason: str, actor: str = "system") -> dict:
+    """进入只读降级并留痕（写标记 + 审计 + P1 告警）。"""
+    ts = time.time()
+    data = {"version": STATE_VERSION, "reason": reason[:200], "actor": actor,
+            "created_ts": ts, "created_at": now_text(ts),
+            "crash_streak": int(read_boot().get("crash_streak") or 0)}
+    _write_json(path_of(DEGRADE_NAME), data)
+    try:
+        from . import database as db
+        db.audit("degraded_mode", username=actor, detail=("进入只读降级：" + reason)[:200],
+                 success=False)
+    except Exception:  # noqa: BLE001 - 库不可用时也必须把标记写下去
+        log.exception("写降级审计失败")
+    try:
+        from . import alerts
+        alerts.notify_event("degraded_mode", username=actor, detail=reason[:200], success=False)
+    except Exception:  # noqa: BLE001
+        log.exception("发降级告警失败")
+    log.warning("进入只读降级：%s", reason)
+    return data
+
+
+def clear_degrade(actor: str = "", note: str = "") -> bool:
+    path = path_of(DEGRADE_NAME)
+    if not path.exists():
+        return False
+    try:
+        path.unlink()
+    except OSError as exc:
+        log.warning("解除降级失败：%s", exc)
+        return False
+    # 解除后把崩溃计数清零，否则下一次重启又会立刻判定降级
+    boot = read_boot()
+    boot["crash_streak"] = 0
+    boot["degraded_cleared_at"] = now_text()
+    _write_json(path_of(BOOT_NAME), boot)
+    try:
+        from . import database as db
+        db.audit("degraded_cleared", username=actor or "system",
+                 detail=(("解除只读降级：" + note) if note else "解除只读降级")[:200])
+    except Exception:  # noqa: BLE001
+        log.exception("写解除降级审计失败")
+    try:
+        from . import alerts
+        alerts.resolve_event("degraded_mode", username=actor or "system")
+    except Exception:  # noqa: BLE001
+        log.exception("收尾降级告警失败")
+    log.warning("只读降级已解除（操作人 %s）", actor or "system")
+    return True
+
+
+# ------------------------------------------------------------------ 看门狗历史
+def read_watchdog() -> dict:
+    return _read_json(path_of(WATCHDOG_NAME))
+
+
+def write_watchdog(data: dict) -> bool:
+    return _write_json(path_of(WATCHDOG_NAME), data)
+
+
+# ------------------------------------------------------------------ 汇总
+def summary(stale_seconds: int | None = None) -> dict:
+    """总览页与 /healthz 用的一页纸结论。"""
+    beat_state = status(stale_seconds)
+    boot = boot_info()
+    degrade = degrade_info()
+    dog = read_watchdog()
+    return {
+        "heartbeat": beat_state,
+        "boot": boot,
+        "degrade": degrade,
+        "degraded": bool(degrade.get("active")),
+        "watchdog": {
+            "enabled": bool(dog.get("enabled")),
+            "restarts": int(dog.get("restarts") or 0),
+            "last_action": dog.get("last_action") or "",
+            "last_action_at": dog.get("last_action_at") or "",
+            "next_delay_sec": int(dog.get("next_delay_sec") or 0),
+            "last_error": dog.get("last_error") or "",
+            "history": (dog.get("history") or [])[-5:],
+        },
+        "start_reason": boot.get("reason") or "",
+        "crash_streak": int(boot.get("crash_streak") or 0),
+        "max_crash_streak": MAX_CRASH_STREAK,
+        "healthy": beat_state["state"] == "fresh" and not degrade.get("active"),
+    }
+
+
+def reset_for_tests() -> None:
+    """测试用：清掉缓存与本模块写出的状态文件。"""
+    with _lock:
+        _cache.clear()
+    for name in (HEARTBEAT_NAME, BOOT_NAME, DEGRADE_NAME, WATCHDOG_NAME):
+        try:
+            path_of(name).unlink()
+        except OSError:
+            log.debug("清理状态文件 %s 失败（可能不存在）", name)

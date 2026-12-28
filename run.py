@@ -148,6 +148,15 @@ def parse_args() -> argparse.Namespace:
                         help="对指定备份包做恢复演练（临时目录真恢复，不动生产数据）")
     parser.add_argument("--plan", default="",
                         help="对指定备份包做跨机迁移前检查，打印可迁移结论")
+    # 2.1.1：看门狗（计划任务每 5 分钟跑一次 --watchdog-once）
+    parser.add_argument("--watchdog-once", action="store_true",
+                        help="检查一次心跳并在超时后拉起服务，然后退出（计划任务用）")
+    parser.add_argument("--watchdog-loop", action="store_true", help="看门狗常驻运行")
+    parser.add_argument("--watchdog-mode", choices=["service", "portable"], default="service",
+                        help="拉起方式：service=sc start 服务；portable=直接跑 exe")
+    parser.add_argument("--watchdog-exe", default="", help="portable 模式下要启动的 exe 路径")
+    parser.add_argument("--watchdog-stale-minutes", type=float, default=0,
+                        help="心跳超时阈值（分钟），0 表示读管理台设置")
     return parser.parse_args()
 
 
@@ -160,6 +169,22 @@ def main() -> int:
         from app.config import APP_NAME, APP_VERSION
         print(f"{APP_NAME} {APP_VERSION}")
         return 0
+
+    # 2.1.1：看门狗必须在「双击 exe 会转去启动服务」那段逻辑之前处理，
+    # 否则计划任务调用本 exe 会退化成「启动并打开浏览器」。
+    if args.watchdog_once or args.watchdog_loop:
+        from app import watchdog as watchdog_mod
+        stale = int(args.watchdog_stale_minutes * 60) if args.watchdog_stale_minutes > 0 else None
+        exe = args.watchdog_exe or sys.executable
+        if args.watchdog_loop:
+            watchdog_mod.loop(30.0, stale, args.watchdog_mode, watchdog_mod.SERVICE_NAME, exe)
+            return 0
+        result = watchdog_mod.run_once(stale_seconds=stale, mode=args.watchdog_mode,
+                                       exe=exe)
+        print(f"心跳状态：{result['state']}，动作：{result['action']}")
+        if result.get("note"):
+            print(f"说明：{result['note']}")
+        return 0 if result["action"] in ("none", "restart") else 1
 
     if args.service_run:
         try:
@@ -284,8 +309,8 @@ def main() -> int:
             print(f"  待处理：{item}")
         return 0 if plan["ok"] else 1
 
+    os.environ.setdefault("SFTP_START_REASON", "命令行启动")
     runtime = Runtime()
-    print("=" * 64)
     print(f"  {APP_NAME}  v{APP_VERSION}")
     print("=" * 64)
     print(f"  数据目录 : {DATA_DIR}")

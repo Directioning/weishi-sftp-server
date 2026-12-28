@@ -352,6 +352,13 @@ def health(runtime: Any = None) -> tuple[dict, int]:
 
     checks["audit"] = "ok" if audit.get("healthy") else "warn"
     checks["alerts"] = "ok" if alert.get("dropped", 0) == 0 else "warn"
+    # 2.1.1：只读降级说明「服务活着但不能写」，探针应看到 degraded 而不是全绿
+    try:
+        from . import heartbeat as _hb
+        degrade_state = "degraded" if _hb.degrade_active() else "ok"
+        checks["readonly"] = "warn" if degrade_state == "degraded" else "ok"
+    except Exception:  # noqa: BLE001 - 探针不能因为读不到标记就报错
+        checks["readonly"] = "ok"
 
     group_disk = data.get("groups") or []
     low = [g for g in group_disk if (g.get("percent") or 0) >= 95]

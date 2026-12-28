@@ -2,7 +2,7 @@
 ; 编译：ISCC.exe installer.iss
 
 #define MyAppName "唯识科技SFTP"
-#define MyAppVersion "2.1.0"
+#define MyAppVersion "2.1.1"
 #define MyAppPublisher "唯识科技"
 #define MyAppExeName "WeishiFTP.exe"
 #define MyLegacyExeName "WeishiFTP-legacy.exe"
@@ -101,6 +101,8 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""唯识科技SFTP FTP 被动端口"" dir=in action=allow protocol=TCP localport=30000-30009 profile=any description=""唯识科技SFTP FTP/FTPS 被动数据端口"""; Flags: runhidden; Tasks: firewallftp
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""唯识科技SFTP 管理台"""; Flags: runhidden
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall add rule name=""唯识科技SFTP 管理台"" dir=in action=allow protocol=TCP localport=8080 profile=any description=""唯识科技SFTP 管理台（局域网访问）"""; Flags: runhidden; Check: WantWebLan
+; 2.1.1：注册看门狗计划任务——每 5 分钟检查心跳，超时自动拉起服务
+Filename: "{sys}\schtasks.exe"; Parameters: "/Create /TN ""WeishiFTP-Watchdog"" /TR """"{app}\{#MyAppExeName}"" --watchdog-once"" /SC MINUTE /MO 5 /RU SYSTEM /RL HIGHEST /F"; Flags: runhidden waituntilterminated; StatusMsg: "正在注册看门狗计划任务…"
 Filename: "{sys}\sc.exe"; Parameters: "start {#MyServiceName}"; Flags: runhidden waituntilterminated; StatusMsg: "正在启动服务…"
 Filename: "http://127.0.0.1:8080"; Description: "打开唯识科技SFTP 管理台"; Flags: postinstall shellexec nowait skipifsilent unchecked
 
@@ -111,6 +113,7 @@ Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""唯识科技SFTP FTP (21)"""; Flags: runhidden; RunOnceId: "DelFirewallFtp"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""唯识科技SFTP FTP 被动端口"""; Flags: runhidden; RunOnceId: "DelFirewallFtpPassive"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""唯识科技SFTP 管理台"""; Flags: runhidden; RunOnceId: "DelWebFirewall"
+Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN ""WeishiFTP-Watchdog"" /F"; Flags: runhidden; RunOnceId: "DelWatchdogTask"
 
 [Code]
 var

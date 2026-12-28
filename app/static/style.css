@@ -1208,3 +1208,17 @@ main:focus{outline:none}
 @media (prefers-reduced-motion:reduce){
   *{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}
 }
+
+/* 2.1.1：只读降级横幅——贴在内容最上方，红底、不自动消失，直到人工解除 */
+.degrade-banner{
+  display:flex;gap:10px;align-items:flex-start;
+  margin:0 0 16px;padding:12px 14px;border-radius:10px;
+  border:1px solid #f0b4b4;border-left:5px solid var(--red);
+  background:#fff5f5;color:#7f1d1d;font-size:13px;line-height:1.6;
+}
+.degrade-banner b{color:var(--red)}
+.degrade-banner .mono{font-size:12px}
+@media (prefers-color-scheme:dark){
+  .degrade-banner{background:#3a1d1d;border-color:#7f2d2d;color:#fecaca}
+}
+[data-theme="dark"] .degrade-banner{background:#3a1d1d;border-color:#7f2d2d;color:#fecaca}

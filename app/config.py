@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 
 
 def _base_dir() -> Path:
@@ -182,6 +182,9 @@ DEFAULT_SETTINGS = {
     # 2.1.0：备份自动验真与时效（每次备份后真跑一次恢复演练；最新备份超过阈值小时数告警）
     "backup_verify_enabled": "1",
     "backup_verify_stale_hours": "36",
+    # 2.1.1：看门狗与只读降级（无人值守自愈）
+    "watchdog_enabled": "1",
+    "watchdog_stale_minutes": "3",
     # 2.0.3：审计与合规报表（周期 / 落盘目录 / 定时生成与投递）
     "report_dir": "reports",
     "report_schedule_enabled": "0",

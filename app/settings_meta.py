@@ -342,6 +342,16 @@ ITEMS = [
     dict(key="backup_verify_stale_hours", group="磁盘保护与自动备份", label="备份过期阈值（小时）",
          hint="最新一份备份超过该小时数没有更新就发 P2 告警；建议至少大于两倍备份间隔（默认 36）。",
          recommend="36", effect="live"),
+
+    # ---------------- 自愈与看门狗（2.1.1） ----------------
+    dict(key="watchdog_enabled", group="自愈与看门狗", label="启用看门狗拉起",
+         hint="计划任务每 5 分钟看一次心跳，超时就把服务拉起来。关掉后「卡死自动恢复」失效，"
+              "只能人工重启。",
+         recommend="勾选", effect="live"),
+    dict(key="watchdog_stale_minutes", group="自愈与看门狗", label="心跳超时阈值（分钟）",
+         hint="心跳每 30 秒一次，超过该时长没有任何心跳就判定卡死并拉起；"
+              "建议 3 分钟，太小会在大文件传输把线程占满时误判。",
+         recommend="3", effect="live"),
 ]
 
 ITEMS_BY_KEY = {item["key"]: item for item in ITEMS}

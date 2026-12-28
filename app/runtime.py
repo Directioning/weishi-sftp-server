@@ -15,7 +15,7 @@ from typing import Any
 
 from . import database as db
 from .config import APP_NAME, APP_VERSION, DATA_DIR, LOG_PATH
-from . import autobackup, diskguard, limits
+from . import autobackup, diskguard, heartbeat, limits
 from .maintenance import MaintenanceLoop
 from .monitor import start_samples
 from .security import LoginGuard, hash_password
@@ -112,10 +112,22 @@ def ensure_web_certificate() -> tuple[str, str]:
 class Runtime:
     def __init__(self):
         setup_logging()
+        # 2.1.1：先记账再干活——上次是不是崩溃退出、连续第几次、这次为什么启动，
+        # 都写进 boot.json；心跳线程随后每 30 秒续命一次，供看门狗判断死活。
+        reason = (os.environ.get("SFTP_START_REASON") or "服务启动").strip()
+        self.boot = heartbeat.begin_start(reason=reason)
+        self._hb_stop = threading.Event()
+        self._hb_thread: threading.Thread | None = None
         # 1.9.0：恢复包必须在初始化数据库之前落盘，否则会被已存在的库覆盖
         from .backup import apply_pending_restore
         restored = apply_pending_restore()
         info = db.init_db()
+        # 2.1.1：连续崩溃到阈值才降级，降级后必须人来解除（附原因），不会自己溜走
+        if int(self.boot.get("crash_streak") or 0) >= heartbeat.MAX_CRASH_STREAK:
+            heartbeat.set_degrade(
+                "连续 %d 次启动都没撑过 %d 分钟，已自动降级为只读，避免反复崩溃扩大损失"
+                % (int(self.boot.get("crash_streak") or 0),
+                   heartbeat.CRASH_WINDOW_SECONDS // 60), actor="system")
         if restored is not None:
             db.audit("restore_applied", username="system",
                      detail=("已从备份恢复：" + str(restored.get("backup_created_at", ""))
@@ -170,6 +182,53 @@ class Runtime:
             self.recovery_report = {}
         self.maintenance = MaintenanceLoop(self._maintenance_tasks(), interval=3600.0)
         self.maintenance.start()
+        self._start_heartbeat()
+
+    # ---------------------------------------------------- 心跳（2.1.1）
+    def _start_heartbeat(self, interval: float = float(heartbeat.DEFAULT_INTERVAL_SECONDS)) -> None:
+        """独立的续命线程：只写心跳文件，别的什么都不做，卡死时也不影响它暴露真相。"""
+        if self._hb_thread and self._hb_thread.is_alive():
+            return
+        self._hb_stop.clear()
+
+        def _loop() -> None:
+            while not self._hb_stop.is_set():
+                extra: dict[str, Any] = {}
+                try:
+                    extra["sftp_running"] = bool(self.sftp.status().get("running"))
+                except Exception:  # noqa: BLE001 - 心跳不能因为取状态失败就停
+                    log.debug("心跳取 SFTP 状态失败", exc_info=True)
+                try:
+                    extra["web_running"] = bool(self.web_server)
+                except Exception:  # noqa: BLE001
+                    log.debug("心跳取管理台状态失败", exc_info=True)
+                try:
+                    extra["maintenance_runs"] = int(self.maintenance.status().get("runs") or 0)
+                except Exception:  # noqa: BLE001
+                    log.debug("心跳取维护状态失败", exc_info=True)
+                heartbeat.beat(extra)
+                self._hb_stop.wait(interval)
+            log.info("心跳线程已停止")
+
+        self._hb_thread = threading.Thread(target=_loop, name="heartbeat", daemon=True)
+        self._hb_thread.start()
+        log.info("心跳已启动（每 %d 秒一次，连续崩溃 %d 次会自动降级只读）",
+                 int(interval), heartbeat.MAX_CRASH_STREAK)
+
+    def _stop_heartbeat(self, timeout: float = 3.0) -> None:
+        self._hb_stop.set()
+        thread = self._hb_thread
+        self._hb_thread = None
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
+
+    def heartbeat_summary(self) -> dict[str, Any]:
+        try:
+            return heartbeat.summary()
+        except Exception:  # noqa: BLE001
+            log.exception("读取心跳汇总失败")
+            return {"heartbeat": {"state": "missing"}, "boot": {}, "degrade": {},
+                    "degraded": False, "watchdog": {}, "healthy": False}
 
     # ---------------------------------------------------- 服务
     def start_sftp(self) -> tuple[bool, str]:
@@ -459,6 +518,15 @@ class Runtime:
                 log.error("管理台监听切换失败：%s", msg)
 
     def shutdown(self) -> None:
+        # 2.1.1：先标记干净退出，再停心跳——否则看门狗会把正常重启当成崩溃
+        try:
+            heartbeat.end_clean("服务停止")
+        except Exception:  # noqa: BLE001
+            log.exception("标记干净退出失败")
+        try:
+            self._stop_heartbeat()
+        except Exception:  # noqa: BLE001
+            log.exception("停止心跳线程失败")
         # 1.9.6：先停维护线程，避免它在关库之后还去写数据库或备份文件
         try:
             self.maintenance.stop(timeout=5)

@@ -182,6 +182,17 @@
     </header>
 
     <div class="content">
+      {# 2.1.1：只读降级横幅——机器自己踩刹车后，每一页都必须看见，且不能自己消失 #}
+      {% if DEGRADE_INFO and DEGRADE_INFO.active %}
+      <div class="degrade-banner" role="alert">
+        <span aria-hidden="true">⚠</span>
+        <div>
+          <b>系统处于只读降级</b>：上传、删除、改名与修改配置已全部暂停（读取与下载不受影响）。<br>
+          原因：{{ DEGRADE_INFO.reason }}{% if DEGRADE_INFO.created_at %}（{{ DEGRADE_INFO.created_at }} 自动进入，连续崩溃 {{ DEGRADE_INFO.crash_streak }} 次）{% endif %}<br>
+          请先排查（看数据目录 <span class="mono">app.log</span> 与 <span class="mono">watchdog.log</span>），再到总览页「自愈与看门狗」卡里解除降级。
+        </div>
+      </div>
+      {% endif %}
       {# 1.9.17（审查意见 #57）：所有操作结果走同一套提示——成功、失败、警告、提示四类，
          统一外观与消失规则；失败类不自动消失，必须手动关闭。 #}
       <div class="toast-stack" id="toasts" aria-live="polite">

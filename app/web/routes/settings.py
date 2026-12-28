@@ -18,6 +18,8 @@ def build(app, ctx):
     globals().update(ctx)
     # 2.0.6：只摊平名字，不覆盖 __name__ / __package__ 等模块元信息
     globals().update({k: v for k, v in vars(_helpers).items() if not k.startswith('__')})
+    # 2.1.1：设置页要显示看门狗最近动作，这里显式取模块，避免依赖 ctx 里是否有它
+    from ... import heartbeat
 
     @_route(app, "/server/<action>", methods=["POST"])
     @login_required
@@ -173,6 +175,9 @@ def build(app, ctx):
             # 2.1.0：备份自动验真与过期阈值
             backup_verify_enabled = ("1" if request.form.get("backup_verify_enabled") else "0")
             backup_verify_stale_hours = _form_int("backup_verify_stale_hours", 36)
+            # 2.1.1：看门狗与只读降级
+            watchdog_enabled = "1" if request.form.get("watchdog_enabled") else "0"
+            watchdog_stale_minutes = _form_int("watchdog_stale_minutes", 3)
             upload_scan = "1" if request.form.get("upload_scan") else "0"
             upload_action = (request.form.get("upload_scan_action") or "quarantine").strip()
             brand_product = (request.form.get("brand_product") or APP_NAME).strip()[:40] or APP_NAME
@@ -215,6 +220,7 @@ def build(app, ctx):
                 ("自动备份小时", auto_backup_hour, 0, 23),
                 ("自动备份保留份数", auto_backup_keep, 1, 365),
                 ("备份过期阈值", backup_verify_stale_hours, 1, 720),
+                ("心跳超时阈值", watchdog_stale_minutes, 1, 720),
                 ("FTP 端口", ftp_port, 1, 65535),
                 ("FTP 被动起始端口", ftp_passive_start, 1024, 65535),
                 ("FTP 被动结束端口", ftp_passive_end, 1024, 65535),
@@ -358,6 +364,8 @@ def build(app, ctx):
                 "auto_backup_dir": auto_backup_dir or "backups",
                 "backup_verify_enabled": backup_verify_enabled,
                 "backup_verify_stale_hours": str(backup_verify_stale_hours),
+                "watchdog_enabled": watchdog_enabled,
+                "watchdog_stale_minutes": str(watchdog_stale_minutes),
                 "upload_scan": upload_scan, "upload_scan_action": upload_action,
                 "log_connect": log_connect, "geo_mode": geo_mode,
                 "geo_log_policy": geo_log_policy,
@@ -452,6 +460,9 @@ def build(app, ctx):
                                             else {"running": False, "tasks": {}}),
                                auto_backups=autobackup.list_backups(),
                                auto_backup_dir=str(autobackup.backup_dir()),
+                               # 2.1.1：看门狗最近动作，直接告诉运维「它替我拉起过几次」
+                               WATCHDOG_INFO=(heartbeat.summary().get("watchdog")
+                                              if heartbeat is not None else {}),
                                min_free_mb=diskguard.threshold_bytes() // 1024 ** 2)
 
 

@@ -147,11 +147,26 @@ class FileService:
         return bool(info["over"])
 
     # ---------------------------------------------------------------- 写入前检查
+    def _check_degraded(self, vpath: str) -> None:
+        """2.1.1：只读降级期间拒绝一切写操作（读取与下载照常）。
+
+        降级是「连续崩溃 3 次」后的自保动作：这时最怕的是继续写入把数据搞得更乱，
+        所以宁可挡住业务，也要让管理员先到机器前面看一眼。
+        """
+        from . import heartbeat
+        if not heartbeat.degrade_active():
+            return
+        info = heartbeat.degrade_info()
+        log.warning("只读降级期间拒绝写入 user=%s path=%s", self.username, vpath)
+        raise Denied("系统处于只读降级（%s），上传/删除/改名已暂停，请管理员先解除降级"
+                     % (info.get("reason") or "连续崩溃"), "写")
+
     def pre_write(self, real: str, vpath: str) -> None:
         """写操作前的统一关卡；顺序固定，任何一项不过都抛 Denied。
 
-        迁移中 → 扩展名策略 → 配额 → 磁盘剩余空间。四道关都只在「要写」时才有意义。
+        只读降级 → 迁移中 → 扩展名策略 → 配额 → 磁盘剩余空间。五道关都只在「要写」时才有意义。
         """
+        self._check_degraded(vpath)
         if migrate.is_busy(self.group_id()):
             raise Denied("账号组存储目录正在迁移，请稍后重试", "写")
         ok_ext, why_ext = exts.check_in_ctx(self.ctx, real)
@@ -192,6 +207,8 @@ class FileService:
     # ---------------------------------------------------------------- 删除与收尾
     def delete_file(self, real: str, vpath: str, action: str) -> bool:
         """删除文件：优先移入回收站，回收站不可用时退回真删；返回是否已回收。"""
+        # 2.1.1：只读降级期间删除也算写操作，一并挡住
+        self._check_degraded(vpath)
         moved = False
         try:
             moved = protection.recycle_file(real, vpath, self.ctx, action)

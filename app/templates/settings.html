@@ -686,6 +686,44 @@
     </div>
   </section>
 
+  {# 2.1.1：无人值守自愈——机器自己发现「我死了」并把服务拉起来 #}
+  <section class="card" style="margin-top:18px">
+    <div class="card-head">
+      <h2>自愈与看门狗</h2>
+      <span class="badge {{ 'badge-on' if s.watchdog_enabled == '1' else 'badge-off' }}">{{ '已启用' if s.watchdog_enabled == '1' else '未启用' }}</span>
+    </div>
+    <div class="card-body">
+      <p class="hint" style="margin-top:0">
+        心跳文件 <span class="mono">heartbeat.json</span> 每 30 秒更新一次；计划任务每 5 分钟跑一次看门狗，
+        发现心跳超过阈值没有更新就按 pid 强杀后重新启动服务。连续崩溃 3 次会自动降级为只读（上传、删除、改配置全部拒绝），
+        必须由管理员在总览页手动解除。
+      </p>
+      <div class="field">
+        <label class="check" style="font-weight:600">
+          <input type="checkbox" name="watchdog_enabled" value="1" {{ 'checked' if s.watchdog_enabled == '1' }}> 启用看门狗拉起
+        </label>
+        <div class="hint">关掉后卡死的服务不会自动恢复；计划任务本身仍可手动运行 <span class="mono">python -m app.watchdog --once</span>。</div>
+      </div>
+      <div class="field">
+        <label for="watchdog_stale_minutes">心跳超时阈值（分钟）</label>
+        <input id="watchdog_stale_minutes" name="watchdog_stale_minutes" type="number" min="1" max="720" value="{{ s.watchdog_stale_minutes }}">
+        <div class="hint">超过该时长没有任何心跳就判定卡死并拉起；建议 3 分钟，太小会在长事务把线程占满时误判。</div>
+      </div>
+      {% if WATCHDOG_INFO %}
+      <div class="hint">
+        最近动作：
+        {% if WATCHDOG_INFO.last_action %}
+          <span class="mono">{{ WATCHDOG_INFO.last_action }}</span>（{{ WATCHDOG_INFO.last_action_at }}）
+          · 累计拉起 {{ WATCHDOG_INFO.restarts }} 次
+          {% if WATCHDOG_INFO.last_error %}· 最近错误 {{ WATCHDOG_INFO.last_error }}{% endif %}
+        {% else %}
+          还没有拉起记录
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+  </section>
+
   <div class="form-actions">
     <button class="btn btn-primary" type="submit">保存设置</button>
     <a class="btn" href="{{ url_for('dashboard') }}">取消</a>

@@ -34,7 +34,8 @@ from flask import (Flask, Response, flash, jsonify, redirect, render_template, r
 from .. import database as db
 from .. import firewall
 from .. import alerts
-from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, lifecycle,
+from .. import (accounts, autobackup, diagnostics, diskguard, exts, geo, health, heartbeat,
+               lifecycle,
                limits, migrate, mounts, pending, policy, protection, report, resume, sched,
                settings_meta, thresholds, transfers)
 from ..config import APP_NAME, APP_VERSION, DATA_DIR, SECRET_KEY_PATH, STATIC_DIR, TEMPLATE_DIR
@@ -210,6 +211,9 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 throttle_info = {}
         return {"server_status": sftp_app.status(), "current_admin": admin, "brand": _brand(),
                 "admin_role": role, "is_auditor": role == "auditor",
+                # 2.1.1：只读降级要在每一页顶部挂一条横幅，不能只在总览页可见
+                "DEGRADE_INFO": heartbeat.degrade_info(),
+                "HEARTBEAT_INFO": (heartbeat.summary().get("heartbeat") or {}),
                 "THROTTLE_INFO": throttle_info}
 
     def login_required(view):
@@ -219,6 +223,17 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
                 return redirect(url_for("login", next=request.path))
             return view(*args, **kwargs)
         return wrapper
+
+    # 2.1.1：只读降级期间仍然允许的写操作——只留「登录」与「解除降级」，
+    # 其余 POST 一律拦下，否则一边崩一边写只会把数据搞得更乱。
+    degrade_write_ok = {"login", "logout", "degrade_clear"}
+
+    def _degrade_block(reason: str):
+        return render_template(
+            "error.html", code=503,
+            message=("系统处于只读降级，写操作已暂停。<br>原因：%s<br>"
+                     "请到「总览」页解除降级后再操作。" % (reason or "连续崩溃")),
+        ), 503
 
     # ------------------------------------------------------------ 请求钩子
     @app.before_request
@@ -273,6 +288,18 @@ def create_app(sftp_app, guard: LoginGuard, web_guard: LoginGuard, runtime=None,
         if request.method == "POST" and not _csrf_valid():
             return render_template("error.html", code=400,
                                    message="表单校验失败（CSRF），请返回页面重试。"), 400
+
+        # 2.1.1：只读降级（连续崩溃 3 次后自动进入）——写操作全部拒绝，读不受影响。
+        # 解除降级本身必须放行，否则人来了也救不回来。
+        if heartbeat.degrade_active() and request.method == "POST":
+            if (request.endpoint or "") not in degrade_write_ok:
+                info = heartbeat.degrade_info()
+                db.audit("degrade_block", username=session.get("admin", ""), ip=_client_ip(),
+                         detail=("只读降级拦下写操作：%s" % request.path)[:200], success=False)
+                if request.path.startswith("/api/"):
+                    return jsonify({"error": "degraded",
+                                    "reason": info.get("reason") or ""}), 503
+                return _degrade_block(info.get("reason") or "")
 
         # 1.9.0 只读审计员：只放行查看类页面与本人自助操作，其余一律拒绝
         if (admin_row or {}).get("role") == "auditor":

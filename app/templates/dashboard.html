@@ -369,6 +369,49 @@
 </section>
 
 <div class="split">
+  <section class="card" id="selfheal-card">
+    <div class="card-head">
+      <h2>自愈与看门狗</h2>
+      {% set hb = stats.heartbeat or {} %}
+      {% set hbs = hb.heartbeat or {} %}
+      <span class="badge {{ 'badge-on' if hbs.state == 'fresh' and not hb.degraded else ('badge-warn' if hbs.state == 'stale' else 'badge-off') }}">
+        {{ '心跳正常' if hbs.state == 'fresh' else ('心跳过期' if hbs.state == 'stale' else '无心跳') }}{% if hb.degraded %} · 只读降级{% endif %}
+      </span>
+    </div>
+    <div class="card-body tight">
+      <div class="stats">
+        <div class="stat"><span class="label">心跳</span><span class="value">{{ hbs.age_text or '—' }}</span><span class="hint">超时阈值 {{ ((hbs.stale_sec or 0) // 60) }} 分钟</span></div>
+        <div class="stat"><span class="label">本次启动</span><span class="value">{{ (hb.boot or {}).started_at or '—' }}</span><span class="hint">{{ (hb.boot or {}).reason or '' }}</span></div>
+        <div class="stat"><span class="label">连续崩溃</span><span class="value">{{ hb.crash_streak or 0 }} / {{ hb.max_crash_streak or 3 }}</span><span class="hint">达到 {{ hb.max_crash_streak or 3 }} 次自动降级只读</span></div>
+        <div class="stat"><span class="label">看门狗拉起</span><span class="value">{{ (hb.watchdog or {}).restarts or 0 }} 次</span>
+          <span class="hint">{% if (hb.watchdog or {}).last_action %}{{ hb.watchdog.last_action }}（{{ hb.watchdog.last_action_at }}）{% else %}还没有拉起记录{% endif %}</span></div>
+      </div>
+      {% if hb.degraded %}
+      <div class="alert alert-danger" style="margin:10px 14px">
+        <b>只读降级中</b>：{{ (hb.degrade or {}).reason }}
+        {% if (hb.degrade or {}).created_at %}（{{ hb.degrade.created_at }} 自动进入）{% endif %}
+        —— 上传、删除与改配置已暂停，排查完请在此解除。
+      </div>
+      {% if not is_auditor %}
+      <form method="post" action="{{ url_for('degrade_clear') }}" style="padding:0 14px 12px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <div class="field">
+          <label for="degrade_note">解除说明（会写进审计，建议写清排查结论）</label>
+          <input id="degrade_note" name="note" type="text" maxlength="120" placeholder="例如：磁盘已清理，崩溃原因是备份目录写满">
+        </div>
+        <button class="btn btn-danger" type="submit" onclick="return confirm('确认已排查并解除只读降级？')">解除只读降级</button>
+      </form>
+      {% endif %}
+      {% endif %}
+      <div class="hint" style="padding:0 14px 12px">
+        看门狗每 5 分钟由计划任务跑一次（<span class="mono">python -m app.watchdog --once</span>），
+        心跳超过阈值没有更新就按 pid 强杀后重启服务；动作记录在数据目录 <span class="mono">watchdog.json</span> 与 <span class="mono">watchdog.log</span>。
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="split">
   <section class="card">
     <div class="card-head">
       <h2>最近审计事件</h2>

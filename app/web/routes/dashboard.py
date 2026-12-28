@@ -42,6 +42,10 @@ def build(app, ctx):
         # 1.9.6：维护线程在干什么、磁盘还剩多少、自动备份有没有落下，总览页一眼可见
         data["maintenance"] = (runtime.maintenance_status() if runtime is not None else
                                {"running": False, "healthy": True, "tasks": {}})
+        # 2.1.1：心跳/启动原因/看门狗/降级，一张卡说清「它自己能不能活下来」
+        from ... import heartbeat as _heartbeat
+        data["heartbeat"] = (runtime.heartbeat_summary() if runtime is not None
+                             else _heartbeat.summary())
         disk_paths = [("数据目录", str(DATA_DIR))]
         try:
             for group in db.list_groups():

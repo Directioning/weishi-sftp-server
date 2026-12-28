@@ -45,6 +45,8 @@ ALERT_EVENTS = {
     # 2.1.0：备份时效与可恢复性（自用时最要紧的两件事）
     "backup_stale": "备份长时间未更新",
     "backup_verify_fail": "备份验真未通过",
+    # 2.1.1：连续崩溃后自动降级只读（必须人工解除）
+    "degraded_mode": "系统进入只读降级",
 }
 
 # 2.0.6：告警分级。P1 需要立刻处理，P2 当天处理，P3 记录观察。
@@ -64,6 +66,8 @@ SEVERITY = {
     "storage_band": "P2",
     "backup_stale": "P2",
     "backup_verify_fail": "P1",
+    # 2.1.1：只读降级意味着有人必须到机器前面看，属于最急的一档
+    "degraded_mode": "P1",
 }
 LEVEL_ORDER = {"P1": 1, "P2": 2, "P3": 3}
 LEVEL_TEXT = {"P1": "P1 紧急", "P2": "P2 重要", "P3": "P3 提示"}
