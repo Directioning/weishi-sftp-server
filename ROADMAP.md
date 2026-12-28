@@ -825,6 +825,18 @@ CI 三条独立作业（严格 / 兼容 / 打包）、`tests/test_207_packaging.
 - 体检页新增「一周一张纸」卡片；
 - 验收：`tests/test_2111_weekly_sheet.py`（33 项）全绿。
 
+## 2.1.12 — 审查 P0 收口（已发布 2026-12-28）
+
+已落地（详细说明见 CHANGELOG）：
+
+- `app/backupcrypto.py`：手工导出可选口令，整包 AES-256-GCM 分块加密，最小明文头、头作 AAD；
+- `app/pathguard.py`：建组 / 改目录 / 迁移检查硬拒盘符根、UNC 根、系统目录、安装目录与数据目录上下级；
+- `app/security.py`、`app/database.py`：去掉写死密钥兜底，缺失即生成并告警，加密失败不再落明文；
+- `app/ftp_server.py`：权限按会话缓存 10 秒，踢人即失效；
+- `app/storage.py`、`app/runtime.py`：超时上传预留 15 分钟自动清扫，挂为第 18 个维护任务；
+- 会话撤销统一入口，一次登录只登记一个会话（OpenSSH 实测 2→1）；
+- 验收：`tests/test_2112_review_p0b.py`（55 项）全绿；全量 67 脚本 / 3647 项，3.8 与 3.12 双运行时全绿。
+
 ## 2.1.0（候选方向，未排期）
 
 - WebDAV / S3 兼容网关：让不能装 SFTP 客户端的业务系统也能接入同一套账号与权限；
