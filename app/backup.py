@@ -5,7 +5,11 @@
     manifest.json        版本、时间、各文件 SHA256、账号/组/审计条数
     sftp.db              SQLite 在线备份（backup API，不是直接拷文件，避免写坏）
     host_key             SSH 主机私钥（客户端信任锚，丢了所有客户端都会告警）
-    secret.key           审计哈希链与 Web 会话密钥（丢了历史哈希链无法再校验）
+    secret.key           审计哈希链与 Web 会话密钥（丢了历史哈希链无法再校验；
+                         自动备份 -key 包**不含**它，见下）
+
+加密形态（2.1.14）：自动备份是 `-key` 信封包（KEK 来自本机 secret.key、包内不含该密钥），
+手工导出是 `-enc` 口令包，明文 `-plain` 仅保留兼容。
     geo_allow.txt        来源白名单（存在时）
     web_cert.pem / web_key.pem / ftp_cert.pem / ftp_key.pem（存在时）
 
@@ -223,6 +227,22 @@ def _sums_text(entries: list[dict[str, Any]]) -> str:
     return "".join(f"{item['sha256']}  {item['name']}\n" for item in entries)
 
 
+def _secret_material() -> bytes:
+    """本机 `secret.key` 的内容，用作密钥模式封包/解包的 KEK 材料（2.1.14）。
+
+    **不要**把它的内容写进日志、审计或错误信息——它等同于解密自动备份的钥匙。
+    """
+    try:
+        data = SECRET_KEY_PATH.read_bytes()
+    except OSError:
+        raise BackupError(
+            "本机缺少 secret.key，无法用本机密钥解包自动备份；"
+            "请用此前在原机「导出加密包」得到、并记下口令的那份备份恢复。")
+    if not data:
+        raise BackupError("本机的 secret.key 是空文件，无法用密钥模式处理备份包。")
+    return data
+
+
 def _ensure_credentials() -> None:
     """确保凭证文件存在，避免备份缺少主机密钥/审计链密钥。"""
     from .security import load_or_create_secret
@@ -242,11 +262,16 @@ def _ensure_credentials() -> None:
             f"SSH 主机密钥不存在且无法生成（{type(exc).__name__}），请先启动一次 SFTP 服务后再备份。")
 
 
-def create_backup(passphrase: str | None = None) -> tuple[bytes, dict[str, Any]]:
+def create_backup(passphrase: str | None = None,
+                  envelope: bool = False) -> tuple[bytes, dict[str, Any]]:
     """生成备份字节流与 manifest。
 
-    passphrase 非空时整包套一层口令保护（`backupcrypto`）；自动备份不传口令，
-    保持明文并在管理台挂红条（见模块说明里的循环保护问题）。
+    三种形态（2.1.14）：
+    - `envelope=True`：**自动备份用**。DEK 加密整包、KEK 由本机 `secret.key` 派生，
+      包内**不含** `secret.key`（它就是钥匙），保留 `host_key`（被 DEK 保护，
+      恢复后主机指纹不变）。文件名带 `-key`。
+    - `passphrase` 非空：手工导出用，口令派生 KEK，异地可恢复，文件名带 `-enc`。
+    - 都不传：明文 zip，文件名带 `-plain`（仅保留给老流程与兼容，管理台挂红条）。
     """
     if not DB_PATH.exists():
         raise BackupError("数据库不存在，无法备份。")
@@ -259,7 +284,10 @@ def create_backup(passphrase: str | None = None) -> tuple[bytes, dict[str, Any]]
     entries.append({"name": "sftp.db", "size": len(db_bytes),
                     "sha256": _sha256_bytes(db_bytes)})
 
+    skip = ("secret.key",) if envelope else ()
     for name in ("host_key", "secret.key") + OPTIONAL:
+        if name in skip:
+            continue
         path = _source_path(name)
         if not path.exists():
             continue
@@ -269,6 +297,7 @@ def create_backup(passphrase: str | None = None) -> tuple[bytes, dict[str, Any]]
                         "sha256": _sha256_bytes(data)})
 
     created = datetime.now()
+    mode = "key" if envelope else ("passphrase" if passphrase else "none")
     manifest = {
         "format": FORMAT,
         "format_version": FORMAT_VERSION,
@@ -278,10 +307,16 @@ def create_backup(passphrase: str | None = None) -> tuple[bytes, dict[str, Any]]
         "data_dir": str(DATA_DIR),
         "counts": _db_counts(),
         "files": entries,
+        "encryption": {"mode": mode,
+                       "host_key_included": "host_key" in payloads,
+                       "secret_key_included": "secret.key" in payloads},
         # 2.0.4：清单与摘要进包，换机时不用先装回旧机就知道要准备哪些目录
         "inventory": _inventory(),
         "audit_summary": _audit_summary(),
-        "note": "包含 SSH 主机私钥与审计链密钥，等同管理员凭证，请按密级保管。",
+        "note": ("包含 SSH 主机私钥，等同管理员凭证，请按密级保管。"
+                 if mode == "none" else
+                 "整包已加密；自动备份（-key）只能用本机 secret.key 解开，"
+                 "异地恢复请先在原机导出带口令的 -enc 包。"),
     }
 
     buf = io.BytesIO()
@@ -293,7 +328,15 @@ def create_backup(passphrase: str | None = None) -> tuple[bytes, dict[str, Any]]
         zf.writestr(SUMS_NAME, _sums_text(entries))
     blob = buf.getvalue()
 
-    if passphrase:
+    if envelope:
+        try:
+            blob = _crypto.encrypt_blob_with_key(blob, _secret_material(),
+                                                app_version=APP_VERSION,
+                                                created_at=manifest["created_at"])
+        except _crypto.BackupCryptoError as exc:
+            raise BackupError(f"自动备份加密失败：{exc}")
+        manifest["encrypted"] = True
+    elif passphrase:
         try:
             blob = _crypto.encrypt_blob(blob, str(passphrase), app_version=APP_VERSION,
                                         created_at=manifest["created_at"])
@@ -311,26 +354,55 @@ def create_backup(passphrase: str | None = None) -> tuple[bytes, dict[str, Any]]
     return blob, manifest
 
 
-def backup_filename(when: datetime | None = None, encrypted: bool = False) -> str:
+def backup_filename(when: datetime | None = None, encrypted: bool = False,
+                    mode: str = "") -> str:
     """备份文件名。
 
-    2.1.12：文件名里带上是否加密——`-enc` 表示口令保护，`-plain` 表示明文
-    （内含 host_key / secret.key，等同管理员凭证），避免拿到包的人误判。
+    `-enc` 口令保护；`-key` 本机密钥（自动备份，2.1.14 起）；`-plain` 明文
+    （内含 host_key，等同管理员凭证）。三档必须在文件名上能看出来，
+    避免拿到包的人误判成「随便能开」或「必须找口令」。
     """
     stamp = (when or datetime.now()).strftime("%Y%m%d-%H%M%S")
-    mark = "-enc" if encrypted else "-plain"
+    if mode == "key":
+        mark = "-key"
+    elif encrypted or mode == "passphrase":
+        mark = "-enc"
+    else:
+        mark = "-plain"
     return f"WeishiFTP-backup-{stamp}{mark}{SUFFIX}"
 
 
 def is_encrypted(blob: bytes) -> bool:
-    """这个包是不是口令保护的容器。"""
+    """这个包是不是加密封装容器。"""
     return _crypto.is_encrypted(blob)
 
 
+def encryption_mode(blob: bytes) -> str:
+    """`key` / `passphrase` / `""`（明文包）。"""
+    return _crypto.mode_of(blob)
+
+
 def _plain_blob(blob: bytes, passphrase: str | None = None) -> bytes:
-    """加密包先解开；明文包原样返回。口令错统一转成 BackupError。"""
+    """加密包先解开；明文包原样返回。口令错统一转成 BackupError。
+
+    2.1.14：`-key` 包（自动备份）用本机 `secret.key` 自动解，不需要口令；
+    本机密钥对不上（包来自别的机器、或 secret.key 被换过/删掉）时给出
+    明确的分支提示，不允许悄悄降级。
+    """
     if not _crypto.is_encrypted(blob):
         return blob
+    mode = _crypto.mode_of(blob)
+    if mode == _crypto.MODE_KEY:
+        try:
+            return _crypto.decrypt_blob_with_key(blob, _secret_material())
+        except _crypto.BackupCryptoError as exc:
+            raise BackupError(
+                f"{exc} 如果这份自动备份来自另一台机器（或本机 secret.key 被替换过），"
+                "只能用在原机导出的口令包（-enc）恢复，本机会拒绝解开。")
+        except BackupError as exc:
+            raise BackupError(
+                f"{exc}（自动备份 -key 包的解包钥匙是本机 secret.key，"
+                "不在包内，这是设计如此。）")
     if not passphrase:
         raise BackupError("这是口令保护的备份包，请填写导出时设置的口令。")
     try:
@@ -362,13 +434,20 @@ def inspect_backup(blob: bytes, passphrase: str | None = None) -> dict[str, Any]
             raise BackupError("备份来自更高版本的程序，请先升级再恢复。")
         files = manifest.get("files") or []
         listed = {item.get("name") for item in files}
-        for name in REQUIRED:
+        # 2.1.14：自动备份（-key）按设计不含 secret.key，只要求数据库与主机密钥
+        enc = manifest.get("encryption") or {}
+        required = [n for n in REQUIRED
+                    if not (n == "secret.key" and enc.get("secret_key_included") is False)]
+        for name in required:
             if name not in listed:
                 raise BackupError(f"备份内容不完整：缺少 {name}。")
         # 2.1.12（审查 P0-1）：清单里的名字与包内的名字都必须落在白名单内
         for name in names:
             if name not in ALLOWED_NAMES:
                 raise BackupError(f"备份包含清单外文件 {name!r}，已拒绝整包。")
+        # 2.1.14：自动备份声明「不含 secret.key」，包内却出现 → 视为篡改
+        if enc.get("secret_key_included") is False and "secret.key" in names:
+            raise BackupError("清单声明不含 secret.key，包内却出现了该文件，已拒绝整包。")
         total = 0
         for item in files:
             name = item.get("name") or ""
@@ -649,8 +728,15 @@ def drill_restore(blob: bytes, passphrase: str | None = None) -> dict[str, Any]:
             add("主机密钥可加载", False, "包内没有 host_key")
 
         secret = workdir / "secret.key"
-        add("审计链密钥存在", secret.exists(),
-            f"{secret.stat().st_size} 字节" if secret.exists() else "缺失")
+        if secret.exists():
+            add("审计链密钥存在", True,
+                f"{secret.stat().st_size} 字节（包内自带）")
+        elif (manifest.get("encryption") or {}).get("secret_key_included") is False:
+            # 2.1.14：自动备份按设计不含 secret.key，恢复后沿用本机那份
+            add("审计链密钥存在", True,
+                "包内不含 secret.key（本机密钥加密，属设计），恢复后沿用本机密钥")
+        else:
+            add("审计链密钥存在", False, "缺失")
 
         # 演练结论写回生产数据目录的 last_drill.json，包里不带这些运行时文件
         add("生产数据未被改动", True, f"演练目录独立：{workdir}")

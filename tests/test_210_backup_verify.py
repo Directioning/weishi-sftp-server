@@ -87,7 +87,7 @@ def main():
     files = _backup_files()
     ok("备份目录有 1 份", len(files) == 1, files)
     newest = files[0]
-    ok("备份文件名带时间戳", re.match(r"WeishiFTP-backup-\d{8}-\d{6}(-plain|-enc)?\.(zip|wftpbackup)$", newest["name"]),
+    ok("备份文件名带时间戳", re.match(r"WeishiFTP-backup-\d{8}-\d{6}(-plain|-enc|-key)?\.(zip|wftpbackup)$", newest["name"]),
        newest["name"])
 
     ok("验真前台账为空", not _ledger().get("items"))

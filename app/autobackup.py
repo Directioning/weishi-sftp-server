@@ -4,7 +4,9 @@
 数据库或配置一旦损坏，没有可回退的副本。这里在维护循环里加一个每日任务：
 
 - 到设定的小时后，当天第一次维护轮次执行一次备份（跨重启靠数据目录里的日期标记，不会重复跑）；
-- 备份文件落在数据目录 `backups\\`（可改），文件名与手动备份一致（`WeishiFTP-backup-<时间>.zip`）；
+- 备份文件落在数据目录 `backups\\`（可改），文件名 `WeishiFTP-backup-<时间>-key.wftpbackup`；
+- 2.1.14：自动备份改成**本机密钥加密的信封包**（`-key`）——DEK 随机、KEK 由
+  `secret.key` 派生、`secret.key` 不进包，单独把包拷走解不开，同机恢复不用口令；
 - 只保留最近 N 份，超出自动删除最旧的；
 - 成功与失败都写审计（`auto_backup` / `auto_backup_fail`），失败信息同时进维护状态。
 """
@@ -81,7 +83,7 @@ def run_backup(force: bool = False) -> dict[str, Any]:
             return {"ok": True, "skipped": True, "reason": why}
     folder = backup_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    name = backup.backup_filename()
+    name = backup.backup_filename(mode="key")
     target = folder / name
     # 1.9.6：手动「立即执行」与定时备份可能落在同一秒，文件名只精确到秒，
     # 直接写会覆盖上一份（等于备份份数永远为 1），这里补序号避免自吞。
@@ -92,12 +94,13 @@ def run_backup(force: bool = False) -> dict[str, Any]:
         target = folder / f"{stem}-{index}{suffix}"
     name = target.name
     try:
-        blob, manifest = backup.create_backup()
+        blob, manifest = backup.create_backup(envelope=True)
         target.write_bytes(blob)
         removed = prune()
         db.set_settings({LAST_RUN_KEY: datetime.now().strftime("%Y-%m-%d")})
-        detail = (f"自动备份 {name}（{len(blob)} 字节，"
-                  f"{manifest.get('counts', {}).get('users', '?')} 个账号），清理旧备份 {removed} 份")
+        detail = (f"自动备份 {name}（{len(blob)} 字节，本机密钥加密，"
+                  f"{manifest.get('counts', {}).get('users', '?')} 个账号），"
+                  f"清理旧备份 {removed} 份")
         db.audit("auto_backup", username="system", detail=detail[:400])
         log.info(detail)
         return {"ok": True, "file": str(target), "size": len(blob), "removed": removed}

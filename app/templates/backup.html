@@ -118,9 +118,11 @@
     </div>
     <div class="hint" style="color:#b42318">
       <strong>未加密的包等同管理员凭证。</strong>
-      口令加密只对手工导出生效：自动备份的口令若存在本机配置里，而 secret.key 又必须随包带走，
-      拿到包的人可以顺链把口令解出来，所以自动备份固定不加密（文件名带 <span class="mono">-plain</span>），
-      要出门的包请用下面的口令加密导出。
+      2.1.14 起自动备份改成<strong>本机密钥加密</strong>（文件名带 <span class="mono">-key</span>）：
+      数据密钥随机生成、由本机 <span class="mono">secret.key</span> 派生的 KEK 包裹，
+      <strong>包里不含 secret.key</strong>——单独把包拷到别的机器上解不开，同机恢复不用口令。
+      代价是「包和本机 secret.key 一起丢了」就无法恢复，所以要出门（换机、异地留档）的包，
+      请用下面的口令导出生成 <span class="mono">-enc</span> 包。
     </div>
     <form method="post" action="{{ url_for('backup_create') }}" class="inline-form">
       <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
@@ -128,9 +130,10 @@
         <div class="field">
           <label for="passphrase">导出加密口令（可选，至少 8 位）</label>
           <input id="passphrase" name="passphrase" type="password" autocomplete="new-password"
-                 placeholder="留空则导出明文包">
+                 placeholder="留空则导出明文包（不推荐）">
           <div class="hint">填写后整包加密（scrypt + AES-256-GCM），文件名带 <span class="mono">-enc</span>；
-            口令不落盘、不进日志，<strong>丢了口令这个包就再也打不开</strong>。</div>
+            口令不落盘、不进日志，<strong>丢了口令这个包就再也打不开</strong>。
+            异地/换机恢复一律用这条路。</div>
         </div>
       </div>
       <button class="btn btn-primary" type="submit">生成并下载备份</button>

@@ -304,8 +304,11 @@ def check_upgrade_preserve_password():
     assert "本次覆盖安装已保留原有管理员账号和密码，未重置。" in installer
     assert "--init-only" in installer
 
+    # 子进程用 -c 执行时，嵌入式解释器（_pth 模式）不会把 cwd 加入 sys.path，
+    # 这里显式插入当前工作目录，保证普通安装版与 embed 版行为一致。
     code = r'''
-import os, shutil, tempfile
+import os, sys, shutil, tempfile
+sys.path.insert(0, os.getcwd())
 tmp = tempfile.mkdtemp(prefix="weishi-upgrade-")
 os.environ["SFTP_DATA_DIR"] = tmp
 from app import database as db

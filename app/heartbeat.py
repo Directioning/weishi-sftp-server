@@ -321,6 +321,10 @@ def summary(stale_seconds: int | None = None) -> dict:
             "last_action_at": dog.get("last_action_at") or "",
             "next_delay_sec": int(dog.get("next_delay_sec") or 0),
             "last_error": dog.get("last_error") or "",
+            # 2.1.14：归因与台账（原因 → 动作 → 证据），总览页直接展示
+            "cause": dog.get("cause") or "",
+            "cause_counts": dog.get("cause_counts") or {},
+            "ledger": (dog.get("ledger") or [])[-5:],
             "history": (dog.get("history") or [])[-5:],
         },
         "start_reason": boot.get("reason") or "",

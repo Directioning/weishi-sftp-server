@@ -51,6 +51,8 @@ ALERT_EVENTS = {
     "integrity_fail": "数据库完整性体检未通过",
     "audit_chain_broken": "审计链校验断开",
     "reconcile_drift": "数据对账发现偏差",
+    # 2.1.14：看门狗判定整机故障（盘满等），主动停手等人处理
+    "watchdog_host_fault": "看门狗判定整机故障，暂停自动拉起",
 }
 
 # 2.0.6：告警分级。P1 需要立刻处理，P2 当天处理，P3 记录观察。
@@ -76,6 +78,8 @@ SEVERITY = {
     "integrity_fail": "P1",
     "audit_chain_broken": "P1",
     "reconcile_drift": "P2",
+    # 2.1.14：看门狗停手说明机器层面要人看一眼（盘满等），与只读降级同档
+    "watchdog_host_fault": "P1",
 }
 LEVEL_ORDER = {"P1": 1, "P2": 2, "P3": 3}
 LEVEL_TEXT = {"P1": "P1 紧急", "P2": "P2 重要", "P3": "P3 提示"}

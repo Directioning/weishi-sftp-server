@@ -1,14 +1,20 @@
-"""外部看门狗（2.1.1「坏了自己起来」）。
+"""外部看门狗（2.1.1「坏了自己起来」，2.1.14 加分级处置与归因台账）。
 
 进程自己只能证明「我还活着」（心跳），证明不了「我死了」。真正能把它拉起来的
 只能是另一个进程，所以这里给一个独立的、不需要管理台的小程序：
 
-- 读 ``data/heartbeat.json``，超过阈值没有更新 → 认定卡死/已退出 → 拉起；
+- 读 ``data/heartbeat.json``，超过阈值没有更新 → 认定卡死/已退出；
+- **2.1.14：先归因，再动手**。同类故障不该用同一套动作：
+  - ``process_missing``（心跳过期且进程已不在）→ 只启动，**不杀**（pid 可能已被复用，杀错进程比不杀更糟）；
+  - ``port_silent``（进程在、Web/SFTP 端口都连不上）→ 卡死，强杀 + 启动；
+  - ``hung``（进程在、端口在，但心跳不动）→ 业务线程卡死，强杀 + 启动；
+  - ``host_fault``（盘余量低于下限这类整机问题）→ **不动手**，记账 + 告警，等人看
+    （重启只会反复失败，还会把现场冲掉）；
+  - ``unknown``（判断不出来）→ 按 2.1.1 的老行为强杀 + 启动，宁可多拉一次。
 - 拉起方式两种：``service``（``sc start WeishiFTP``）与 ``portable``（直接跑 exe）；
-- 卡死时先按心跳里的 pid 强杀（端口还占着的话 sc start 起不来），再启动；
 - 指数退避 5→15→30→60→120→300 秒上限，避免「起不来就无限狂拉」把机器拖死；
-- 每次动作写进 ``data/watchdog.json``（次数、上次动作、下次间隔、最近错误）和
-  ``data/watchdog.log``，总览页直接看。
+- 每次动作连同**归因证据**（进程是否在、端口是否在听、盘余量、心跳年龄）写进
+  ``data/watchdog.json`` 的 ``ledger``（最近 20 条）与 ``data/watchdog.log``，总览页直接看。
 
 由 Windows 计划任务每 5 分钟跑一次 ``--once`` 最省事（见 tools/install_watchdog_task.py），
 也可以 ``--loop`` 常驻。
@@ -18,6 +24,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -32,6 +39,20 @@ log = logging.getLogger("watchdog")
 SERVICE_NAME = "WeishiFTP"
 BACKOFF = [5, 15, 30, 60, 120, 300]
 LOG_NAME = "watchdog.log"
+LEDGER_MAX = 20
+PROBE_TIMEOUT = 1.5
+MIN_FREE_MB = 200          # 数据盘低于这个余量：按整机故障处理，不再盲目重启
+
+CAUSE_PROCESS_MISSING = "process_missing"
+CAUSE_PORT_SILENT = "port_silent"
+CAUSE_HUNG = "hung"
+CAUSE_HOST = "host_fault"
+CAUSE_UNKNOWN = "unknown"
+
+ACTION_NONE = "none"
+ACTION_START = "start"
+ACTION_RESTART = "restart"
+ACTION_HOLD = "hold"
 
 
 def _setup_log() -> None:
@@ -47,13 +68,24 @@ def _setup_log() -> None:
 
 
 # ------------------------------------------------------------------ 进程动作
+def _decode(raw: bytes) -> str:
+    """Windows 命令行输出编码不固定（中文系统 tasklist/sc 是 GBK），逐个试。"""
+    for enc in ("utf-8", "gbk", "mbcs", "latin-1"):
+        try:
+            return raw.decode(enc)
+        except (UnicodeDecodeError, LookupError) as exc:
+            log.debug("watchdog._decode: %s 解不开（%s），换下一个编码试试",
+                      enc, type(exc).__name__)
+    return raw.decode("utf-8", errors="replace")
+
+
 def _run(cmd: list[str], timeout: float = 30.0) -> tuple[int, str]:
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout,
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError) as exc:
         return -1, str(exc)
-    out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    out = _decode((proc.stdout or b"") + (proc.stderr or b"")).strip()
     return int(proc.returncode or 0), out
 
 
@@ -126,6 +158,115 @@ def default_restart(mode: str, service: str, exe: str, pid: int) -> tuple[bool, 
     return ok, "；".join(notes)
 
 
+# ------------------------------------------------------------------ 归因（2.1.14）
+def pid_alive(pid: int) -> bool:
+    """进程还在不在。宁可返回 True 也不要在不确定时去杀进程。"""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        code, out = _run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"], timeout=15.0)
+        if code != 0:
+            return True                     # 查不出来就别当成「已死」
+        return str(pid) in out
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _ports() -> list[int]:
+    """要探测的端口：Web 与 SFTP。读不到设置时用默认值。"""
+    values = []
+    try:
+        from . import database as db
+        pairs = (("web_port", "8080"), ("sftp_port", "2222"))
+        for key, default in pairs:
+            try:
+                values.append(int(db.get_setting(key, default) or default))
+            except (TypeError, ValueError):
+                values.append(int(default))
+    except Exception:  # noqa: BLE001 - 库不可用不影响「端口在不在听」的判断
+        log.debug("watchdog._ports: 读设置失败，用默认端口", exc_info=True)
+        values = [8080, 2222]
+    return [p for p in values if 0 < p < 65536]
+
+
+def probe_port(port: int, host: str = "127.0.0.1", timeout: float = PROBE_TIMEOUT) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def free_mb() -> int | None:
+    try:
+        import shutil
+        return int(shutil.disk_usage(str(DATA_DIR)).free / (1024 * 1024))
+    except OSError:
+        return None
+
+
+def diagnose(state: dict[str, Any] | None = None, mode: str = "service",
+             service: str = SERVICE_NAME) -> dict[str, Any]:
+    """把「心跳不动了」拆成能动手的不同原因，并留下证据。判断本身不改任何东西。"""
+    state = state or heartbeat.status()
+    hb = state.get("heartbeat") or {}
+    pid = int(hb.get("pid") or 0)
+    alive = pid_alive(pid) if pid else False
+    ports = _ports()
+    opened = [p for p in ports if probe_port(p)]
+    free = free_mb()
+    service = service_state(service) if mode != "portable" else ""
+
+    evidence = {
+        "pid": pid,
+        "pid_alive": alive,
+        "ports": ports,
+        "ports_open": opened,
+        "free_mb": free,
+        "service_state": service,
+    }
+    if free is not None and free < MIN_FREE_MB:
+        cause = CAUSE_HOST
+        evidence["reason"] = "数据盘余量 %d MB，低于 %d MB 下限" % (free, MIN_FREE_MB)
+    elif not pid:
+        cause = CAUSE_UNKNOWN
+        evidence["reason"] = "心跳里没有 pid"
+    elif not alive:
+        cause = CAUSE_PROCESS_MISSING
+        evidence["reason"] = "进程 %d 已不在" % pid
+    elif ports and not opened:
+        cause = CAUSE_PORT_SILENT
+        evidence["reason"] = "进程在，但端口 %s 都不通" % (",".join(str(p) for p in ports))
+    elif ports:
+        cause = CAUSE_HUNG
+        evidence["reason"] = "进程在、端口 %s 在听，但心跳不动" % ",".join(str(p) for p in opened)
+    else:
+        cause = CAUSE_UNKNOWN
+        evidence["reason"] = "没有可探测的端口"
+    return {"cause": cause, "evidence": evidence}
+
+
+def decide(cause: str) -> str:
+    """原因 → 动作。分级处置的核心就这张小表。"""
+    if cause == CAUSE_PROCESS_MISSING:
+        return ACTION_START          # 进程都没了，别再杀一次（pid 可能已被复用）
+    if cause in (CAUSE_PORT_SILENT, CAUSE_HUNG):
+        return ACTION_RESTART
+    if cause == CAUSE_HOST:
+        return ACTION_HOLD           # 整机问题，重启只会反复失败并冲掉现场
+    return ACTION_RESTART
+
+
+def start_only(mode: str, service: str = SERVICE_NAME, exe: str = "") -> tuple[bool, str]:
+    """只启动，不杀任何进程。"""
+    if mode == "portable":
+        return start_portable(exe)
+    return restart_service(service)
+
+
 # ------------------------------------------------------------------ 判定与记录
 def _next_delay(attempts: int) -> int:
     idx = max(0, min(len(BACKOFF) - 1, attempts - 1))
@@ -134,8 +275,14 @@ def _next_delay(attempts: int) -> int:
 
 def run_once(stale_seconds: int | None = None,
              restart_fn: Callable[[str, str, str, int], tuple[bool, str]] | Callable[..., Any] | None = None,
-             mode: str = "service", service: str = SERVICE_NAME, exe: str = "") -> dict:
-    """跑一轮判定：心跳新鲜就什么都不做，过期就拉一次并记账。"""
+             mode: str = "service", service: str = SERVICE_NAME, exe: str = "",
+             probe: bool = True) -> dict:
+    """跑一轮判定：心跳新鲜就什么都不做，过期就归因、按原因处置并记账。
+
+    ``probe=False`` 时跳过端口/进程探测（测试与老调用方用），等价于 2.1.1 的
+    「心跳过期就强杀 + 拉起」。``restart_fn`` 仍然是「动作执行器」，
+    签名保持 ``(mode, service, exe, pid)``，只是 pid 在「只启动」场景下传 0。
+    """
     _setup_log()
     limit = int(stale_seconds or heartbeat.stale_seconds_default())
     state = heartbeat.status(limit)
@@ -150,53 +297,108 @@ def run_once(stale_seconds: int | None = None,
         if attempts:
             log.info("心跳恢复新鲜（间隔 %s），退避计数归零", state["age_text"])
         record.update({"attempts": 0, "next_delay_sec": 0, "last_ok_at": heartbeat.now_text(),
-                       "last_ok_ts": time.time(), "last_error": ""})
+                       "last_ok_ts": time.time(), "last_error": "", "cause": "",
+                       "action_hint": ""})
         record.setdefault("restarts", 0)
         heartbeat.write_watchdog(record)
-        return {"action": "none", "state": "fresh", "age_sec": state["age_sec"],
-                "attempts": 0}
+        return {"action": ACTION_NONE, "state": "fresh", "age_sec": state["age_sec"],
+                "attempts": 0, "cause": "", "evidence": {}}
+
+    heartbeat_pid = int((state.get("heartbeat") or {}).get("pid") or 0)
+    verdict = diagnose(state, mode=mode, service=service) if probe else {
+        "cause": CAUSE_UNKNOWN,
+        "evidence": {"reason": "未做探测（probe=False）", "pid": heartbeat_pid},
+    }
+    cause = str(verdict.get("cause") or CAUSE_UNKNOWN)
+    planned = decide(cause)
+    if restart_fn is not None:
+        fn = restart_fn
+    elif planned == ACTION_START:
+        fn = lambda m, s, e, p: start_only(m, s, e)      # noqa: E731 - 就地绑定，只为保持老签名
+    else:
+        fn = lambda m, s, e, p: default_restart(m, s, e, p)  # noqa: E731
+
+    if planned == ACTION_HOLD:
+        # 整机问题：不重启，只记账 + 告警，让人来处理，避免「起不来就狂拉」把现场冲掉
+        history = list(record.get("history") or [])[:]
+        history.append({"at": heartbeat.now_text(), "action": ACTION_HOLD, "ok": False,
+                        "note": str(verdict.get("evidence", {}).get("reason") or "")[:200],
+                        "state": state["state"], "age_sec": state["age_sec"],
+                        "cause": cause, "attempt": attempts + 1})
+        counts = dict(record.get("cause_counts") or {})
+        counts[cause] = int(counts.get(cause) or 0) + 1
+        record.update({"attempts": attempts + 1, "last_action": ACTION_HOLD,
+                       "last_action_at": heartbeat.now_text(), "last_action_ts": time.time(),
+                       "next_delay_sec": BACKOFF[-1], "cause": cause,
+                       "cause_counts": counts, "last_error": "", "history": history[-20:]})
+        record["ledger"] = (list(record.get("ledger") or []) + [{
+            "at": heartbeat.now_text(), "cause": cause, "action": ACTION_HOLD, "ok": False,
+            "evidence": verdict.get("evidence") or {}}])[-LEDGER_MAX:]
+        heartbeat.write_watchdog(record)
+        detail = "看门狗暂停自动拉起：%s" % (verdict.get("evidence", {}).get("reason") or cause)
+        log.error(detail)
+        try:
+            from . import alerts
+            alerts.notify_event("watchdog_host_fault", username="system", detail=detail[:200],
+                                success=False)
+        except Exception:  # noqa: BLE001 - 告警失败不能影响主流程
+            log.debug("watchdog.run_once: 发整机故障告警失败", exc_info=True)
+        return {"action": ACTION_HOLD, "state": state["state"], "age_sec": state["age_sec"],
+                "attempts": attempts + 1, "cause": cause, "note": detail,
+                "evidence": verdict.get("evidence") or {}, "next_delay_sec": BACKOFF[-1]}
 
     attempts += 1
-    heartbeat_pid = int((state.get("heartbeat") or {}).get("pid") or 0)
-    fn = restart_fn or default_restart
+    action = ACTION_START if planned == ACTION_START else ACTION_RESTART
+    pid_for_action = 0 if action == ACTION_START else heartbeat_pid
     try:
-        ok, note = fn(mode, service, exe, heartbeat_pid)
+        ok, note = fn(mode, service, exe, pid_for_action)
     except Exception as exc:  # noqa: BLE001 - 看门狗自己不能因为拉不起来就退出
         ok, note = False, "%s: %s" % (type(exc).__name__, exc)
         log.exception("看门狗拉起动作异常")
     delay = _next_delay(attempts)
     history = list(record.get("history") or [])
-    history.append({"at": heartbeat.now_text(), "action": "restart", "ok": bool(ok),
+    history.append({"at": heartbeat.now_text(), "action": action, "ok": bool(ok),
                     "note": note[:200], "state": state["state"],
-                    "age_sec": state["age_sec"], "attempt": attempts})
+                    "age_sec": state["age_sec"], "attempt": attempts, "cause": cause})
+    counts = dict(record.get("cause_counts") or {})
+    counts[cause] = int(counts.get(cause) or 0) + 1
     record.update({
         "attempts": attempts,
         "restarts": int(prev.get("restarts") or 0) + (1 if ok else 0),
-        "last_action": "restart" if ok else "restart_failed",
+        "last_action": action if ok else "%s_failed" % action,
         "last_action_at": heartbeat.now_text(),
         "last_action_ts": time.time(),
         "next_delay_sec": delay,
         "last_error": "" if ok else note[:200],
         "last_note": note[:200],
+        "cause": cause,
+        "cause_counts": counts,
         "history": history[-20:],
     })
+    record["ledger"] = (list(record.get("ledger") or []) + [{
+        "at": heartbeat.now_text(), "cause": cause, "action": action, "ok": bool(ok),
+        "note": note[:160],
+        "evidence": verdict.get("evidence") or {}}])[-LEDGER_MAX:]
     heartbeat.write_watchdog(record)
-    log.warning("心跳%s（%s），第 %d 次拉起：%s", "缺失" if state["state"] == "missing"
-                else "过期", state.get("age_text"), attempts, note[:200])
-    return {"action": "restart" if ok else "restart_failed", "state": state["state"],
+    log.warning("心跳%s（%s），归因 %s，第 %d 次 %s：%s",
+                "缺失" if state["state"] == "missing" else "过期", state.get("age_text"),
+                cause, attempts, action, note[:200])
+    return {"action": action if ok else "%s_failed" % action, "state": state["state"],
             "age_sec": state["age_sec"], "attempts": attempts, "note": note,
+            "cause": cause, "evidence": verdict.get("evidence") or {},
             "next_delay_sec": delay}
 
 
 def loop(interval: float = 30.0, stale_seconds: int | None = None, mode: str = "service",
-         service: str = SERVICE_NAME, exe: str = "") -> None:
+         service: str = SERVICE_NAME, exe: str = "", probe: bool = True) -> None:
     """常驻模式：每 interval 秒跑一轮，直到 Ctrl+C。"""
     _setup_log()
-    log.info("看门狗常驻启动：间隔 %s 秒，模式 %s", interval, mode)
+    log.info("看门狗常驻启动：间隔 %s 秒，模式 %s，探测 %s", interval, mode, probe)
     try:
         while True:
-            result = run_once(stale_seconds=stale_seconds, mode=mode, service=service, exe=exe)
-            if result["action"] != "none":
+            result = run_once(stale_seconds=stale_seconds, mode=mode, service=service, exe=exe,
+                              probe=probe)
+            if result["action"] != ACTION_NONE:
                 time.sleep(min(30.0, max(1.0, float(result.get("next_delay_sec") or 5))))
             else:
                 time.sleep(max(1.0, interval))
@@ -205,7 +407,8 @@ def loop(interval: float = 30.0, stale_seconds: int | None = None, mode: str = "
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="唯识科技SFTP 看门狗：心跳过期就把服务拉起来")
+    parser = argparse.ArgumentParser(
+        description="唯识科技SFTP 看门狗：心跳过期先归因（进程/端口/整机），再按原因处置")
     parser.add_argument("--once", action="store_true", help="只跑一轮（计划任务用）")
     parser.add_argument("--loop", action="store_true", help="常驻运行")
     parser.add_argument("--interval", type=float, default=30.0, help="常驻模式检查间隔（秒）")
@@ -213,16 +416,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--mode", choices=["service", "portable"], default="service")
     parser.add_argument("--service", default=SERVICE_NAME)
     parser.add_argument("--exe", default="")
+    parser.add_argument("--no-probe", action="store_true",
+                        help="跳过端口/进程探测，按老行为直接强杀重启（仅排障时用）")
     args = parser.parse_args(argv)
     stale = int(args.stale_minutes * 60) if args.stale_minutes > 0 else None
+    probe = not args.no_probe
     if args.loop:
-        loop(args.interval, stale, args.mode, args.service, args.exe)
+        loop(args.interval, stale, args.mode, args.service, args.exe, probe)
         return 0
-    result = run_once(stale_seconds=stale, mode=args.mode, service=args.service, exe=args.exe)
-    print("心跳状态：%s，动作：%s" % (result["state"], result["action"]))
+    result = run_once(stale_seconds=stale, mode=args.mode, service=args.service, exe=args.exe,
+                      probe=probe)
+    print("心跳状态：%s，归因：%s，动作：%s" % (result["state"], result.get("cause") or "未探测",
+                                              result["action"]))
     if result.get("note"):
         print("说明：%s" % result["note"])
-    return 0 if result["action"] in ("none", "restart") else 1
+    return 0 if result["action"] in (ACTION_NONE, ACTION_START, ACTION_RESTART) else 1
 
 
 if __name__ == "__main__":

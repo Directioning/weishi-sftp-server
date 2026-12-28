@@ -85,9 +85,10 @@ def main():
         ok("错误口令被拒", False, "居然解出来了")
     except backupcrypto.BackupCryptoError as exc:
         ok("错误口令被拒", "口令" in str(exc), str(exc))
-    ok("只读头不暴露明文大小以外的内容",
-       backupcrypto.describe(blob)["plain_size"] == len(plain)
-       and "note" in backupcrypto.read_header(blob))
+    info = backupcrypto.describe(blob)
+    ok("只读头不再泄露明文大小（2.1.14 起 plain_size 移出明文头）",
+       "plain_size" not in info and info.get("mode") == "passphrase"
+       and "note" in backupcrypto.read_header(blob), info)
 
     # 口令太短拒收
     try:
@@ -117,8 +118,9 @@ def main():
     big = os.urandom(backupcrypto.CHUNK * 2 + 4096)
     big_blob = backupcrypto.encrypt_blob(big, "Passw0rd-2024")
     frame, records = split_records(big_blob)
-    ok("大文件按 1 MiB 分块", len(records) == 3, len(records))
-    reordered = frame + records[0] + records[2] + records[1]
+    # 2.1.14：末尾多一条「结束记录」，所以 3 个数据块 + 1 条结束 = 4
+    ok("大文件按 1 MiB 分块（含结束记录）", len(records) == 4, len(records))
+    reordered = frame + records[1] + records[0] + records[2] + records[3]
     try:
         backupcrypto.decrypt_blob(reordered, "Passw0rd-2024")
         ok("分块重排被拒", False, "重排还能解")
