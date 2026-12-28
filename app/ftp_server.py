@@ -25,8 +25,8 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, netlog, pending,
-               policy, protection, resume, sched, storage, transfers)
+from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, nameguard, netlog,
+               pending, policy, protection, resume, sched, storage, transfers)
 from .config import DATA_DIR
 from .fileservice import Denied, FileService
 from .security import (
@@ -353,7 +353,8 @@ class _VirtualFS(AbstractedFS):
     # -------------------------------------------------- 目录
     def listdir(self, path):
         self._need(PERM_READ, self._vpath(path), "读取")
-        names = os.listdir(path)
+        # 2.1.19：历史遗留的 ADS/保留名一律不列出（列出来也打不开、删不掉）
+        names = [name for name in os.listdir(path) if not nameguard.check_component(name)]
         if os.path.normcase(os.path.normpath(path)) == os.path.normcase(os.path.normpath(self.root)):
             for mount in self._mounts():
                 if mount["name"] not in names:
@@ -365,9 +366,21 @@ class _VirtualFS(AbstractedFS):
         if os.path.isdir(path):
             self._cwd = self.fs2ftp(path)
 
+    def _guard_name(self, path, vpath, client_path=""):
+        """2.1.19（审查 P1-1）：ADS / 保留名 / 结尾点空格，与 SFTP 同一份判定。
+
+        FTP 侧拿到的是真实路径，但客户端实际输入的名字才是要看的对象；
+        `vpath` 没有名字时（一般是根目录）退回真实路径最后一段。
+        """
+        why = nameguard.check_virtual(client_path or vpath) or nameguard.check_real(path)
+        if why:
+            _audit("deny", self.ctx, vpath, why, ok=False)
+            raise FilesystemError(why)
+
     def mkdir(self, path):
         vpath = self._vpath(path)
         self._need(PERM_WRITE, vpath, "写入")
+        self._guard_name(path, vpath)
         if self._quota_full():
             raise FilesystemError("账号组存储配额已满")
         os.mkdir(path)
@@ -376,9 +389,13 @@ class _VirtualFS(AbstractedFS):
     def rmdir(self, path):
         vpath = self._vpath(path)
         self._need(PERM_DELETE, vpath, "删除")
+        self._guard_name(path, vpath)
         if self._mount_point(path):
             _audit("deny", self.ctx, vpath, "挂载点不可删除", ok=False)
             raise FilesystemError("这是额外授权目录的挂载点，请在管理台解除挂载")
+        if nameguard.is_reparse_point(path):
+            _audit("deny", self.ctx, vpath, "链接或联接点不可删除", ok=False)
+            raise FilesystemError("该目录是链接或联接点，不允许通过客户端删除")
         if int(self.ctx.get("deny_delete") or 0):
             _audit("deny", self.ctx, vpath, "账号禁止删除", ok=False)
             raise FilesystemError("该账号禁止删除")
@@ -392,6 +409,7 @@ class _VirtualFS(AbstractedFS):
         writing = any(flag in mode for flag in ("w", "a", "+"))
         if writing:
             self._need(PERM_WRITE, vpath, "写入")
+            self._guard_name(filename, vpath)
             resume = ("a" in mode or ("+" in mode and "w" not in mode))
             if int(self.ctx.get("deny_overwrite") or 0) and os.path.exists(filename):
                 _audit("deny", self.ctx, vpath, "账号禁止覆盖已有文件", ok=False)
@@ -445,6 +463,7 @@ class _VirtualFS(AbstractedFS):
     def remove(self, path):
         vpath = self._vpath(path)
         self._need(PERM_DELETE, vpath, "删除")
+        self._guard_name(path, vpath)
         if self._mount_point(path):
             _audit("deny", self.ctx, vpath, "挂载点不可删除", ok=False)
             raise FilesystemError("这是额外授权目录的挂载点，请在管理台解除挂载")
@@ -459,6 +478,7 @@ class _VirtualFS(AbstractedFS):
         vpath = self._vpath(src)
         self._need(PERM_DELETE, vpath, "删除")
         self._need(PERM_WRITE, vpath, "写入")
+        self._guard_name(dst, self._vpath(dst))
         if self._mount_point(src) or self._mount_point(dst):
             _audit("deny", self.ctx, vpath, "挂载点不可重命名", ok=False)
             raise FilesystemError("额外授权目录的挂载点不能重命名")

@@ -9,7 +9,7 @@ from typing import Any
 
 import paramiko
 
-from .. import mounts, storage
+from .. import mounts, nameguard, storage
 from ..fileservice import Denied, FileService
 from ..security import (PERM_DELETE, PERM_READ, PERM_WRITE, contains_traversal, has_perm,
                         normalize_virtual_path)
@@ -57,6 +57,11 @@ class SFTPInterface(paramiko.SFTPServerInterface):
         """
         if contains_traversal(path):
             raise PermissionError("路径包含越界字符")
+        # 2.1.19（审查 P1-1）：ADS（`文件.txt:流名`）、Windows 保留设备名、
+        # 结尾点/空格等名字在这里一刀切，避免绕开扩展名策略与用量统计。
+        why_name = nameguard.check_virtual(path)
+        if why_name:
+            raise PermissionError(why_name)
         vpath = normalize_virtual_path(path)
         primary = self._root()
         if not primary or not os.path.isdir(primary):
@@ -134,6 +139,10 @@ class SFTPInterface(paramiko.SFTPServerInterface):
         try:
             with os.scandir(real) as entries:
                 for entry in entries:
+                    # 2.1.19：不合规的名字（历史遗留的 ADS/保留名）不列出来——
+                    # 列出来客户端也打不开，只会被当成「服务器坏了」。
+                    if nameguard.check_component(entry.name):
+                        continue
                     try:
                         st = entry.stat(follow_symlinks=False)
                         attr = paramiko.SFTPAttributes.from_stat(st)
@@ -372,6 +381,14 @@ class SFTPInterface(paramiko.SFTPServerInterface):
             return self._deny(path, str(exc), "删")
         if not has_perm(self.perms, PERM_DELETE):
             return self._deny(vpath, "无删除权限，禁止删除目录", "删")
+        # 2.1.19（审查 P1-1）：mount 出来的额外授权目录不能再被客户端 rmdir 掉。
+        # 以前只挡了 remove()/rename()，删除目录这条路径漏了，等于允许客户端把授权入口摘掉。
+        if self._is_mount_point(vpath):
+            return self._deny(vpath, "这是额外授权目录的挂载点，请在管理台解除挂载", "删")
+        # 目录联接/符号链接：os.rmdir 能删掉的是链接本身，但客户端会以为「目录连同数据没了」，
+        # 直接拒绝，让管理员在机器上看清楚再处理。
+        if nameguard.is_reparse_point(real):
+            return self._deny(vpath, "该目录是链接或联接点，不允许通过客户端删除", "删")
         if int(self.ctx.get("deny_delete") or 0):
             self._note_destructive("删除目录", vpath)
             return self._deny(vpath, "账号策略禁止删除目录", "删")
