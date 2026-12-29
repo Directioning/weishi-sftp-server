@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import threading
 import time
 from typing import Any
 
@@ -74,6 +75,33 @@ def _server_status(runtime: Any, attr: str) -> dict:
         return {}
 
 
+def _proc_stats() -> dict:
+    """本进程的线程数与自愈重启次数。
+
+    2.1.27 加：长稳验证要盯「线程数是否只增不减」和「看门狗到底重启了几次」，
+    以前这两个数只在日志里，压测脚本只能去猜 psutil / wmic 的输出格式。
+    这里直接暴露成指标，服务内自己算（不依赖第三方包）。
+    """
+    out: dict[str, Any] = {"threads": threading.active_count(), "run_count": 0,
+                           "restarts": 0, "boot_at": ""}
+    try:
+        from . import heartbeat
+        boot = heartbeat.boot_info() or {}
+        out["run_count"] = int(boot.get("run_count") or 0)
+        out["boot_at"] = str(boot.get("started_at") or "")
+    except Exception:  # noqa: BLE001 - 指标采集不能影响请求
+        log.debug("读取启动信息失败", exc_info=True)
+    try:
+        from . import heartbeat
+        record = heartbeat.read_watchdog() or {}
+        ledger = record.get("ledger") or []
+        out["restarts"] = sum(1 for item in ledger
+                              if str((item or {}).get("action") or "") == "restart")
+    except Exception:  # noqa: BLE001
+        log.debug("读取看门狗台账失败", exc_info=True)
+    return out
+
+
 def collect(runtime: Any = None) -> dict:
     """把各来源的健康/统计信息汇总成一份字典（/metrics 与页面共用）。"""
     from . import alerts, database as db, monitor
@@ -91,6 +119,8 @@ def collect(runtime: Any = None) -> dict:
         data["system"] = monitor.METRICS.snapshot()
     except Exception:  # noqa: BLE001
         data["system"] = {}
+    # 2.1.27：线程数 / 自愈重启次数（长稳报告要的两列）
+    data["proc"] = _proc_stats()
     data["sftp"] = _server_status(runtime, "sftp")
     data["ftp"] = _server_status(runtime, "ftp")
     groups = []
@@ -221,6 +251,14 @@ def render(runtime: Any = None) -> str:
 
     doc.add("wftp_cpu_percent", "gauge", "进程所在主机 CPU 使用率（%）", [
         _sample("wftp_cpu_percent", value=system.get("cpu_percent", 0))])
+    # 2.1.27：线程数与自愈动作（长稳期间盯「线程只增不减」和「重启了几次」）
+    proc = data.get("proc") or {}
+    doc.add("wftp_threads", "gauge", "管理进程当前线程数",
+            [_sample("wftp_threads", value=proc.get("threads", 0))])
+    doc.add("wftp_process_run_count", "gauge", "本数据目录累计启动次数（含自愈重启）",
+            [_sample("wftp_process_run_count", value=proc.get("run_count", 0))])
+    doc.add("wftp_watchdog_restarts_total", "counter", "看门狗执行过的重启次数",
+            [_sample("wftp_watchdog_restarts_total", value=proc.get("restarts", 0))])
     doc.add("wftp_memory_used_bytes", "gauge", "主机已用内存（字节）", [
         _sample("wftp_memory_used_bytes", value=memory.get("used", 0))])
     doc.add("wftp_memory_total_bytes", "gauge", "主机内存总量（字节）", [
