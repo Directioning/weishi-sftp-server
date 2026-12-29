@@ -398,17 +398,27 @@ def rota_info() -> dict:
 
 
 def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
-                 success: bool = True, level: str | None = None) -> None:
+                 success: bool = True, level: str | None = None) -> str:
+    """投一条告警。返回处置结果（2.1.24 起不再返回 None）。
+
+    返回值语义（调用方可以据此判断「到底有没有机会送达」）：
+    - ``queued``   已进发送队列，后台线程会发送并在失败时重试；
+    - ``merged``   同源告警 5 分钟内已发过一条，本次并入计数（视为已覆盖）；
+    - ``filtered`` 低于当前最低等级，被配置过滤（有意为之）；
+    - ``silenced`` 处于静默窗口且不绕过（有意为之）；
+    - ``dropped``  队列满，本条丢弃（**没送达**，调用方应下轮重试）；
+    - ``ignored``  事件未登记或无需告警（不构成告警）。
+    """
     if event not in ALERT_EVENTS:
-        return
+        return "ignored"
     if event == "firewall_check" and success:
-        return
+        return "ignored"
     level = (level or level_of(event)).upper()
     if level not in LEVEL_ORDER:
         level = level_of(event)
     if LEVEL_ORDER[level] > LEVEL_ORDER[_min_level()]:
         _bump("filtered")
-        return
+        return "filtered"
     if is_silenced():
         # 2.0.11：P1 是否绕过静默可配。默认不绕过（与 2.0.6 行为一致），
         # 打开后维护窗口里仍会把紧急告警发出去，避免半夜关键故障被静默吃掉。
@@ -416,7 +426,7 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
             _bump("bypassed")
         else:
             _bump("silenced")
-            return
+            return "silenced"
     key = f"{event}:{ip}:{(detail or '')[:40]}"
     now = time.time()
     try:
@@ -434,7 +444,7 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
                 if item:
                     item["count"] = int(item.get("count") or 1) + 1
                     item["last_ts"] = now
-            return
+            return "merged"
         _last_sent[key] = now
     with _stat_lock:
         _active[key] = {
@@ -453,6 +463,8 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
         if dropped <= 5 or dropped % 50 == 0:
             log.error("告警队列已满(%s)，本次告警被丢弃，累计 %s 条",
                       ALERT_QUEUE_MAX, dropped)
+        return "dropped"
+    return "queued"
 
 
 def _handle(item: dict) -> None:

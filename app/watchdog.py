@@ -313,29 +313,58 @@ def _hold(record: dict[str, Any], state: dict[str, Any], verdict: dict[str, Any]
         episode = {"key": key, "cause": cause, "event": event,
                    "first_at": heartbeat.now_text(), "first_ts": time.time(), "alerts_sent": 0}
     first_alert = int(episode.get("alerts_sent") or 0) == 0
+    # 2.1.24：先发再记账。以前是「先置位再发」，notify_event 返回 None、还可能被等级过滤、
+    # 静默、同源合并或队列满吞掉，台账里那句「已告警」其实只是「尝试过」，于是首条被吞掉后
+    # 这个 episode 再也不会补发。现在按返回的处置结果决定记什么、要不要下轮重试。
+    status = "suppressed"
     if first_alert:
-        episode["alerts_sent"] = 1
+        status = _notify_hold(event, detail)
+        if _counts_as_done(status):
+            episode["alerts_sent"] = 1
+        else:
+            log.warning("本轮 P1 未送达（%s），保持未告警状态，下一轮重试", status)
     record.update({"attempts": attempts + 1, "last_action": ACTION_HOLD,
                    "last_action_at": heartbeat.now_text(), "last_action_ts": time.time(),
                    "next_delay_sec": BACKOFF[-1], "cause": cause, "cause_counts": counts,
                    "last_error": "", "history": history[-20:], "hold_episode": episode})
     record["ledger"] = (list(record.get("ledger") or []) + [{
         "at": heartbeat.now_text(), "cause": cause, "action": ACTION_HOLD, "ok": False,
-        "note": detail[:160], "alert": ("sent" if first_alert else "suppressed"),
+        "note": detail[:160], "alert": status,
         "evidence": verdict.get("evidence") or {}}])[-LEDGER_MAX:]
     heartbeat.write_watchdog(record)
     log.error(detail)
-    if first_alert:
-        try:
-            from . import alerts
-            alerts.notify_event(event, username="system", detail=detail[:200], success=False)
-        except Exception:  # noqa: BLE001 - 告警失败不能影响主流程
-            log.debug("watchdog._hold: 发告警失败", exc_info=True)
-    else:
+    if not first_alert:
         log.info("同一故障 episode 已告警过，本轮不再重复发 P1（%s）", key)
     return {"action": ACTION_HOLD, "state": state["state"], "age_sec": state["age_sec"],
-            "attempts": attempts + 1, "cause": cause, "note": detail, "alert": first_alert,
+            "attempts": attempts + 1, "cause": cause, "note": detail,
+            "alert": bool(first_alert and _counts_as_done(status)),
+            "alert_state": status,
             "evidence": verdict.get("evidence") or {}, "next_delay_sec": BACKOFF[-1]}
+
+
+def _notify_hold(event: str, detail: str) -> str:
+    """发一条 P1，返回处置结果字符串（``queued`` / ``filtered`` / ``silenced`` / ``dropped`` ...）。"""
+    try:
+        from . import alerts
+        result = alerts.notify_event(event, username="system", detail=detail[:200], success=False)
+    except Exception:  # noqa: BLE001 - 告警失败不能影响主流程
+        log.debug("watchdog._hold: 发告警失败", exc_info=True)
+        return "error"
+    # 兼容把 notify_event 换成假实现的调用方（返回 True/None 的老约定）
+    if result is True or result is None:
+        return "queued"
+    return str(result)
+
+
+def _counts_as_done(status: str) -> bool:
+    """这次算「已处理过」就不再重试；只有真没送达的才算没处理。
+
+    - ``queued``：进队了，后台线程负责发送与重试；
+    - ``merged``：同源 5 分钟内已发过一条，本条并入计数（已覆盖）；
+    - ``filtered`` / ``silenced``：作者配置有意拦下，不重试也不刷屏；
+    - ``dropped`` / ``error`` / 其它：**没送达**，保持未告警，下一轮重试。
+    """
+    return status in ("queued", "merged", "filtered", "silenced")
 
 
 # ------------------------------------------------------------------ 判定与记录
