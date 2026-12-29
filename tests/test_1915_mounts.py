@@ -32,6 +32,11 @@ db.init_db()
 
 from app import mounts  # noqa: E402
 
+# 先把 Flask/werkzeug 这一整条导入链走完，避免在 FIFO/FTP 操作之后再触发
+# email -> werkzeug 的迟到导入（py38 下曾在全量套件里表现为
+# "cannot import name 'compat32' from 'email._policybase'"）。
+from app.web import create_app  # noqa: E402
+
 PASS = 0
 FAIL = 0
 

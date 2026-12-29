@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "started_ts": 1798584670.232786,
+  "started_at": "2026-12-30 06:51:10",
+  "pid": 16816,
+  "app_version": "2.1.36",
+  "reason": "服务启动",
+  "reason_raw": "服务启动",
+  "last_exit": "首次启动",
+  "crash_streak": 0,
+  "clean_exit": false,
+  "run_count": 1
+}

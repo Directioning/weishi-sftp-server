@@ -33,11 +33,14 @@ class _TCPHandler(socketserver.BaseRequestHandler):
                                 f"来源地域限制：{reason}（SFTP {self.server.server_address[1]}）")
                     return
             if app.guard.is_banned(ip)[0]:
+                log.debug("握手前拒绝：IP 已封禁 ip=%s", ip)
                 return
             ok, reason = app.admission.acquire(ip)
             if not ok:
-                log.debug("准入拒绝 ip=%s reason=%s active=%s", ip, reason,
-                          app.admission.snapshot())
+                # 2.1.36：升级到 warning 并带快照。以前这类断开在日志里没有痕迹，
+                # 客户端只看到「transport shut down or saw EOF」，看起来像认证失败。
+                log.warning("握手前拒绝：未认证准入未通过 ip=%s reason=%s active=%s",
+                            ip, reason, app.admission.snapshot())
                 return
             admitted = True
             self.request.settimeout(20)

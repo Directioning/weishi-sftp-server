@@ -225,7 +225,7 @@ def main():
             self.guard = FakeGuard()
             self.sessions = []
 
-        def check_admission(self, username, gid, user, group):
+        def check_admission(self, username, gid, user, group, is_cancelled=None):
             return True, ""
 
         def add_session(self, session):

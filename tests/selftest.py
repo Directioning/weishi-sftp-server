@@ -26,6 +26,7 @@ sys.path.insert(0, str(BASE))
 import paramiko  # noqa: E402
 
 from app import database as db  # noqa: E402
+from app import limits  # noqa: E402
 from app.runtime import Runtime  # noqa: E402
 from app.security import (PERM_DELETE, PERM_FULL, PERM_READ, PERM_WRITE,  # noqa: E402
                           contains_traversal, hash_password)
@@ -359,9 +360,44 @@ def main() -> int:
             record("安全-并发", "单账号并发限制", "第二个连接被拒绝", "已拒绝", True)
         s1.close(); c1.close()
         time.sleep(0.8)
-        c3, s3 = connect(port, "u_limit", pwd)
+        # 2.1.36：这条用例只验证「释放后能重新连上」。若沿用缺省的
+        # admission_wait_seconds=5，被拒的那次连接会在服务端排队空等，而客户端已经走人；
+        # 紧随其后的新连接可能在握手前被断开，客户端只看到 EOF，看起来像并发没释放。
+        # 缺省排队行为由 test_201_throttle.py / test_2122_scan_action_race.py 覆盖。
+        db.set_settings({"admission_wait_seconds": "0"})
+        runtime.guard.clear_ips()
+        runtime.guard.clear_accounts()
+        c3 = s3 = None
+        last_exc = None
+        # 2.1.36：等旧会话真正释放再连，而不是反复用错误密码硬试（反复失败会触发 IP 封禁，
+        # 把后面的用例一起带红）。最多等 10 秒，只在计数归零后连一次。
+        for _ in range(20):
+            try:
+                if limits.counts("u_limit")["user"] <= 0:
+                    break
+            except Exception:
+                break
+            time.sleep(0.5)
+        try:
+            c3, s3 = connect(port, "u_limit", pwd)
+        except paramiko.AuthenticationException as exc:
+            last_exc = exc
+        if last_exc is not None:
+            try:
+                print("诊断：异常=%r 封禁=%s 账号锁定=%s 准入等待设置=%s 并发计数=%s"
+                      % (last_exc,
+                         runtime.guard.is_banned("127.0.0.1")[0],
+                         runtime.guard.account_locked("u_limit")[0],
+                         db.get_setting("admission_wait_seconds", ""),
+                         limits.counts("u_limit")))
+            except Exception:
+                print("诊断：异常=%r（明细收集失败）" % (last_exc,))
+            raise last_exc
         record("安全-并发", "释放后可重新连接", "认证成功", "成功", True)
-        s3.close(); c3.close()
+        if s3 is not None:
+            s3.close()
+        if c3 is not None:
+            c3.close()
     except Exception:
         record("安全-并发", "并发限制测试", "无异常", traceback.format_exc().splitlines()[-1], False)
 

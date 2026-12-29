@@ -102,13 +102,18 @@ def counts(username: str = "", group_id: int = 0) -> dict:
 
 def check_admission(username: str, group_id: int = 0, user_limit: int = 0,
                     group_limit: int = 0, global_limit: int = 0,
-                    wait_seconds: float = 0.0) -> tuple[bool, str]:
+                    wait_seconds: float = 0.0, is_cancelled=None) -> tuple[bool, str]:
     """三级并发判定：账号 → 账号组 → 全站，逐级给出具体原因。
 
     0 或负数一律视为「该级不限」，方便只开其中一两级。
 
     2.0.1：超额时不再立刻拒绝——`wait_seconds > 0` 时先排队等空位，等到了就放行，
     等不到再拒绝并说明等了多久。两种协议（SFTP / FTP）都走这里，所以行为一致。
+
+    2.1.36：排队期间每轮调 `is_cancelled()`（传了就调）判断客户端是否还活着。
+    以前客户端已经断开，服务端仍把整个等待时间排满（缺省 5 秒），这段时间线程白占；
+    更糟的是紧随其后的新连接会在握手前被断开，客户端只看到
+    「transport shut down or saw EOF」，被误读成并发计数丢了。
     """
     user_limit, group_limit, global_limit = int(user_limit or 0), int(group_limit or 0), \
         int(global_limit or 0)
@@ -138,6 +143,12 @@ def check_admission(username: str, group_id: int = 0, user_limit: int = 0,
         _adm_waiters_by_user[username] = int(_adm_waiters_by_user.get(username, 0)) + 1
     try:
         while time.monotonic() < deadline:
+            if is_cancelled is not None:
+                try:
+                    if is_cancelled():
+                        return False, "排队中客户端已断开，取消等待"
+                except Exception:  # noqa: BLE001 - 探测不能把准入带崩
+                    pass
             # 排队位置：同账号在排的人数 + 自己；预估等待按已等时间与队列长度估
             position = 1 + _waiters_for(username)
             time.sleep(min(0.05, max(0.01, position * 0.01)))

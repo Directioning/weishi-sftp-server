@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "app_version": "2.1.36",
+  "pid": 16816,
+  "beat_ts": 1798584670.7688594,
+  "beat_at": "2026-12-30 06:51:10",
+  "started_ts": 1798584670.232786,
+  "started_at": "2026-12-30 06:51:10",
+  "start_reason": "服务启动",
+  "crash_streak": 0,
+  "uptime_sec": 0,
+  "sftp_running": false,
+  "web_running": false,
+  "maintenance_runs": 0
+}

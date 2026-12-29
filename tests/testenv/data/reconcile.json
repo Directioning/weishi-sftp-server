@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "runs": [
+    {
+      "at": 1798584670.741213,
+      "at_text": "2026-12-30 06:51:10",
+      "trigger": "startup",
+      "missing": [],
+      "orphan": [],
+      "counts": {
+        "missing": 0,
+        "orphan": 0
+      },
+      "crash": {
+        "is_crash": true,
+        "reason": "服务启动",
+        "crash_streak": 0
+      },
+      "ok": true,
+      "headline": "账是平的（崩溃后首次对账，两类偏差都没有）",
+      "elapsed_ms": 6
+    }
+  ]
+}

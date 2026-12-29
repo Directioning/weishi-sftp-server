@@ -5,6 +5,8 @@ from __future__ import annotations
 import hmac
 import logging
 import os
+import select as _select
+import socket as _socket
 import threading
 import time
 from typing import Any
@@ -43,6 +45,30 @@ class SSHServer(paramiko.ServerInterface):
         sid = (self.session_ctx or {}).get("sid")
         if sid:
             self.app.touch_session(sid)
+
+    def client_gone(self) -> bool:
+        """2.1.36：判断客户端是不是真的还在。
+
+        `transport.is_active()` 在「客户端已经放弃、服务端还没读到 EOF」这段时间里
+        仍然返回 True，准入排队会一直排到超时，然后照样登录成功 —— 于是一条已经
+        走人的连接白占一个并发位（幽灵会话），要等空闲超时才被回收。
+        这里再加一层套接字层判断：可读且读出来是空（对端已关）就算走了。
+        """
+        t = self.transport
+        if t is None:
+            # 没有 transport 对象（离线构造 / 单测）无从判断，按「还活着」处理
+            return False
+        if not t.is_active():
+            return True
+        sock = getattr(t, "sock", None)
+        if sock is None:
+            return False
+        try:
+            if not _select.select([sock], [], [], 0)[0]:
+                return False
+            return sock.recv(1, _socket.MSG_PEEK) == b""
+        except Exception:
+            return True
 
     def add_bytes(self, sid: str, uploaded: int = 0, downloaded: int = 0) -> None:
         if sid:
@@ -117,10 +143,16 @@ class SSHServer(paramiko.ServerInterface):
             return paramiko.AUTH_FAILED
 
         # 1.9.12（审查意见 #31）：三级并发判定，账号 → 账号组 → 全站，跨 SFTP/FTP 合计
-        allowed, why = app.check_admission(username, int(group.get("id") or 0),
-                                          user, group)
+        allowed, why = app.check_admission(
+            username, int(group.get("id") or 0), user, group,
+            is_cancelled=self.client_gone)
         if not allowed:
             _audit("login_denied", {"username": username, "ip": ip}, "/", why, ok=False)
+            return paramiko.AUTH_FAILED
+        # 2.1.36：排队等到空位时客户端可能已经走了，登录前再确认一次，避免留下幽灵会话
+        if self.client_gone():
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "排队期间客户端已断开", ok=False)
             return paramiko.AUTH_FAILED
 
         self._start_user_session(user, group, "密码")
@@ -231,10 +263,16 @@ class SSHServer(paramiko.ServerInterface):
             self._fail(username, "账号组根目录不存在或不可访问")
             return paramiko.AUTH_FAILED
         # 1.9.12（审查意见 #31）：三级并发判定，账号 → 账号组 → 全站，跨 SFTP/FTP 合计
-        allowed, why = app.check_admission(username, int(group.get("id") or 0),
-                                          user, group)
+        allowed, why = app.check_admission(
+            username, int(group.get("id") or 0), user, group,
+            is_cancelled=self.client_gone)
         if not allowed:
             _audit("login_denied", {"username": username, "ip": ip}, "/", why, ok=False)
+            return paramiko.AUTH_FAILED
+        # 2.1.36：同上，排队期间客户端走了就别再挂起待登记会话
+        if self.client_gone():
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "排队期间客户端已断开", ok=False)
             return paramiko.AUTH_FAILED
         db.touch_public_key(int(matched["id"]))
         # 2.1.12（审查 P0-6）：这里可能只是「未签名查询」，先不登记会话、不写登录成功审计，
