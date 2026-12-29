@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -900,8 +901,8 @@ def _size(value) -> str:
     return "%d 字节" % value
 
 
-def report_only(data_dir: Path) -> int:
-    """按归档证据重算，只读已落盘的终态，不去现读可能已经变化的日志目录。"""
+def _load_evidence(data_dir: Path) -> dict:
+    """读归档证据并重算结论（不写文件）。report_only 与 archive_evidence 共用。"""
     state = json.loads((data_dir / "soak-state.json").read_text(encoding="utf-8"))
     samples = [json.loads(line) for line in
                (data_dir / "soak-samples.jsonl").read_text(encoding="utf-8").splitlines() if line]
@@ -920,11 +921,75 @@ def report_only(data_dir: Path) -> int:
                   "fail": samples[-1]["fail"] if samples else 0,
                   "workers": (state.get("workers") or [])}
     result = judge(meta, samples, quotas, scans, log_growth, load_stats, completion, log_info)
-    text = render_report(meta, result, samples, quotas, scans,
-                         state.get("load_errors") or [])
+    return {"meta": meta, "samples": samples, "quotas": quotas, "scans": scans,
+            "completion": completion, "log": log_info, "result": result,
+            "subject": state.get("subject") or "", "errors": state.get("load_errors") or []}
+
+
+def report_only(data_dir: Path) -> int:
+    """按归档证据重算，只读已落盘的终态，不去现读可能已经变化的日志目录。"""
+    data = _load_evidence(data_dir)
+    text = render_report(data["meta"], data["result"], data["samples"], data["quotas"],
+                         data["scans"], data["errors"])
     (data_dir / "SOAK-REPORT.md").write_text(text, encoding="utf-8")
     print(text)
-    return verdict_exit_code(result["verdict"])
+    return verdict_exit_code(data["result"]["verdict"])
+
+
+def archive_evidence(data_dir: Path, dest: Path) -> int:
+    """把一次长稳的证据整理成可递交的归档目录（2.1.30）。
+
+    为什么做：72 小时跑完以后，证据散在数据目录里、报告是现算的，
+    别人（或半年后的自己）拿到时无法判断「这份报告是不是从这份样本算出来的」。
+    归档做三件事：
+    1) 只归档**必需的三件**：`soak-state.json`、`soak-samples.jsonl`、重算出的 `SOAK-REPORT.md`；
+    2) `manifest.json` 记录版本、判定、退出码、实测对象、每个文件的大小与 SHA-256、生成时间；
+    3) 归档前用同一套 `judge()` 重算一次，结论与 manifest 一致，避免「报告与样本对不上」。
+    缺必需文件直接报错返回 2，不生成半份归档。
+    """
+    required = [data_dir / "soak-state.json", data_dir / "soak-samples.jsonl"]
+    missing = [p.name for p in required if not p.is_file()]
+    if missing:
+        print("缺必需证据，拒绝归档：%s" % "、".join(missing))
+        return 2
+    data = _load_evidence(data_dir)
+    dest.mkdir(parents=True, exist_ok=True)
+    report = dest / "SOAK-REPORT.md"
+    report.write_text(render_report(data["meta"], data["result"], data["samples"],
+                                    data["quotas"], data["scans"], data["errors"]),
+                      encoding="utf-8")
+    files = []
+    for src in required:
+        target = dest / src.name
+        target.write_bytes(src.read_bytes())
+        files.append(target)
+    files.append(report)
+    entries = []
+    for path in files:
+        raw = path.read_bytes()
+        entries.append({"name": path.name, "size": len(raw),
+                        "sha256": hashlib.sha256(raw).hexdigest()})
+    verdict = data["result"]["verdict"]
+    manifest = {
+        "version": data["meta"].get("version") or "",
+        "subject": data["subject"],
+        "verdict": verdict,
+        "exit_code": verdict_exit_code(verdict),
+        "reason": data["result"].get("reason") or "",
+        "planned_seconds": data["meta"].get("planned_seconds"),
+        "actual_seconds": (data["completion"] or {}).get("actual_seconds"),
+        "end_reason": (data["completion"] or {}).get("end_reason"),
+        "run_id": (data["completion"] or {}).get("run_id"),
+        "samples": len(data["samples"]),
+        "quota_points": len(data["quotas"]),
+        "created_at": now_text(),
+        "files": entries,
+    }
+    (dest / "manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("已归档到 %s：判定「%s」，样本 %d 点，对账点 %d 个"
+          % (dest, verdict, len(data["samples"]), len(data["quotas"])))
+    return manifest["exit_code"]
 
 
 def main(argv=None) -> int:
@@ -949,7 +1014,11 @@ def main(argv=None) -> int:
                         help="实测对象（打包 EXE 路径 / 版本 / SHA-256 或源码提交），写进报告与 state")
     parser.add_argument("--report", nargs="?", const="", default=None,
                         help="只按已有数据出报告（可带目录）")
+    parser.add_argument("--archive", default=None,
+                        help="把数据目录里的长稳证据归档到指定目录（写 manifest 与校验和）")
     args = parser.parse_args(argv)
+    if args.archive:
+        return archive_evidence(Path(args.data_dir), Path(args.archive))
     if args.report is not None:
         return report_only(Path(args.report or args.data_dir))
     return run(args)
