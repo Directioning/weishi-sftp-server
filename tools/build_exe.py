@@ -46,8 +46,16 @@ def _sha256(path: Path) -> str:
 
 
 def _local_python(version: str) -> Path | None:
-    """优先用仓库自带的便携解释器（tools/py312 / tools/py38），没有就返回 None。"""
-    tag = "py312" if version.startswith("3.12") else "py38"
+    """优先用仓库自带的便携解释器（tools/py312 / tools/py38），没有就返回 None。
+
+    2.1.31：未知版本号一律返回 None——以前任何非「3.12」的字符串都会被当成 3.8，
+    于是 `_local_python("3.99")` 也能「找到」一个 3.8 解释器，属于误报可用。
+    """
+    tag = {"3.12": "py312", "3.8": "py38"}.get(version)
+    if tag is None and version.startswith("3.12"):
+        tag = "py312"
+    if tag is None:
+        return None
     for rel in (Path("tools") / tag / "python.exe",
                 Path("tools") / tag / "Scripts" / "python.exe"):
         cand = ROOT / rel

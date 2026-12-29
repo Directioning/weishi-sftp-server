@@ -592,6 +592,7 @@ def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans
     这里把「必须跑满」与「缺证据绝不判通过」两条线单独列成检查项。
     """
     checks: list[dict] = []
+    WINDOW_RATIO = 0.9   # 首末窗口遥测「有值」比例门槛（与 threads/RSS 口径统一）
     planned = _num_between(meta, "planned_seconds") or 0.0
     sample_seconds = _num_between(meta, "sample_seconds") or 60.0
     quota_seconds = _num_between(meta, "quota_seconds") or 6 * 3600.0
@@ -681,23 +682,34 @@ def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans
                 "线程首末窗口有实测值",
                 "首窗 %.0f%% / 末窗 %.0f%% 有值" % (ratio_head * 100, ratio_tail * 100))
     # 2.1.29（Muse 复审探针）：以前只查末一行有计数，首末窗口全空也放行。
-    # 现在要求首窗 / 末窗都各自有 restarts、run_count，且负载 ok/fail 也首末可核验。
+    # 2.1.31（Muse 复审尾巴 #1）：原实现是首窗/末窗「任一值存在」即通过，
+    # 中间几千行全空也能过，与 threads/RSS 的 ≥90% 口径不一致；
+    # 统一改成窗口有值比例 ≥ WINDOW_RATIO 才认。
+    def _window_ratio(key: str, part: list) -> float:
+        if not part:
+            return 0.0
+        filled = sum(1 for s in part if _num_between(s, key) is not None)
+        return float(filled) / len(part)
+
     def _head_tail_ok(key: str) -> bool:
         if not samples:
             return False
-        a = any(_num_between(s, key) is not None for s in samples[:60])
-        b = any(_num_between(s, key) is not None for s in samples[-60:])
-        return a and b
+        return (_window_ratio(key, samples[:60]) >= WINDOW_RATIO
+                and _window_ratio(key, samples[-60:]) >= WINDOW_RATIO)
+
+    def _window_text(key: str) -> str:
+        if not samples:
+            return "无采样"
+        return "首窗 %.0f%% / 末窗 %.0f%% 有值" % (
+            _window_ratio(key, samples[:60]) * 100,
+            _window_ratio(key, samples[-60:]) * 100)
+
     add("counters_present", _head_tail_ok("restarts") and _head_tail_ok("run_count"),
         "重启/启动计数可核验",
-        "首末窗口 restarts %s / run_count %s"
-        % ("有值" if _head_tail_ok("restarts") else "缺值",
-           "有值" if _head_tail_ok("run_count") else "缺值"))
+        "restarts %s；run_count %s" % (_window_text("restarts"), _window_text("run_count")))
     add("load_windows_present", _head_tail_ok("ok") and _head_tail_ok("fail"),
         "负载成功/失败计数首末可核验",
-        "首末窗口 ok %s / fail %s"
-        % ("有值" if _head_tail_ok("ok") else "缺值",
-           "有值" if _head_tail_ok("fail") else "缺值"))
+        "ok %s；fail %s" % (_window_text("ok"), _window_text("fail")))
 
     # 计数只能单调不减
     regressed = False
@@ -902,23 +914,49 @@ def _size(value) -> str:
 
 
 def _load_evidence(data_dir: Path) -> dict:
-    """读归档证据并重算结论（不写文件）。report_only 与 archive_evidence 共用。"""
-    state = json.loads((data_dir / "soak-state.json").read_text(encoding="utf-8"))
-    samples = [json.loads(line) for line in
-               (data_dir / "soak-samples.jsonl").read_text(encoding="utf-8").splitlines() if line]
+    """读归档证据并重算结论（不写文件）。report_only 与 archive_evidence 共用。
+
+    2.1.31（Muse 复审尾巴 #2）：state 不是对象、样本某行不是对象、末行缺 ok/fail
+    这类坏证据，以前直接抛 JSONDecodeError / KeyError 给作者看。现在统一转成
+    ValueError（带人话），由调用方打印并返回 2。
+    """
+    try:
+        state = json.loads((data_dir / "soak-state.json").read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError("soak-state.json 不是合法 JSON（第 %d 行）：%s"
+                         % (exc.lineno, exc.msg)) from None
+    if not isinstance(state, dict):
+        raise ValueError("soak-state.json 顶层不是对象，无法当作长稳证据")
+    samples = []
+    for lineno, line in enumerate(
+            (data_dir / "soak-samples.jsonl").read_text(encoding="utf-8").splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise ValueError("soak-samples.jsonl 第 %d 行不是合法 JSON：%s"
+                             % (lineno, exc.msg)) from None
+        if not isinstance(item, dict):
+            raise ValueError("soak-samples.jsonl 第 %d 行不是对象" % lineno)
+        samples.append(item)
     meta = state.get("meta") or {}
     quotas = state.get("quotas") or []
     scans = state.get("scans") or {}
     completion = state.get("completion")
     log_info = state.get("log")
     if completion is None:   # 旧版 state 没有完成标志：不臆造，按「未完成」处理
+        last_min = _num_between(samples[-1], "elapsed_min") if samples else None
         completion = {"done": False, "run_id": state.get("run_id") or meta.get("run_id"),
                       "end_reason": "legacy", "planned_seconds": meta.get("planned_seconds") or 0,
-                      "actual_seconds": ((samples[-1].get("elapsed_min") or 0) * 60.0)
-                      if samples else 0.0}
+                      "actual_seconds": (last_min or 0.0) * 60.0}
     log_growth = int((log_info or {}).get("growth") or 0)
-    load_stats = {"ok": samples[-1]["ok"] if samples else 0,
-                  "fail": samples[-1]["fail"] if samples else 0,
+    # 末行缺 ok/fail 时以前会 KeyError；这里视为坏证据，给调用方一个人话原因。
+    last = samples[-1] if samples else {}
+    if samples and (_num_between(last, "ok") is None or _num_between(last, "fail") is None):
+        raise ValueError("soak-samples.jsonl 末行缺 ok/fail 负载计数，无法当作长稳证据")
+    load_stats = {"ok": _num_between(last, "ok") or 0,
+                  "fail": _num_between(last, "fail") or 0,
                   "workers": (state.get("workers") or [])}
     result = judge(meta, samples, quotas, scans, log_growth, load_stats, completion, log_info)
     return {"meta": meta, "samples": samples, "quotas": quotas, "scans": scans,
@@ -928,7 +966,14 @@ def _load_evidence(data_dir: Path) -> dict:
 
 def report_only(data_dir: Path) -> int:
     """按归档证据重算，只读已落盘的终态，不去现读可能已经变化的日志目录。"""
-    data = _load_evidence(data_dir)
+    try:
+        data = _load_evidence(data_dir)
+    except ValueError as exc:
+        print("证据不可用，无法出报告：%s" % exc)
+        return 2
+    except OSError as exc:
+        print("证据文件读不出来，无法出报告：%s" % exc)
+        return 2
     text = render_report(data["meta"], data["result"], data["samples"], data["quotas"],
                          data["scans"], data["errors"])
     (data_dir / "SOAK-REPORT.md").write_text(text, encoding="utf-8")
@@ -946,13 +991,26 @@ def archive_evidence(data_dir: Path, dest: Path) -> int:
     2) `manifest.json` 记录版本、判定、退出码、实测对象、每个文件的大小与 SHA-256、生成时间；
     3) 归档前用同一套 `judge()` 重算一次，结论与 manifest 一致，避免「报告与样本对不上」。
     缺必需文件直接报错返回 2，不生成半份归档。
+    2.1.31（Muse 复审尾巴 #2）：坏证据（state 坏 JSON、样本行缺键）不再抛异常，
+    一律打印人话并返回 2；目标目录非空时拒绝，避免旧文件混在归档里、不进 manifest。
     """
     required = [data_dir / "soak-state.json", data_dir / "soak-samples.jsonl"]
     missing = [p.name for p in required if not p.is_file()]
     if missing:
         print("缺必需证据，拒绝归档：%s" % "、".join(missing))
         return 2
-    data = _load_evidence(data_dir)
+    if dest.exists() and any(dest.iterdir() if dest.is_dir() else [dest]):
+        print("目标目录非空，拒绝归档：%s（请换空目录，免得旧文件混进来" % dest)
+        print("  且不在 manifest 里、接收方分不清哪份是本次证据）")
+        return 2
+    try:
+        data = _load_evidence(data_dir)
+    except ValueError as exc:
+        print("证据不可用，拒绝归档：%s" % exc)
+        return 2
+    except OSError as exc:
+        print("证据文件读不出来，拒绝归档：%s" % exc)
+        return 2
     dest.mkdir(parents=True, exist_ok=True)
     report = dest / "SOAK-REPORT.md"
     report.write_text(render_report(data["meta"], data["result"], data["samples"],
