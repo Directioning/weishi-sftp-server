@@ -471,12 +471,15 @@ def invalidate(root: str = "") -> None:
     with _lock:
         if root:
             _cache.pop(str(root), None)
-        else:
-            _cache.clear()
-        if root:
             _last_error.pop(str(root), None)
             # 2.1.20：缓存丢了，下一次会重扫把盘上一切算进来，unbanked 也就该清零
             _unbanked[str(root)] = 0
+        else:
+            # 2.1.25：清全部时要连 _unbanked 一起清。以前只清 _cache，之后 footprint 的
+            # 扫描结果已经把盘上字节算进去了，却还把「已落盘但未入账」的字节再加一遍，
+            # 会算重一遍（方向是多算、可能误拒，不会写爆，但口径统一后不应留这个例外）。
+            _cache.clear()
+            _unbanked.clear()
 
 
 def describe(root: str = "") -> dict:
@@ -498,6 +501,8 @@ def reset_for_tests() -> None:
         _cache.clear()
         _scanning.clear()
         _last_error.clear()
+        # 2.1.25：_unbanked 也要清，否则上一个用例留下的「未入账字节」串到下一个用例
+        _unbanked.clear()
     with _reserve_lock:
         _reservations.clear()
     reset_stats()

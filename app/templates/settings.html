@@ -504,6 +504,13 @@
             <div class="hint">版本目录按账号组隔离存放在 versions/g{组ID}/，两个组同名文件互不影响。</div>
           </div>
           <div class="field">
+            <label for="snapshot_max_mb">单文件版本快照上限（MB）</label>
+            <input id="snapshot_max_mb" name="snapshot_max_mb" type="number" min="0" max="102400" value="{{ s.snapshot_max_mb }}">
+            <div class="hint">超过该体积的文件被覆盖时跳过版本快照（不整份复制），只留一条
+              <code>version_skip_large</code> 审计；填 <b>0</b> 表示不限。大文件经常被覆盖时把它调小，
+              能明显省磁盘。</div>
+          </div>
+          <div class="field">
             <label class="check" style="font-weight:600">
               <input type="checkbox" name="version_strict" value="1" {{ 'checked' if s.version_strict == '1' }}> 严格模式：旧版本备份失败时拒绝覆盖
             </label>

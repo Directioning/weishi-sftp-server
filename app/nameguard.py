@@ -25,8 +25,9 @@ import re
 # Windows 保留设备名（不区分大小写，带扩展名同样保留，例如 CON.txt 也是设备）
 RESERVED = {
     "CON", "PRN", "AUX", "NUL",
-    "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-    "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    # 2.1.25：COM0 / LPT0 也是现行保留名（Muse 复审补充），漏掉会被当成普通文件名
+    "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+    "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     "CONIN$", "CONOUT$",
 }
 

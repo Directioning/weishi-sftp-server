@@ -298,6 +298,11 @@ ITEMS = [
     dict(key="version_strict", group="回收站、版本备份与上传扫描", label="版本备份失败即拒绝上传",
          hint="严格模式下备份失败就不允许覆盖，保证「一定能回滚」；磁盘紧张时可能挡住正常上传。",
          recommend="不勾选（磁盘充足时可勾选）", effect="live"),
+    dict(key="snapshot_max_mb", group="回收站、版本备份与上传扫描", label="单文件版本快照上限（MB）",
+         hint="超过该体积的文件覆盖时跳过版本快照（不复制整份），并留一条 version_skip_large 审计，"
+              "避免 10 GB 级文件每次上传都整份复制。填 0 表示不限；勾了「备份失败即拒绝上传」时，"
+              "超限会直接拒绝覆盖。",
+         recommend="2048", effect="live"),
     dict(key="upload_scan", group="回收站、版本备份与上传扫描", label="启用上传扫描",
          hint="上传完成后检查文件头，识别可执行文件伪装成文档的情况。",
          recommend="勾选", effect="live"),

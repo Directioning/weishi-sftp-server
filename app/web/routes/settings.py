@@ -166,6 +166,9 @@ def build(app, ctx):
             version_backup = "1" if request.form.get("version_backup") else "0"
             version_keep = _form_int("version_keep", 10)
             version_strict = "1" if request.form.get("version_strict") else "0"
+            # 2.1.25：单文件版本快照上限（MB，0 = 不限）。2.1.20 起执行处就读这个键，
+            # 但一直没给设置页与默认值，等于「注释说能改、实际改不了」，这里补齐。
+            snapshot_max_mb = _form_int("snapshot_max_mb", 2048)
             # 1.9.6：磁盘保护阈值与每日自动备份
             min_free_mb = _form_int("min_free_mb", 2048)
             auto_backup_enabled = "1" if request.form.get("auto_backup_enabled") else "0"
@@ -225,6 +228,7 @@ def build(app, ctx):
                 ("空置判定天数", idle_days, 7, 3650),
                 ("全局文件保留天数", retention_default_days, 0, 3650),
                 ("版本保留份数", version_keep, 1, 100),
+                ("单文件版本快照上限", snapshot_max_mb, 0, 102400),
                 ("磁盘保护阈值", min_free_mb, 0, 1048576),
                 ("自动备份小时", auto_backup_hour, 0, 23),
                 ("自动备份保留份数", auto_backup_keep, 1, 365),
@@ -366,6 +370,7 @@ def build(app, ctx):
                 "lifecycle_auto_disable_idle": lifecycle_auto_disable_idle,
                 "retention_default_days": str(retention_default_days),
                 "version_backup": version_backup, "version_keep": str(version_keep),
+            "snapshot_max_mb": str(snapshot_max_mb),
                 "version_strict": version_strict,
                 "min_free_mb": str(min_free_mb),
                 "auto_backup_enabled": auto_backup_enabled,

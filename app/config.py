@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "唯识科技SFTP"
-APP_VERSION = "2.1.24"
+APP_VERSION = "2.1.25"
 
 
 def _base_dir() -> Path:
@@ -186,6 +186,9 @@ DEFAULT_SETTINGS = {
     # 2.1.0：备份自动验真与时效（每次备份后真跑一次恢复演练；最新备份超过阈值小时数告警）
     "backup_verify_enabled": "1",
     "backup_verify_stale_hours": "36",
+    # 2.1.25：单文件版本快照上限（MB，0 = 不限）。2.1.20 执行处已读这个键，
+    # 默认值这版才补上，与执行处 get_int_setting 的兜底值保持一致。
+    "snapshot_max_mb": "2048",
     # 2.1.21：异地留档提醒（周期天数，0=不提醒；最后登记日期由台账写入）
     "backup_offsite_days": "7",
     "backup_offsite_last": "",
