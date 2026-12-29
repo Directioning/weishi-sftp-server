@@ -36,6 +36,12 @@ WARN = "warn"
 BAD = "bad"
 LEVEL_TEXT = {OK: "占用正常", WARN: "偏大，已自动收紧", BAD: "超阈值，已归档/清理"}
 
+# 2.1.34：打满预测用的采样（每 1 小时最多记一次，只在体积变化时记），
+# 只存「时间戳 + 当时文件日志字节数」，不存内容。
+SAMPLE_INTERVAL = 3600
+SAMPLE_MIN_SPAN = 6 * 3600
+SAMPLE_KEEP = 400
+
 
 def archive_dir() -> Path:
     name = db.get_setting("log_archive_dir", "archive") or "archive"
@@ -101,6 +107,8 @@ def usage() -> dict[str, Any]:
     total = size + arch + a_bytes
     if level == OK and total > (limit_file + limit_audit) * 0.8:
         level = WARN
+    note_sample(size)
+    fc = forecast(limit_bytes=limit_file, current_bytes=size)
     advice = []
     if over_file:
         advice.append("文件日志超过 %s 上限，下次维护会轮转进 archive\\" % _mb(limit_file))
@@ -109,6 +117,8 @@ def usage() -> dict[str, Any]:
     if len(volumes) > keep_volumes():
         advice.append("归档卷 %d 个，超过保留 %d 个，下次维护校验后淘汰最旧的"
                       % (len(volumes), keep_volumes()))
+    if fc.get("days_left") is not None and fc["days_left"] <= 7 and not over_file:
+        advice.append("按当前速度约 %.1f 天打满，别等到报警才动手" % fc["days_left"])
     if not advice:
         advice.append("占用正常，不用管")
     return {"files": [{"name": p.name, "size": p.stat().st_size, "size_text": _mb(p.stat().st_size)}
@@ -120,7 +130,115 @@ def usage() -> dict[str, Any]:
             "limit_audit_text": _mb(limit_audit),
             "total_text": _mb(total), "level": level, "level_text": LEVEL_TEXT[level],
             "over_file": over_file, "over_audit": over_audit,
+            "forecast": fc, "forecast_text": fc.get("text", ""),
             "advice": advice, "advice_text": "；".join(advice)}
+
+
+# ---------------------------------------------------------------- 打满预测（2.1.34）
+def sample_path() -> Path:
+    return Path(DATA_DIR) / "log_growth.jsonl"
+
+
+def _read_samples() -> list[dict[str, Any]]:
+    path = sample_path()
+    if not path.exists():
+        return []
+    rows: list[dict[str, Any]] = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except ValueError:
+                log.debug("跳过格式错误的增长采样行", exc_info=True)
+                continue
+            if not isinstance(item, dict):
+                continue
+            try:
+                stamp = float(item.get("t"))
+                size = float(item.get("bytes"))
+            except (TypeError, ValueError):
+                log.debug("跳过字段类型不对的增长采样行", exc_info=True)
+                continue
+            rows.append({"t": stamp, "bytes": size})
+    except OSError:
+        log.debug("读日志增长采样失败", exc_info=True)
+        return []
+    return rows
+
+
+def note_sample(current_bytes: int, now: float | None = None) -> bool:
+    """记一条增长采样：距上一条不足 1 小时、或体积没变，就不记。返回是否写入。"""
+    stamp = time.time() if now is None else float(now)
+    rows = _read_samples()
+    if rows:
+        last = rows[-1]
+        if stamp - last["t"] < SAMPLE_INTERVAL:
+            return False
+        if abs(current_bytes - last["bytes"]) < 1024:
+            return False
+    rows.append({"t": round(stamp, 1), "bytes": int(current_bytes)})
+    rows = rows[-SAMPLE_KEEP:]
+    tmp = sample_path().with_suffix(".tmp")
+    try:
+        with open(str(tmp), "w", encoding="utf-8") as fh:
+            for row in rows:
+                fh.write(json.dumps({"t": row["t"], "bytes": row["bytes"]}) + "\n")
+        os.replace(str(tmp), str(sample_path()))
+    except OSError:
+        log.debug("写日志增长采样失败", exc_info=True)
+        return False
+    return True
+
+
+def forecast(limit_bytes: int = 0, current_bytes: int | None = None,
+             samples: list[dict[str, Any]] | None = None,
+             now: float | None = None) -> dict[str, Any]:
+    """按采样算「几天打满」。样本不足就明说不足，不外推、不填 0。"""
+    limit = int(limit_bytes or max_file_bytes())
+    rows = _read_samples() if samples is None else list(samples)
+    cur = int(current_bytes if current_bytes is not None else
+              sum(p.stat().st_size for p in _log_files() if p.exists()))
+    stamp = time.time() if now is None else float(now)
+    base = {"limit_bytes": limit, "limit_text": _mb(limit), "bytes": cur, "bytes_text": _mb(cur),
+            "samples": len(rows), "per_day": None, "per_day_text": "", "days_left": None}
+    if cur and limit and cur > limit:
+        base["text"] = "当前日志占 %s，已超 %s 上限，下次维护会轮转" % (_mb(cur), _mb(limit))
+        base["state"] = "over"
+        return base
+    if len(rows) < 2:
+        base["text"] = "当前日志占 %s / 增长样本还不足（至少需要 6 小时），暂不预测几天打满" % _mb(cur)
+        base["state"] = "no_sample"
+        return base
+    first, last = rows[0], rows[-1]
+    span = float(last["t"]) - float(first["t"])
+    if span < SAMPLE_MIN_SPAN:
+        base["text"] = ("当前日志占 %s / 增长样本仅 %.1f 小时，不足 6 小时，暂不预测几天打满"
+                        % (_mb(cur), span / 3600.0))
+        base["state"] = "short_span"
+        return base
+    grown = float(last["bytes"]) - float(first["bytes"])
+    per_day = grown / (span / 86400.0)
+    base["per_day"] = round(per_day, 1)
+    base["per_day_text"] = _mb(abs(per_day)) + "/天"
+    if per_day <= 0:
+        base["text"] = "当前日志占 %s / 最近 %d 天没有明显增长，暂无打满日期" % (
+            _mb(cur), max(1, int(round(span / 86400.0))))
+        base["state"] = "flat"
+        return base
+    left = max(0.0, (float(limit) - float(cur)) / per_day)
+    base["days_left"] = round(left, 1)
+    if left > 365:
+        base["text"] = "当前日志占 %s / 按 %s 增长，一年内打不满" % (_mb(cur), base["per_day_text"])
+        base["state"] = "far"
+        return base
+    base["text"] = "当前日志占 %s / 按 %s 增长，预计 %.1f 天打满" % (
+        _mb(cur), base["per_day_text"], left)
+    base["state"] = "ok" if left > 7 else "soon"
+    return base
+
 
 
 # ---------------------------------------------------------------- 轮转与淘汰

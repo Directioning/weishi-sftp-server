@@ -981,6 +981,13 @@ def _load_evidence(data_dir: Path) -> dict:
         completion = {"done": False, "run_id": state.get("run_id") or meta.get("run_id"),
                       "end_reason": "legacy", "planned_seconds": meta.get("planned_seconds") or 0,
                       "actual_seconds": (last_min or 0.0) * 60.0}
+    # 2.1.34（Muse 复审 2.1.32 尾巴）：completion.done 是完成标志，
+    # 以前直接 bool() 取真值——写成字符串 "false" 会被当成「已跑满」判通过。
+    # 这里要求真正的布尔值，不是布尔就按坏证据处理（返回 2，不冒充通过）。
+    done = completion.get("done")
+    if not isinstance(done, bool):
+        raise ValueError("soak-state.json 的 completion.done 应为 true / false，实际是 %s：%r"
+                         % (type(done).__name__, done))
     try:
         log_growth = int((log_info or {}).get("growth") or 0)
     except (TypeError, ValueError):
