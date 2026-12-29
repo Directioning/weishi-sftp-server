@@ -826,6 +826,66 @@
   </div>
 </form>
 
+{# 2.1.35：安全相关项逐项列出「当前生效值 / 来源（默认 or 已改）/ 影响什么」，
+   防止「以为开了、其实还是默认值」的错觉。 #}
+<section class="card" id="settings-audit" style="margin-top:18px">
+  <div class="card-head">
+    <h2>这些安全开关现在到底是怎么设的</h2>
+    <span class="badge badge-read">2.1.35 · {{ audit_sum.text }}</span>
+  </div>
+  <div class="card-body">
+    <div class="hint">
+      下面这些配置直接决定「门有没有关」。每一行给三件事：<b>现在真正在用的值</b>、
+      <b>来源</b>（<span class="badge badge-read">默认</span> 表示没人改过，用的是出厂值；
+      <span class="badge badge-warn">已改</span> 表示数据库里存的是非默认值）、
+      <b>影响什么</b>。值以本页为准，与「配置项说明与推荐值」里的推荐值不一样就说明被人改过。
+      密钥类字段只报「有没有配、多少字符」，不在页面上显示明文。
+    </div>
+    <div class="table-scroll">
+      <table class="table" data-table-tools="settings-audit">
+        <thead>
+          <tr><th style="width:170px" scope="col">配置项</th><th style="width:190px" scope="col">当前生效值</th>
+              <th style="width:130px" scope="col">来源</th><th scope="col">影响什么 / 怎么生效</th></tr>
+        </thead>
+        <tbody>
+        {% for group_name, items in audit_groups %}
+          <tr class="ref-group-row"><td colspan="4" style="background:#f7f8fc;font-weight:600;font-size:12.5px">{{ group_name }}</td></tr>
+          {% for row in items %}
+          <tr>
+            <td>
+              <div>{{ row.label }}</div>
+              <div style="font-size:11.5px;color:#667085">{{ row.key }}</div>
+            </td>
+            <td class="mono">{{ row.current_text }}</td>
+            <td>
+              {% if row.changed %}
+              <span class="badge badge-warn">{{ row.source_text }}</span>
+              <div style="font-size:11.5px;color:#667085">默认 {{ row.default_text }}</div>
+              {% else %}
+              <span class="badge badge-read">{{ row.source_text }}</span>
+              {% endif %}
+            </td>
+            <td>
+              {{ row.hint }}
+              <div style="margin-top:4px">
+                {% if row.effect == 'live' %}
+                <span class="effect-badge effect-live">{{ fx(row.effect) }}</span>
+                {% elif row.effect == 'conn' %}
+                <span class="effect-badge effect-conn">{{ fx(row.effect) }}</span>
+                {% else %}
+                <span class="effect-badge effect-restart">{{ fx(row.effect) }}</span>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
 {# 1.9.17（审查意见 #55 / #56）：配置项的中文解释、推荐值与生效方式集中列在一处。
    保存设置后还会弹一条摘要，说明这次改动哪些立即生效、哪些要重启哪个服务。 #}
 <section class="card" id="settings-reference" style="margin-top:18px">

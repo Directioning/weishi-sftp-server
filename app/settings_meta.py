@@ -15,6 +15,8 @@
 - ``conn``：新连接生效，已建立的会话保持原值。
 """
 
+from .config import DEFAULT_SETTINGS
+
 EFFECT_LABELS = {
     "live": "保存即生效",
     "sftp": "需重启 SFTP 服务",
@@ -22,6 +24,19 @@ EFFECT_LABELS = {
     "web": "需重启管理台",
     "conn": "新连接生效",
 }
+
+# 2.1.35：这几组的项直接决定「门开没开」，设置页要额外把
+# 「当前生效值 / 来源（默认 or 已改）/ 影响什么」摊开给运维看。
+AUDIT_GROUPS = (
+    "防暴力破解与连接限制",
+    "来源地域与连接记录",
+    "连接与容量",
+    "配额与并发",
+    "管理与密钥",
+    "安全告警",
+)
+
+SECRET_WORDS = ("password", "secret", "token")
 
 EFFECT_ORDER = ["live", "conn", "sftp", "ftp", "web"]
 
@@ -498,3 +513,67 @@ def restart_targets(old, new):
         if bucket["effect"] in {"sftp", "ftp", "web"} and bucket["effect"] not in order:
             order.append(bucket["effect"])
     return order
+
+
+# ---------------------------------------------------------------- 生效值可核验（2.1.35）
+def _display(key, value):
+    """把值翻成页面上能看的短句；密钥类只说「配没配、几个字符」。"""
+    text = "" if value is None else str(value)
+    if text == "":
+        return "（空）"
+    if any(word in key for word in SECRET_WORDS):
+        return "已配置（不显示明文，共 %d 字符）" % len(text)
+    return text
+
+
+def audit_rows(values, stored=None):
+    """安全相关项的「当前生效值 / 来源 / 影响什么」。
+
+    :param values: ``db.get_settings()`` 的返回值（默认值已合并，等于运行时真用的值）
+    :param stored: ``db.get_setting_rows()`` 的返回值（库里真正存过的键值），
+                   用来判断这项是「出厂默认」还是「被人改过」。拿不到就传 None，
+                   此时一律标「默认」，不猜。
+    """
+    stored = stored or {}
+    rows = []
+    for item in ITEMS:
+        if item["group"] not in AUDIT_GROUPS:
+            continue
+        key = item["key"]
+        default = "" if key not in DEFAULT_SETTINGS else str(DEFAULT_SETTINGS[key])
+        current = values.get(key, default)
+        changed = key in stored and str(stored.get(key)) != default
+        rows.append({
+            "key": key,
+            "label": item["label"],
+            "group": item["group"],
+            "current_text": _display(key, current),
+            "default_text": _display(key, default),
+            "changed": changed,
+            "source": "changed" if changed else "default",
+            "source_text": "已改（非默认）" if changed else "默认",
+            "effect": item["effect"],
+            "effect_text": effect_label(item["effect"]),
+            "hint": item["hint"],
+        })
+    return rows
+
+
+def audit_groups(rows):
+    """按 AUDIT_GROUPS 的顺序把行分好组，供模板直接遍历。"""
+    out = []
+    for name in AUDIT_GROUPS:
+        bucket = [row for row in rows if row["group"] == name]
+        if bucket:
+            out.append((name, bucket))
+    return out
+
+
+def audit_summary(rows):
+    """一句话汇总：一共几项、其中几项被改过、几项还是默认。"""
+    total = len(rows)
+    changed = sum(1 for row in rows if row["changed"])
+    return {"total": total, "changed": changed, "default": total - changed,
+            "text": "共 %d 项安全相关配置：%d 项被改过、%d 项仍为默认。" % (
+                total, changed, total - changed)}
+

@@ -428,6 +428,19 @@ def get_settings() -> dict[str, str]:
     return values
 
 
+def get_setting_rows() -> dict[str, str]:
+    """2.1.35：只返回库里真正存过的键值（不含默认值合并）。
+
+    ``get_settings()`` 把默认值一起合并回来，看不出「这项是默认还是被改过」；
+    设置页要标「来源：默认 / 已改」，所以另给一个只读库内记录的入口。
+    """
+    rows = {}
+    with connect() as con:
+        for row in con.execute("SELECT key, value FROM settings"):
+            rows[row["key"]] = row["value"]
+    return rows
+
+
 def set_settings(values: dict[str, str]) -> None:
     with connect() as con:
         for key, value in values.items():

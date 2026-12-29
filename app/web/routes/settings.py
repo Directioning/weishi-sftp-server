@@ -464,6 +464,10 @@ def build(app, ctx):
                 flash("设置已保存；SFTP 端口/绑定地址的变更需重启 SFTP 服务后生效。", "success")
             return redirect(url_for("settings"))
         values = db.get_settings()
+        # 2.1.35：安全相关项的当前生效值与来源（默认 / 已改）摊开给运维核对
+        audit_rows = settings_meta.audit_rows(values, db.get_setting_rows())
+        audit_block = settings_meta.audit_groups(audit_rows)
+        audit_sum = settings_meta.audit_summary(audit_rows)
         check_ip = (request.args.get("check_ip") or "").strip()[:64]
         geo_check = None
         if check_ip:
@@ -476,6 +480,7 @@ def build(app, ctx):
             }
         return render_template("settings.html", s=values, status=sftp_app.status(),
                                ftp=ftp_app.status(), active="settings",
+                               audit_groups=audit_block, audit_sum=audit_sum,
                                geo_info=geo.get_filter().describe(),
                                geo_allow_text=geo.read_extra_text(),
                                geo_check=geo_check,
