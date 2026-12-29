@@ -100,8 +100,14 @@ def due(now: datetime | None = None) -> tuple[bool, str]:
             last_day = datetime.strptime(last, "%Y-%m-%d")
         except ValueError:
             last_day = None
-        if last_day and (now - last_day).days < days():
-            return False, "距上次演练未满 %d 天" % days()
+        if last_day:
+            # 2.1.27（Muse 复审）：上次没通过时把间隔缩到 1 天，
+            # 免得坏备份修好后还要等满一个周期才有机会复验（P1 白挂一周）。
+            last_ok = (db.get_setting(OK_KEY, "1") or "1") == "1"
+            interval = days() if last_ok else 1
+            if (now - last_day).days < interval:
+                return False, ("上次演练未通过，%d 天后再复验" % interval if not last_ok
+                               else "距上次演练未满 %d 天" % interval)
     if not autobackup.list_backups():
         return False, "备份目录里还没有备份"
     return True, ""
@@ -193,16 +199,24 @@ def run(force: bool = False, now: datetime | None = None) -> dict[str, Any]:
         first = failed[0]
         db.audit("backup_drill_fail", username=ACTOR, detail=
                  ("%s：%s" % (first["name"], first.get("detail", "")))[:380], success=False)
-    _notify(ok, headline)
+    _notify(ok, headline, tested=len(tested))
     log.info("还原演练：%s", headline)
     return result
 
 
-def _notify(ok: bool, headline: str) -> dict[str, Any]:
+def _notify(ok: bool, headline: str, tested: int = 0) -> dict[str, Any]:
+    """对外告警。tested 为本次真正测过的份数。
+
+    2.1.27（Muse 复审）：一份都没测（全被体积上限跳过 / 备份为空）既不算通过也不算
+    失败，此时**不能** resolve 之前的失败告警——那会把从没验证过的情况写成「已恢复」。
+    超期判定照旧走，由 overdue 那条 P2 接住。
+    """
     from . import alerts
     out: dict[str, Any] = {}
     try:
-        if ok:
+        if tested <= 0:
+            out["fail"] = "untested"
+        elif ok:
             alerts.resolve_event("backup_drill_fail", username=ACTOR, detail="还原演练")
             out["fail"] = "resolved"
         else:

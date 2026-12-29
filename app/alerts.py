@@ -441,22 +441,28 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
         interval = max(30, db.get_int_setting("alert_min_interval", 300))
     except Exception:  # noqa: BLE001
         interval = 300
+    # 2.1.27（Muse 复审）：merged 只在「同源确有一条已经入队」时才成立。
+    # 2.1.24 的写法是入队之前就置 _last_sent 与 _active，队列满 dropped 后不回滚，
+    # 于是下一轮重试同一条 P1 会命中同源合并返回 merged，被 _counts_as_done 当成
+    # 已处理——从未入队的告警就此静默丢失。现在这两个记号只在入队成功后落。
     with _rate_lock:
         last = _last_sent.get(key, 0.0)
-        if now - last < interval:
-            # 同源重复告警合并计数，不再堆进队列
-            _bump("merged")
-            with _stat_lock:
-                item = _active.get(key)
-                if item:
-                    item["count"] = int(item.get("count") or 1) + 1
-                    item["last_ts"] = now
-            return "merged"
-        _last_sent[key] = now
+        item = _active.get(key)
+        can_merge = bool(item) and bool(item.get("queued")) and (now - last) < interval
+    if can_merge:
+        # 同源重复告警合并计数，不再堆进队列
+        _bump("merged")
+        with _stat_lock:
+            item = _active.get(key)
+            if item:
+                item["count"] = int(item.get("count") or 1) + 1
+                item["last_ts"] = now
+        return "merged"
     with _stat_lock:
         _active[key] = {
             "key": key, "event": event, "level": level, "username": username, "ip": ip,
             "detail": (detail or "")[:200], "count": 1, "first_ts": now, "last_ts": now,
+            "queued": False,
         }
     _ensure_thread()
     try:
@@ -464,6 +470,10 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
                            "success": success, "level": level, "key": key, "count": 1,
                            "ts": now})
     except queue.Full:
+        # 没入队就不算发过：把这次建的台账条目撤掉（若并发线程已入队成功则保留）
+        with _stat_lock:
+            if not (_active.get(key) or {}).get("queued"):
+                _active.pop(key, None)
         _bump("dropped")
         with _stat_lock:
             dropped = _stats["dropped"]
@@ -471,6 +481,12 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
             log.error("告警队列已满(%s)，本次告警被丢弃，累计 %s 条",
                       ALERT_QUEUE_MAX, dropped)
         return "dropped"
+    with _stat_lock:
+        item = _active.get(key)
+        if item:
+            item["queued"] = True
+    with _rate_lock:
+        _last_sent[key] = now
     return "queued"
 
 

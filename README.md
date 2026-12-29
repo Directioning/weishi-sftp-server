@@ -7,7 +7,7 @@
   <img alt="Python" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
   <img alt="Version" src="https://img.shields.io/badge/version-2.1.27-2ea44f">
   <a href="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Directioning/weishi-sftp-server/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Tests" src="https://img.shields.io/badge/tests-4%2C133%20passed-2ea44f">
+  <img alt="Tests" src="https://img.shields.io/badge/tests-4%2C151%20passed-2ea44f">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue">
   <img alt="SFTP" src="https://img.shields.io/badge/SFTP-2222-4B5563">
   <img alt="FTPS" src="https://img.shields.io/badge/FTPS-21-4B5563">
@@ -18,7 +18,7 @@
   <a href="#快速开始"><img alt="Quickstart" src="https://img.shields.io/badge/%E6%BA%90%E7%A0%81%E8%BF%90%E8%A1%8C-Python%203.12-3776AB?style=for-the-badge"></a>
 </p>
 
-📘 [使用说明书（142 页 PDF）](docs/唯识科技SFTP-使用说明书-2.1.27.pdf) · 📋 [变更日志](CHANGELOG.md) · 🧩 [客户端兼容矩阵](docs/COMPATIBILITY.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
+📘 [使用说明书（143 页 PDF）](docs/唯识科技SFTP-使用说明书-2.1.27.pdf) · 📋 [变更日志](CHANGELOG.md) · 🧩 [客户端兼容矩阵](docs/COMPATIBILITY.md) · 🔒 [安全策略](SECURITY.md) · 🛠 [构建与打包](#构建安装包)
 
 > 不是「装完就黑盒」的网盘，而是一台你自己完全掌控的 Windows 文件服务器：账号、目录、权限、审计全部落在本地 SQLite，不依赖任何云服务。
 

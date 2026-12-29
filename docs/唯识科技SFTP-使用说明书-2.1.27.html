@@ -1761,8 +1761,8 @@ sc config WeishiFTP start= auto   设为开机自启</pre>
 <h2>11.4 版本与文件校验</h2>
 <table>
   <tr><th style="width:38%">文件</th><th>大小 / SHA256</th></tr>
-  <tr><td>WeishiFTP.exe（2.1.27）</td><td>19,877,171 字节<br><span class="mono">436CF8EA7E925027A68A5BB37BF081811F67612B7E6D578685F63A66AB635F03</span></td></tr>
-  <tr><td>WeishiFTP-Setup-2.1.27.exe</td><td>58,001,894 字节<br><span class="mono">EC10CDB45C9852085B24E1B2D5A797D657516774820D27778B60B0B342F08D5E</span></td></tr>
+  <tr><td>WeishiFTP.exe（2.1.27）</td><td>19,877,678 字节<br><span class="mono">593C81A41C083F5E662F3A42103B8F0C3C8314175838420D7F0681F7F2911FE7</span></td></tr>
+  <tr><td>WeishiFTP-Setup-2.1.27.exe</td><td>58,001,849 字节<br><span class="mono">2EA412AB45D6AA9D8678B364E1CF4ECC64591AFE20A7A3223CA1CFC51F3F5BCA</span></td></tr>
   <tr><td>WeishiFTP.exe（2.1.26，历史）</td><td>19,874,222 字节<br><span class="mono">F714571C3EE852803958CA0F32C5EED1C2DB2AD8509D5B3CD8EBC9E1E427089C</span></td></tr>
   <tr><td>WeishiFTP-Setup-2.1.26.exe（历史）</td><td>58,000,134 字节<br><span class="mono">C933C858212F312D1B3D7AAB3CD14C86C958E17235066EB6F5F5BC327EA80B85</span></td></tr>
   <tr><td>WeishiFTP.exe（2.1.25，历史）</td><td>19,865,501 字节<br><span class="mono">3D2ED1FAEBF31EC425A441907F48CC82AFAD59C86EDB71529E3A0A16AEB88AF0</span></td></tr>
@@ -3425,6 +3425,14 @@ FTP 与 SFTP 同时写同一个账号更是各算各的账。2.0.8 把「判定�
 <p>口径写在 <code>docs/SOAK-2.1.27.md</code>，明确三件事：本机回环不含公网丢包与延迟；
 客户 Win7 老机不跑这份数据，这份是<b>同档位对比基线</b>；磁盘满、断电、杀进程不在本验证范围
 （那是看门狗与备份还原的科目）。</p>
+<p><b>本版顺带修的三处（复审意见，发版前合并进来）：</b></p>
+<ul>
+  <li><b>告警队列满时的「假合并」</b>：以前一条 P1 因队列满被丢弃后，下一轮重试可能被当成「同源已发过」
+      而算作已处理——从没送出去就静默丢了。现在只有<b>真的进了队列</b>才算发过，队列满就干净地记为丢弃、下轮重试。</li>
+  <li><b>演练一份都没测时不写「已恢复」</b>：备份包全被体积上限跳过时，不再把之前的失败告警标成已恢复，
+      跳过就是跳过，交给超期提示接住。</li>
+  <li><b>演练失败后隔一天就复验</b>：以前失败也要等满一个周期，坏备份修好后 P1 最长白挂一周；现在未通过时隔一天再跑，通过后恢复原周期。</li>
+</ul>
 
 <h2>11.40 备份每周自己恢复一遍，连最旧那份也测（2.1.26 新增）</h2>
 <p>「备份生成了」和「备份能恢复」是两件不同的事。2.1.0 起程序会在每次自动备份之后，
@@ -3702,7 +3710,7 @@ utf-8 → gbk → mbcs → latin-1 逐个回退。</p>
   <tr><th style="width:16%">版本</th><th style="width:18%">日期</th><th>主题</th></tr>
   <tr><td><strong>2.0.4</strong></td><td>2026-12-27</td><td>备份 / 迁移 / 演练：备份包新增账号目录清单、审计摘要与 SHA256SUMS；换机前只读检查（目录、配额、密钥，冲突逐条列名）；恢复演练在临时目录真恢复并核对核心表、结构版本、条数与主机密钥，生产数据不动；命令行 <code>--backup / --plan / --drill</code></td></tr>
 <tr><td><strong>2.0.2</strong></td><td>2026-12-27</td><td>3.12 打包链迁移：exe 改由 Python 3.12 构建，打包收成 <code>tools/build_exe.py</code> 一条命令（含依赖预检与产物哈希输出），3.8 保留为 legacy 包</td></tr>
-<tr><td><strong>2.1.27</strong></td><td>2026-12-29</td><td>稳定性验证补课（二）：新增 tools/longrun.py 做 72 小时长稳——真实 SFTP 协议负载（4 连接 × 4 MB，上传/下载/列目录/改名/删除）+ 固定存量池（约 1.2 GB，避免空目录看不出退化）、每 6 小时配额口径对账（缓存扫描 vs os.walk 真值）、每分钟采样内存/线程/看门狗重启次数、结束自动出 SOAK-REPORT.md；判据在 docs/SOAK-2.1.27.md 开跑前写死（重启 0 次、线程增长 ≤ 6、内存 ≤ 15%、配额偏差 ≤ 1%、失败率 ≤ 0.5%、扫描 ≤ 1.5×、日志 ≤ 300 MB）；/metrics 补 wftp_threads、wftp_process_run_count、wftp_watchdog_restarts_total；新增 47 项测试</td></tr>
+<tr><td><strong>2.1.27</strong></td><td>2026-12-29</td><td>稳定性验证补课（二）：新增 tools/longrun.py 做 72 小时长稳——真实 SFTP 协议负载（4 连接 × 4 MB，上传/下载/列目录/改名/删除）+ 固定存量池（约 1.2 GB，避免空目录看不出退化）、每 6 小时配额口径对账（缓存扫描 vs os.walk 真值）、每分钟采样内存/线程/看门狗重启次数、结束自动出 SOAK-REPORT.md；判据在 docs/SOAK-2.1.27.md 开跑前写死（重启 0 次、线程增长 ≤ 6、内存 ≤ 15%、配额偏差 ≤ 1%、失败率 ≤ 0.5%、扫描 ≤ 1.5×、日志 ≤ 300 MB）；/metrics 补 wftp_threads、wftp_process_run_count、wftp_watchdog_restarts_total；新增 47 项测试；同版顺带修三处复审项（队列满 dropped 不再被误判 merged、演练全跳过不写已恢复、演练失败后隔 1 天复验），新增 18 项测试</td></tr>
 <tr><td><strong>2.1.26</strong></td><td>2026-12-29</td><td>备份恢复演练自动化：按周（默认 7 天）挑备份目录里最新一份 + 最旧一份各做一次真恢复（解包、核对表与条数、加载主机密钥，不碰生产数据）；失败发 P1 backup_drill_fail，超过两倍周期未成功发 P2 backup_drill_overdue；超过 1024 MB 单份跳过且不推进日期；结论进 drill_state.json 与审计，健康日报新增「还原演练」段；设置页加开关与周期；维护任务增至 19 项；新增 39 项测试</td></tr>
 <tr><td><strong>2.1.25</strong></td><td>2026-12-29</td><td>复审小修收口（无新功能）：保留名补 COM0 / LPT0；清全部缓存时连「已落盘未入账」一起清（避免同一批字节算两遍、误拒上传）；「单文件版本快照上限（MB）」补齐设置页输入、默认值与范围校验，从「说明里能改」变成真的能改；基线文档标注「单轮 · 外推」；新增 28 项测试</td></tr>
 <tr><td><strong>2.1.24</strong></td><td>2026-12-29</td><td>告警送达语义收口：notify_event 返回处置结果（queued / merged / filtered / silenced / dropped / ignored），看门狗改为「先发再记账」，未送达（队列满或发送异常）保持未告警状态并下一轮重试，有意拦下的不重试；台账 alert 字段改记真实原因，返回值新增 alert_state；新增 32 项测试</td></tr>
