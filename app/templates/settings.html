@@ -703,6 +703,22 @@
           <div class="hint">备份只在本机，机器坏了就一起没了。超过该天数没在「数据备份」页登记
             「已异地留档」就发 P2 提醒；填 0 关闭这条提醒（不影响备份本身）。</div>
         </div>
+        <div class="field">
+          <label for="backup_drill_enabled">
+            <input id="backup_drill_enabled" name="backup_drill_enabled" type="checkbox" value="1"
+                   {{ 'checked' if s.backup_drill_enabled == '1' }}> 按周还原演练
+          </label>
+          <div class="hint">每隔若干天自动挑备份目录里<b>最新一份 + 最旧一份</b>各做一次真恢复演练
+            （解包到临时目录、核对表结构与条数、加载主机密钥），生产数据不动。高频验真只测最新那份，
+            最旧那份最容易悄悄坏掉。失败发 P1，超过两倍周期没跑成功发 P2。</div>
+        </div>
+        <div class="field">
+          <label for="backup_drill_days">还原演练周期（天）</label>
+          <input id="backup_drill_days" name="backup_drill_days" type="number" min="1" max="90"
+                 value="{{ s.backup_drill_days }}">
+          <div class="hint">每隔多少天做一次（1–90，默认 7）。改小只影响下一次该跑的时间点，
+            不会立刻触发；在「数据备份」页手动验真不受这里限制。</div>
+        </div>
       </div>
       {% if auto_backups %}
       <div class="hint" style="margin-top:8px">

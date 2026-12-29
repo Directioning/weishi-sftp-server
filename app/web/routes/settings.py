@@ -178,6 +178,9 @@ def build(app, ctx):
             # 2.1.0：备份自动验真与过期阈值
             backup_verify_enabled = ("1" if request.form.get("backup_verify_enabled") else "0")
             backup_verify_stale_hours = _form_int("backup_verify_stale_hours", 36)
+            # 2.1.26：按周还原演练（最新 + 最旧各测一份）
+            backup_drill_enabled = "1" if request.form.get("backup_drill_enabled") else "0"
+            backup_drill_days = _form_int("backup_drill_days", 7)
             # 2.1.1：看门狗与只读降级
             watchdog_enabled = "1" if request.form.get("watchdog_enabled") else "0"
             watchdog_stale_minutes = _form_int("watchdog_stale_minutes", 3)
@@ -233,6 +236,7 @@ def build(app, ctx):
                 ("自动备份小时", auto_backup_hour, 0, 23),
                 ("自动备份保留份数", auto_backup_keep, 1, 365),
                 ("备份过期阈值", backup_verify_stale_hours, 1, 720),
+                ("还原演练周期", backup_drill_days, 1, 90),
                 ("心跳超时阈值", watchdog_stale_minutes, 1, 720),
                 ("健康日报生成时刻", daily_report_hour, 0, 23),
                 ("FTP 端口", ftp_port, 1, 65535),
@@ -378,6 +382,8 @@ def build(app, ctx):
                 "auto_backup_keep": str(auto_backup_keep),
                 "auto_backup_dir": auto_backup_dir or "backups",
                 "backup_verify_enabled": backup_verify_enabled,
+            "backup_drill_enabled": backup_drill_enabled,
+            "backup_drill_days": str(backup_drill_days),
                 "backup_verify_stale_hours": str(backup_verify_stale_hours),
                 "watchdog_enabled": watchdog_enabled,
                 "watchdog_stale_minutes": str(watchdog_stale_minutes),

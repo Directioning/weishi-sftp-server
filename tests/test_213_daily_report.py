@@ -144,8 +144,8 @@ def main():
     ok("生成成功（未跳过且带结论）", result.get("skipped") is False and "ok" in report, result)
     ok("报告带日期", report.get("day") == day, report.get("day"))
     ok("报告带生成时间", bool(report.get("generated_at")), report.get("generated_at"))
-    ok("干净数据下只有备份/完整性两条提示",
-       len(report.get("warnings") or []) <= 2, report.get("warnings"))
+    ok("干净数据下提示不超过三条（备份/完整性/2.1.26 还原演练尚未跑过）",
+       len(report.get("warnings") or []) <= 3, report.get("warnings"))
     ok("文件已落盘", dailyreport.path_of(day).is_file(), dailyreport.path_of(day))
     ok("get() 读回同样内容", dailyreport.get(day).get("day") == day)
     rows, _more = db.list_logs(page=1, per_page=200)
@@ -220,7 +220,7 @@ def main():
 
     rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
     names = [n for n, _ in rt._maintenance_tasks()]
-    ok("维护任务增至 18 项", len(names) == 18, names)
+    ok("维护任务增至 19 项", len(names) == 19, names)
     ok("维护任务含 daily_report", "daily_report" in names, names)
     ok("daily_report 紧跟 integrity_check",
        names.index("daily_report") == names.index("integrity_check") + 1, names[:8])

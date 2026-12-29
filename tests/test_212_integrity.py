@@ -230,10 +230,12 @@ def main():
 
     rt = runtime_mod.Runtime.__new__(runtime_mod.Runtime)
     names = [n for n, _ in rt._maintenance_tasks()]
-    ok("维护任务增至 18 项（2.1.3 健康日报 / 2.1.12 预留清扫）", len(names) == 18, names)
+    ok("维护任务增至 19 项（2.1.26 还原演练）", len(names) == 19, names)
     ok("维护任务含 integrity_check", "integrity_check" in names, names)
-    ok("integrity_check 紧跟备份验真",
-       names.index("integrity_check") == names.index("backup_verify") + 1, names[:6])
+    ok("2.1.26 还原演练排在验真之后、体检之前",
+       names.index("restore_drill") == names.index("backup_verify") + 1, names[:6])
+    ok("integrity_check 紧跟还原演练",
+       names.index("integrity_check") == names.index("restore_drill") + 1, names[:6])
 
     keys = [i["key"] for i in settings_meta.ITEMS]
     ok("设置元数据含完整体检开关", "integrity_enabled" in keys)

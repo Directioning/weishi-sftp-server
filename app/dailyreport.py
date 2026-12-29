@@ -177,6 +177,24 @@ def _backup() -> dict[str, Any]:
             "age_hours": info.get("age_hours"), "stale": bool(info.get("stale"))}
 
 
+def _drill() -> dict[str, Any]:
+    """2.1.26：按周还原演练的最近结论（没跑过就 available=False）。"""
+    try:
+        from . import drill
+        info = drill.summary()
+    except Exception:  # noqa: BLE001
+        log.debug("读取还原演练结论失败", exc_info=True)
+        return {}
+    if not info.get("available"):
+        return {"available": False, "enabled": bool(info.get("enabled")),
+                "overdue": bool(info.get("overdue")), "days": info.get("days")}
+    return {"available": True, "at": info.get("at", ""), "ok": bool(info.get("ok")),
+            "headline": info.get("headline", ""), "days": info.get("days"),
+            "last": info.get("last", ""), "days_since": info.get("days_since"),
+            "overdue": bool(info.get("overdue")), "tested": int(info.get("tested") or 0),
+            "enabled": bool(info.get("enabled"))}
+
+
 def _integrity() -> dict[str, Any]:
     try:
         from . import integrity as _integrity
@@ -198,6 +216,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
     transfers = _transfers(day)
     traffic = _traffic(day)
     backup = _backup()
+    drill = _drill()
     integrity = _integrity()
     anomalies = _anomalies(day)
     warnings: list[str] = []
@@ -207,6 +226,13 @@ def collect(day: str | None = None) -> dict[str, Any]:
         warnings.append("连续崩溃 %d 次" % availability["crash_streak"])
     if backup and (not backup.get("verified_ok") or backup.get("stale")):
         warnings.append("备份未验真或已过期")
+    # 2.1.26：演练没过、或长期没跑成功，都属于「真出事时不知道能不能恢复」
+    if drill.get("available") and drill.get("overdue"):
+        warnings.append("还原演练已过期（%s）" % (drill.get("last") or "从未跑过"))
+    elif drill.get("available") and drill.get("ok") is False:
+        warnings.append("还原演练未通过：%s" % (drill.get("headline") or "")[:60])
+    elif not drill.get("available") and drill.get("enabled") and backup:
+        warnings.append("还原演练尚未跑过")
     if integrity and integrity.get("available") is False:
         warnings.append("完整性体检尚未跑过")
     elif integrity and not integrity.get("db_ok", True):
@@ -227,6 +253,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
         "capacity": _capacity(),
         "anomalies": anomalies,
         "backup": backup,
+        "drill": drill,
         "integrity": integrity,
     }
 

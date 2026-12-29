@@ -336,6 +336,17 @@ class Runtime:
                     % (result.get("name", ""), result.get("checks", 0),
                        result.get("seconds", 0)))
 
+        def restore_drill() -> str:
+            # 2.1.26：按周在副本上真恢复一遍（最新 + 最旧各一份），结论进健康日报。
+            # 失败发 P1、长期没跑成功发 P2，成功自动「已恢复」。
+            from . import drill
+            result = drill.run()
+            if result.get("skipped"):
+                return f"跳过：{result.get('reason', '')}"
+            if not result.get("ok"):
+                raise RuntimeError(result.get("headline") or "还原演练未通过")
+            return str(result.get("headline", ""))
+
         def expire_accounts() -> str:
             # 1.9.7：到期账号自动禁用，避免「已到期但还显示启用」的状态漂移
             # 2.0.14：停用时补一条原因（到期），生命周期页按原因分组
@@ -499,6 +510,8 @@ class Runtime:
 
         return [("purge_recycle", purge_recycle), ("prune_logs", prune_logs),
                 ("auto_backup", auto_backup), ("backup_verify", backup_verify),
+                # 2.1.26：按周真恢复演练（最新 + 最旧各一份），放在验真之后
+                ("restore_drill", restore_drill),
                 ("integrity_check", integrity_check),
                 ("daily_report", daily_report),
                 ("expire_accounts", expire_accounts),

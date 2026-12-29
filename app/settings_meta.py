@@ -357,6 +357,17 @@ ITEMS = [
     dict(key="backup_verify_stale_hours", group="磁盘保护与自动备份", label="备份过期阈值（小时）",
          hint="最新一份备份超过该小时数没有更新就发 P2 告警；建议至少大于两倍备份间隔（默认 36）。",
          recommend="36", effect="live"),
+    # 2.1.26：按周还原演练（最新 + 最旧各测一份）
+    dict(key="backup_drill_enabled", group="磁盘保护与自动备份", label="按周还原演练",
+         hint="每隔若干天自动挑备份目录里「最新一份 + 最旧一份」各做一次真恢复演练"
+              "（解包到临时目录、核对表结构与条数、加载主机密钥），生产数据不动。"
+              "高频验真只测最新那份，最旧那份最容易悄悄坏掉，所以这里要单独测一次。"
+              "失败发 P1，超过两倍周期没跑成功发 P2。",
+         recommend="勾选", effect="live"),
+    dict(key="backup_drill_days", group="磁盘保护与自动备份", label="还原演练周期（天）",
+         hint="每隔多少天做一次周演练（1–90，默认 7）。改小只影响下一次该跑的时间点，"
+              "不会立刻触发；手动在备份页验真不受这里限制。",
+         recommend="7", effect="live"),
     # 2.1.21：异地留档提醒
     dict(key="backup_offsite_days", group="磁盘保护与自动备份", label="异地留档提醒周期（天）",
          hint="备份只在本机，机器坏 / 中勒索就一起没了。台账记「上次拷到别处是哪天」，"
