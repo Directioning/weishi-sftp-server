@@ -177,6 +177,25 @@ def _backup() -> dict[str, Any]:
             "age_hours": info.get("age_hours"), "stale": bool(info.get("stale"))}
 
 
+def _backup_evidence() -> dict[str, Any]:
+    """2.1.33：本周备份证据（最近成功 / 最旧可否还原 / 异地是否逾期，缺证据照实写）。"""
+    try:
+        from . import backupwatch
+        info = backupwatch.weekly_evidence()
+    except Exception:  # noqa: BLE001
+        log.debug("读取本周备份证据失败", exc_info=True)
+        return {"level": "missing", "headline": "本周备份证据读不出来（缺证据）",
+                "lines": [], "missing": ["备份证据读取失败"]}
+    return {"level": info.get("level", "missing"),
+            "headline": info.get("headline", ""),
+            "lines": list(info.get("lines") or []),
+            "missing": list(info.get("missing") or []),
+            "backups_in_window": int(info.get("backups_in_window") or 0),
+            "latest_success": info.get("latest_success") or {},
+            "oldest": info.get("oldest") or {},
+            "offsite": info.get("offsite") or {}}
+
+
 def _drill() -> dict[str, Any]:
     """2.1.26：按周还原演练的最近结论（没跑过就 available=False）。"""
     try:
@@ -216,6 +235,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
     transfers = _transfers(day)
     traffic = _traffic(day)
     backup = _backup()
+    evidence = _backup_evidence()
     drill = _drill()
     integrity = _integrity()
     anomalies = _anomalies(day)
@@ -226,6 +246,16 @@ def collect(day: str | None = None) -> dict[str, Any]:
         warnings.append("连续崩溃 %d 次" % availability["crash_streak"])
     if backup and (not backup.get("verified_ok") or backup.get("stale")):
         warnings.append("备份未验真或已过期")
+    # 2.1.33：本周备份证据不齐或不可还原，按等级进提示（缺证据照样提示，不用 0 顶替）
+    # 目录里一份备份都没有时，上面那条「备份未验真或已过期」已经说清了，这里不重复占提示位；
+    # 窗口里有备份但没验真/超期的，这条仍然要说（它讲的是「最近一周」而不是「有没有备份」）。
+    _ev_no_backup = (evidence.get("level") == "missing"
+                     and int(evidence.get("backups_in_window") or 0) == 0
+                     and bool(backup))
+    if evidence.get("level") in ("bad", "missing") and not _ev_no_backup:
+        warnings.append(("本周备份证据：%s" % (evidence.get("headline") or "缺证据"))[:80])
+    elif evidence.get("level") == "warn":
+        warnings.append(("本周备份证据有缺口：%s" % (evidence.get("headline") or ""))[:80])
     # 2.1.26：演练没过、或长期没跑成功，都属于「真出事时不知道能不能恢复」
     if drill.get("available") and drill.get("overdue"):
         warnings.append("还原演练已过期（%s）" % (drill.get("last") or "从未跑过"))
@@ -253,6 +283,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
         "capacity": _capacity(),
         "anomalies": anomalies,
         "backup": backup,
+        "backup_evidence": evidence,
         "drill": drill,
         "integrity": integrity,
     }

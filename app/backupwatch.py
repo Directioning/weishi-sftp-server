@@ -359,6 +359,147 @@ def summary(now: float | None = None) -> dict[str, Any]:
     }
 
 
+# ---------------- 2.1.33：本周备份证据 ----------------
+WEEK_SECONDS = 7 * 86400
+MISSING_TEXT = "缺证据"
+
+
+def _hours_between(later: float, earlier: float) -> float:
+    return round(max(0.0, (later - earlier) / 3600.0), 1)
+
+
+def weekly_evidence(now: float | None = None) -> dict[str, Any]:
+    """把「自动备份 + 恢复演练」的结论合成一条本周备份证据（2.1.33）。
+
+    为什么单独做一条：单个指标各自都对，也说明不了「这周真出事能不能恢复」。
+    作者要看的是三句话——最近一次成功备份是什么时候、本周最旧那份到底能不能还原、
+    备份有没有拷到别的机器上。三条里任何一条没证据，必须写「缺证据」，
+    不能拿 0 或者「看起来有文件」顶替，否则等于用假证据下结论。
+
+    判定口径（写死在这里，避免以后被改乱）：
+    - 窗口 = 最近 7 天（`WEEK_SECONDS`），只认窗口内的备份；
+    - 「最近成功」= 窗口内最新一份**验真通过**的备份；没有就写缺证据；
+    - 「最旧可还原」= 窗口内最旧一份的验真状态：通过→可还原、失败→不可还原、
+      没验过→缺证据（不猜它能还原）；
+    - 「异地留档」沿用 2.1.21 的口径（周期 0 视为关掉提醒）；
+    - 汇总等级：有备份但最旧那份不可还原 → bad；缺任何一项证据或异地逾期 → warn/missing；
+      三件齐备 → good。目录里一份备份都没有 → missing（不是 bad，先解决「有没有」）。
+    """
+    now = now or time.time()
+    rows = records()          # 新的在前
+    # 台账里的 created 是格式化字符串（给人看的），判窗口要用文件真实 mtime
+    stamp_of: dict[str, float] = {}
+    for row in rows:
+        try:
+            stamp_of[row["name"]] = os.path.getmtime(row["path"])
+        except OSError:
+            log.warning("读取备份修改时间失败，跳过该文件：%s", row.get("name"))
+    window = sorted([r for r in rows
+                     if stamp_of.get(r["name"]) is not None
+                     and stamp_of[r["name"]] >= now - WEEK_SECONDS],
+                    key=lambda r: stamp_of[r["name"]])   # 按真实时间从旧到新
+    missing: list[str] = []
+    if not rows:
+        missing.append("备份目录里没有任何备份")
+    elif not window:
+        missing.append("最近 7 天没有新备份")
+
+    latest_ok = next((r for r in reversed(window) if r["status"] == "verified"), None)
+    if window and latest_ok is None:
+        failed = [r for r in window if r["status"] == "failed"]
+        missing.append("最近 7 天没有验真通过的备份" +
+                       ("（有 %d 份验真未通过）" % len(failed) if failed else ""))
+
+    oldest = window[0] if window else None
+    oldest_restorable: bool | None = None
+    if oldest:
+        if oldest["status"] == "verified":
+            oldest_restorable = True
+        elif oldest["status"] == "failed":
+            oldest_restorable = False
+        else:
+            missing.append("本周最旧一份（%s）还没验真" % oldest["name"])
+
+    offsite = offsite_state(datetime.fromtimestamp(now))
+    offsite_evidence = bool(offsite.get("age_days") is not None) and bool(offsite.get("last"))
+    if offsite.get("enabled") and not offsite_evidence and rows:
+        missing.append("异地留档从没登记过")
+
+    if not rows:
+        level, headline = "missing", "本周没有备份证据：备份目录里一份备份都没有"
+    elif oldest_restorable is False:
+        level = "bad"
+        headline = "本周备份证据不成立：最旧一份（%s）还原演练未通过" % oldest["name"]
+    elif latest_ok is None:
+        level = "missing"
+        headline = "本周备份证据不全：%s" % "；".join(missing[:2])
+    elif missing or offsite.get("overdue"):
+        level = "warn"
+        headline = ("本周备份可用，但有缺口：%s"
+                    % "；".join(missing[:2] if missing else ["异地留档已逾期"]))
+    else:
+        level = "good"
+        headline = "本周备份证据齐备：最近成功 %s，最旧一份可还原，异地留档在窗口内" % (
+            latest_ok.get("verified_at") or "")
+
+    # 三句话给人看：每条都明确写「缺证据」而不是 0
+    if latest_ok is None:
+        latest_line = "最近成功备份：%s" % MISSING_TEXT
+        latest_hours = None
+    else:
+        latest_hours = _hours_between(now, stamp_of.get(latest_ok["name"]) or 0.0)
+        latest_line = "最近成功备份：%s（%s 小时前，验真通过 %s）" % (
+            latest_ok["name"], latest_hours, latest_ok.get("verified_at") or "")
+    if oldest is None:
+        oldest_line = "本周最旧一份：%s" % MISSING_TEXT
+    elif oldest_restorable is True:
+        oldest_line = "本周最旧一份：%s，可还原（%s 验真通过）" % (
+            oldest["name"], oldest.get("verified_at") or "")
+    elif oldest_restorable is False:
+        oldest_line = "本周最旧一份：%s，不可还原（%s）" % (
+            oldest["name"], oldest.get("failed_item") or oldest.get("detail") or "演练未通过")
+    else:
+        oldest_line = "本周最旧一份：%s，%s（还没验真，不猜它能还原）" % (
+            oldest["name"], MISSING_TEXT)
+    if not offsite.get("enabled"):
+        offsite_line = "异地留档：提醒已关闭（按用户设置，不催）"
+    elif offsite.get("age_days") is None:
+        offsite_line = "异地留档：%s（从没登记过）" % MISSING_TEXT
+    elif offsite.get("overdue"):
+        offsite_line = "异地留档：已逾期（%s 天前登记，周期 %s 天）" % (
+            offsite["age_days"], offsite["days"])
+    else:
+        offsite_line = "异地留档：%s 天前登记，在 %s 天窗口内" % (
+            offsite["age_days"], offsite["days"])
+
+    return {
+        "window_days": 7,
+        "level": level,
+        "headline": headline,
+        "lines": [latest_line, oldest_line, offsite_line],
+        "missing": missing,
+        "backups_total": len(rows),
+        "backups_in_window": len(window),
+        "latest_success": {
+            "name": latest_ok["name"] if latest_ok else "",
+            "verified_at": latest_ok.get("verified_at") if latest_ok else "",
+            "age_hours": latest_hours,
+        },
+        "oldest": {
+            "name": oldest["name"] if oldest else "",
+            "created": _stamp(stamp_of[oldest["name"]]) if oldest and stamp_of.get(
+                oldest["name"]) else "",
+            "status": oldest["status"] if oldest else "",
+            "restorable": oldest_restorable,
+        },
+        "offsite": {"enabled": bool(offsite.get("enabled")),
+                    "last": offsite.get("last", ""),
+                    "age_days": offsite.get("age_days"),
+                    "days": offsite.get("days"),
+                    "overdue": bool(offsite.get("overdue"))},
+    }
+
+
 def _resolve_all(event: str) -> bool:
     """把该事件的活动告警全部标记恢复。
 
