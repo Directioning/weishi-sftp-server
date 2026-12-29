@@ -1,5 +1,31 @@
 # 更新日志
 
+## 2.1.32（2026-12-30）
+
+**长稳证据字段类型守卫：子字段被写坏也只给「证据坏了」，不再甩栈（Muse 复审 2.1.31 尾巴）**
+
+Muse 复审 2.1.31 通过、无阻塞，另探出一个同类小尾巴（建议塞 2.1.32）：state 顶层是对象、
+但子字段类型被写坏时，归档仍会抛 `AttributeError` / `TypeError` 而不是返回 2。本版把它补全，
+仍是**判据/可读性收紧**，不加新功能：
+
+- **入口统一收口字段类型**（`tools/longrun.py` 新增 `_expect_kind()`）：
+  `meta` / `quotas`（含每一项）/ `scans` / `completion` / `log` / `workers` / `load_errors`
+  逐个校验「该是对象就是对象、该是数组就是数组」，缺省（字段根本没写）仍按空容器处理，
+  老版本 state 不受影响；类型不对则抛带字段名与实测值的 `ValueError`。
+- **报错话术具体到字段**：例如 `meta="x"` 报「`soak-state.json` 的 meta 应为对象（JSON object），
+  实际是 str：'x'」；`quotas=[1]*12` 报「quotas 第 1 项应为对象，实际是 int：1」；
+  `workers=3` 报「workers 应为数组，实际是 int：3」。
+  `archive_evidence()` / `report_only()` 捕获后打印并返回 2，依旧不建目录、不写半份 manifest。
+- **`log.growth` 不是数字**（如 `"x"`）时以前会让 `int()` 抛裸 `ValueError`，现在同样转成人话；
+  `judge()` 里的比较/相加若因字段类型炸掉 `TypeError`，兜一层转成「证据字段类型不对，无法判定」。
+- **测试**：新增 `tests/test_2132_field_types.py`（37 项）——完整证据仍判通过（防守卫误伤）、
+  Muse 探针五条（meta / quotas 每项 / completion / log / workers）均为 `ValueError` 且归档返回 2、
+  同类四条（quotas 是对象 / scans 是数组 / load_errors 是对象 / log.growth 是文本）、
+  缺省字段不误伤、`report_only` 遇坏字段返回 2。
+  `test_2132_muse_tails.py`（23 项）、`test_2131_soak_archive.py`（22 项）、`test_2129_soak.py`（56 项）保持全绿。
+- 说明：**72 小时正式长稳仍未开跑**，等作者在本会话明确「开工」再挂 exe 起跑；
+  ROADMAP 原排的「备份证据链收口二期」顺延到 2.1.33，本版只做证据侧守口，不与功能混版。
+
 ## 2.1.31（2026-12-29）
 
 **长稳证据二轮收紧：首末窗口按比例判、坏证据给人话不给异常（Muse 复审尾巴）**

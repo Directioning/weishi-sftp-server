@@ -913,12 +913,33 @@ def _size(value) -> str:
     return "%d 字节" % value
 
 
+def _expect_kind(value, kind, label: str):
+    """按预期类型收口：缺省（None）给空容器，类型写坏一律 ValueError。
+
+    2.1.32（Muse 复审 2.1.31 的尾巴）：state 顶层是对象、但子字段被写成别的类型时，
+    以前 get 出来直接当对象/数组用，会抛 AttributeError（如 meta="x"）或 TypeError
+    （如 workers=3），对读者是「程序崩了」而不是「证据坏了」。这里在入口统一把关，
+    把异常补全成带字段名与实测值的 ValueError，由 report_only / archive_evidence
+    打印并返回 2。
+    """
+    if value is None:
+        return kind()
+    if not isinstance(value, kind):
+        raise ValueError("soak-state.json 的 %s 应为%s，实际是 %s：%r"
+                         % (label,
+                            "对象（JSON object）" if kind is dict else "数组（JSON array）",
+                            type(value).__name__, value))
+    return value
+
+
 def _load_evidence(data_dir: Path) -> dict:
     """读归档证据并重算结论（不写文件）。report_only 与 archive_evidence 共用。
 
     2.1.31（Muse 复审尾巴 #2）：state 不是对象、样本某行不是对象、末行缺 ok/fail
     这类坏证据，以前直接抛 JSONDecodeError / KeyError 给作者看。现在统一转成
     ValueError（带人话），由调用方打印并返回 2。
+    2.1.32：子字段（meta / quotas 及每项 / scans / completion / log / workers /
+    load_errors）类型也逐项把关，同样只抛 ValueError。
     """
     try:
         state = json.loads((data_dir / "soak-state.json").read_text(encoding="utf-8"))
@@ -940,28 +961,47 @@ def _load_evidence(data_dir: Path) -> dict:
         if not isinstance(item, dict):
             raise ValueError("soak-samples.jsonl 第 %d 行不是对象" % lineno)
         samples.append(item)
-    meta = state.get("meta") or {}
-    quotas = state.get("quotas") or []
-    scans = state.get("scans") or {}
+    meta = _expect_kind(state.get("meta"), dict, "meta")
+    quotas = _expect_kind(state.get("quotas"), list, "quotas")
+    for idx, item in enumerate(quotas, start=1):
+        if not isinstance(item, dict):
+            raise ValueError("soak-state.json 的 quotas 第 %d 项应为对象，实际是 %s：%r"
+                             % (idx, type(item).__name__, item))
+    scans = _expect_kind(state.get("scans"), dict, "scans")
     completion = state.get("completion")
+    if completion is not None:
+        completion = _expect_kind(completion, dict, "completion")
     log_info = state.get("log")
+    if log_info is not None:
+        log_info = _expect_kind(log_info, dict, "log")
+    workers = _expect_kind(state.get("workers"), list, "workers")
+    load_errors = _expect_kind(state.get("load_errors"), list, "load_errors")
     if completion is None:   # 旧版 state 没有完成标志：不臆造，按「未完成」处理
         last_min = _num_between(samples[-1], "elapsed_min") if samples else None
         completion = {"done": False, "run_id": state.get("run_id") or meta.get("run_id"),
                       "end_reason": "legacy", "planned_seconds": meta.get("planned_seconds") or 0,
                       "actual_seconds": (last_min or 0.0) * 60.0}
-    log_growth = int((log_info or {}).get("growth") or 0)
+    try:
+        log_growth = int((log_info or {}).get("growth") or 0)
+    except (TypeError, ValueError):
+        raise ValueError("soak-state.json 的 log.growth 不是数字：%r"
+                         % (log_info or {}).get("growth")) from None
     # 末行缺 ok/fail 时以前会 KeyError；这里视为坏证据，给调用方一个人话原因。
     last = samples[-1] if samples else {}
     if samples and (_num_between(last, "ok") is None or _num_between(last, "fail") is None):
         raise ValueError("soak-samples.jsonl 末行缺 ok/fail 负载计数，无法当作长稳证据")
     load_stats = {"ok": _num_between(last, "ok") or 0,
                   "fail": _num_between(last, "fail") or 0,
-                  "workers": (state.get("workers") or [])}
-    result = judge(meta, samples, quotas, scans, log_growth, load_stats, completion, log_info)
+                  "workers": workers}
+    try:
+        result = judge(meta, samples, quotas, scans, log_growth, load_stats, completion, log_info)
+    except TypeError as exc:
+        # 字段类型写坏后，真正的报错往往发生在 judge 里的比较/相加；
+        # 兜一层，保证对外仍然是「证据坏了」的 ValueError，而不是程序崩了。
+        raise ValueError("证据字段类型不对，无法判定：%s" % exc) from None
     return {"meta": meta, "samples": samples, "quotas": quotas, "scans": scans,
             "completion": completion, "log": log_info, "result": result,
-            "subject": state.get("subject") or "", "errors": state.get("load_errors") or []}
+            "subject": state.get("subject") or "", "errors": load_errors}
 
 
 def report_only(data_dir: Path) -> int:
