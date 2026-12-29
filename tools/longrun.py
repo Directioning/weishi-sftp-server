@@ -49,7 +49,7 @@ CRITERIA = [
      "limit": 0, "kind": "max"},
     {"key": "thread_growth", "text": "预热后线程数：末 1 小时中位数 - 首 1 小时中位数 ≤ 6（看只增不减，不看瞬时抖动）",
      "limit": 6, "kind": "max"},
-    {"key": "rss_growth_pct", "text": "末 1 小时内存均值相对首 1 小时均值增长 ≤ 15%",
+    {"key": "rss_growth_pct", "text": "末 1 小时内存中位数相对首 1 小时中位数增长 ≤ 15%",
      "limit": 15.0, "kind": "max"},
     {"key": "quota_drift_pct", "text": "每 6 小时配额口径对账偏差 ≤ 1%（且绝对差 ≤ 4 MB）",
      "limit": 1.0, "kind": "max"},
@@ -385,8 +385,10 @@ def quota_check(root: Path) -> dict:
     drift_pct = (abs(drift) / disk * 100.0) if disk else (0.0 if not cached else 100.0)
     storage.set_mode(before_mode)
     return {"cached": cached, "disk": disk, "drift": drift, "drift_pct": round(drift_pct, 3),
-            "footprint": footprint, "ok": bool(abs(drift) <= QUOTA_TOLERANCE_BYTES
-                                               or drift_pct <= 1.0)}
+            "footprint": footprint,
+            # 2.1.29（Muse P1）：单点口径与总体一致，都要求「≤1% 且 ≤4MB」，
+            # 以前这里是 or，单点标记会误导看报告的人。
+            "ok": bool(abs(drift) <= QUOTA_TOLERANCE_BYTES and drift_pct <= 1.0)}
 
 
 def scan_cost(root: Path) -> float:
@@ -620,11 +622,20 @@ def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans
         ("共 %d 点，末点 %.1f 分钟，最大间隔 %.1f 分钟"
          % (len(samples), span_min or 0, worst_gap)) if samples else "没有任何采样")
 
-    same_run = bool(run_id) and all(s.get("run_id") in (None, run_id) for s in samples) \
-        and len({s.get("run_id") for s in samples if s.get("run_id")}) <= 1
+    # 2.1.29（Muse 复审探针）：中段 elapsed_min 被挖空时，相邻断档算不出来就会漏判。
+    # 时间字段缺失一律显式记缺口，不再跳过。
+    missing_elapsed = sum(1 for s in samples if _num_between(s, "elapsed_min") is None)
+    add("samples_elapsed", bool(samples) and missing_elapsed == 0,
+        "每个采样都有时间戳",
+        "共 %d 点，缺时间戳 %d 点" % (len(samples), missing_elapsed))
+
+    # 2.1.29（Muse）：run_id 不许 None 混入——混入即无法证明是同一次运行。
+    same_run = bool(run_id) and bool(samples) \
+        and all(s.get("run_id") == run_id for s in samples)
+    missing_run = sum(1 for s in samples if s.get("run_id") in (None, ""))
     add("run_id_single", same_run, "样本同属一次运行",
-        "run_id=%s，样本中出现的 run_id %s"
-        % (run_id, sorted({str(s.get("run_id")) for s in samples})[:3]))
+        "run_id=%s，缺 run_id %d 点，样本中出现的 run_id %s"
+        % (run_id, missing_run, sorted({str(s.get("run_id")) for s in samples})[:3]))
 
     # 对账点：72 小时 / 每 6 小时 = 12 个，须落在各自预定时间点附近，不能重复凑数
     expected = int(planned // quota_seconds) if quota_seconds > 0 else 0
@@ -643,6 +654,15 @@ def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans
         "应有 %d 个（每 %.0f 小时），实有 %d 个，落在预定时间点 %d 个"
         % (expected, quota_seconds / 3600.0, len(quotas), tolerant))
 
+    # 2.1.29（Muse 复审探针）：对账点时间齐全但 drift_pct/drift 全空时，
+    # 以前会被当 0 偏差判「通过」——数值缺失必须显式记缺口，不许补零。
+    valued = [q for q in quotas
+              if _num_between(q, "drift_pct") is not None and _num_between(q, "drift") is not None]
+    add("quota_values", expected > 0 and len(quotas) >= expected and len(valued) == len(quotas),
+        "对账点偏差数值可核验",
+        "共 %d 个对账点，带数值 %d 个，缺数值 %d 个"
+        % (len(quotas), len(valued), len(quotas) - len(valued)))
+
     # 首末窗口遥测必须有真值；「None」不等于 0 次重启、0 增长
     def window(values: list) -> tuple[float, float | None]:
         nums = [v for v in values if v is not None]
@@ -659,12 +679,24 @@ def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans
             add("threads_windows", ratio_head >= 0.9 and ratio_tail >= 0.9 and tail_median is not None,
                 "线程首末窗口有实测值",
                 "首窗 %.0f%% / 末窗 %.0f%% 有值" % (ratio_head * 100, ratio_tail * 100))
-    add("counters_present",
-        _num_between(samples[-1], "restarts") is not None
-        and _num_between(samples[-1], "run_count") is not None,
+    # 2.1.29（Muse 复审探针）：以前只查末一行有计数，首末窗口全空也放行。
+    # 现在要求首窗 / 末窗都各自有 restarts、run_count，且负载 ok/fail 也首末可核验。
+    def _head_tail_ok(key: str) -> bool:
+        if not samples:
+            return False
+        a = any(_num_between(s, key) is not None for s in samples[:60])
+        b = any(_num_between(s, key) is not None for s in samples[-60:])
+        return a and b
+    add("counters_present", _head_tail_ok("restarts") and _head_tail_ok("run_count"),
         "重启/启动计数可核验",
-        "末点 restarts=%s，run_count=%s" % (samples[-1].get("restarts"),
-                                            samples[-1].get("run_count")) if samples else "无采样")
+        "首末窗口 restarts %s / run_count %s"
+        % ("有值" if _head_tail_ok("restarts") else "缺值",
+           "有值" if _head_tail_ok("run_count") else "缺值"))
+    add("load_windows_present", _head_tail_ok("ok") and _head_tail_ok("fail"),
+        "负载成功/失败计数首末可核验",
+        "首末窗口 ok %s / fail %s"
+        % ("有值" if _head_tail_ok("ok") else "缺值",
+           "有值" if _head_tail_ok("fail") else "缺值"))
 
     # 计数只能单调不减
     regressed = False

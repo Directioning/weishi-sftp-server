@@ -193,8 +193,10 @@ def main():
         watchdog.MIN_FREE_MB = old_min
     ok("同一 episode 只发一条", len(calls) == 1, calls)
     ok("第二轮标记为 suppressed", again.get("alert") is False, again.get("alert"))
-    ok("台账第二轮写 suppressed",
-       (heartbeat.read_watchdog().get("ledger") or [])[-1].get("alert") == "suppressed",
+    # 2.1.29：首条之后的轮次不再笼统记 suppressed，而是按 coalesce 口径记 coalesced
+    # （首条立即通知、每 6 轮一条汇总），台账里能一眼看出来「这一轮是攒在汇总里的」。
+    ok("台账第二轮写 coalesced（2.1.29 coalesce 口径）",
+       (heartbeat.read_watchdog().get("ledger") or [])[-1].get("alert") == "coalesced",
        (heartbeat.read_watchdog().get("ledger") or [])[-1])
 
     print("\n通过 %d 项，失败 %d 项" % (PASS, FAIL))

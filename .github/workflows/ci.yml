@@ -77,6 +77,18 @@ jobs:
       - name: Geo filter and netlog (39)
         run: python tests/test_geo.py
 
+      # ── 2.1.29 门禁四条（封顶四条，任何一条红就不出版本）──
+      # 这四条是 2.1.2x 系列里真出过问题、又只在本地跑过的点，纳管到 CI 才算真守门：
+      # 老库样本迁移（升级不炸）/ 扫描动作（大目录统计不卡死）/ 准入并发（并发上传不丢账）/ nameguard（文件名与保留字）
+      - name: Gate 1/4 老库样本迁移 (upgrade must not break)
+        run: python tests/test_1920_recovery_migrate.py
+
+      - name: Gate 2/4 扫描动作 + Gate 3/4 准入并发 (scan + concurrent admit)
+        run: python tests/test_2122_scan_action_race.py
+
+      - name: Gate 4/4 nameguard (filename policy)
+        run: python tests/test_2119_nameguard.py
+
       # 1.9.x 功能用例：此前只在本地跑，未纳管到 CI，导致红用例有机会随版本发布
       - name: Admin role / backup restore / log search (76)
         run: python tests/test_admin_backup.py

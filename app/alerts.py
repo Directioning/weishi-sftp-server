@@ -113,10 +113,15 @@ _rate_lock = threading.Lock()
 _stat_lock = threading.Lock()
 _last_sent: dict[str, float] = {}
 _active: dict[str, dict] = {}
+# 2.1.29（Muse 复审）：静默期内被压掉的告警不再「压完就没了」。
+# 这里按 key 记待补发条目，静默窗口结束后第一次有告警进出时补发一次（累计条数合并成一条）。
+_pending_resend: dict[str, dict] = {}
+PENDING_MAX = 50
 _silence_until = 0.0
 _silence_reason = ""
 _stats = {"sent": 0, "failed": 0, "dropped": 0, "merged": 0, "retried": 0,
           "filtered": 0, "silenced": 0, "recovered": 0, "skipped": 0, "bypassed": 0,
+          "resent": 0,
           "last_error": "", "last_error_at": 0.0}
 
 
@@ -143,6 +148,7 @@ def health() -> dict:
         reason = _silence_reason
     snapshot["queue_depth"] = _queue.qsize()
     snapshot["queue_max"] = ALERT_QUEUE_MAX
+    snapshot["pending_resend"] = len(_pending_resend)
     snapshot["silenced_until"] = until
     snapshot["silenced_text"] = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(until))
                                 if until > time.time() else "")
@@ -158,11 +164,12 @@ def reset_for_tests() -> None:
     global _silence_until, _silence_reason
     with _stat_lock:
         for key in ("sent", "failed", "dropped", "merged", "retried", "filtered",
-                    "silenced", "recovered", "skipped", "bypassed"):
+                    "silenced", "recovered", "skipped", "bypassed", "resent"):
             _stats[key] = 0
         _stats["last_error"] = ""
         _stats["last_error_at"] = 0.0
         _active.clear()
+        _pending_resend.clear()
         _silence_until = 0.0
         _silence_reason = ""
     with _rate_lock:
@@ -195,6 +202,76 @@ def is_silenced(now: float | None = None) -> bool:
     now = time.time() if now is None else now
     with _stat_lock:
         return _silence_until > now
+
+
+def pending_resend_count() -> int:
+    """静默期内被压下、等着静默结束后补发的条目数。"""
+    with _stat_lock:
+        return len(_pending_resend)
+
+
+def _remember_pending(payload: dict) -> None:
+    """静默期内被压下的告警记一条待补发：同 key 合并计数，超上限丢最老的。"""
+    key = payload.get("key") or ""
+    if not key:
+        return
+    now = payload.get("ts") or time.time()
+    with _stat_lock:
+        item = _pending_resend.get(key)
+        if item:
+            item["count"] = int(item.get("count") or 1) + 1
+            item["last_ts"] = now
+            return
+        if len(_pending_resend) >= PENDING_MAX:
+            oldest = min(_pending_resend.items(), key=lambda kv: kv[1].get("first_ts") or 0.0)
+            _pending_resend.pop(oldest[0], None)
+        _pending_resend[key] = {"payload": dict(payload), "count": 1,
+                                "first_ts": now, "last_ts": now}
+
+
+def flush_pending(now: float | None = None) -> list[str]:
+    """静默窗口结束后补发待发条目（每 key 只补一次，累计条数写进明细）。
+
+    返回实际补发的 key 列表。仍在静默窗口、或队列满时不动，留待下一轮。
+    """
+    now = time.time() if now is None else now
+    if is_silenced(now):
+        return []
+    with _stat_lock:
+        pending = list(_pending_resend.items())
+        _pending_resend.clear()
+        dropped_back = 0
+    flushed: list[str] = []
+    for key, item in pending:
+        payload = dict(item.get("payload") or {})
+        count = int(item.get("count") or 1)
+        detail = payload.get("detail") or ""
+        if count > 1:
+            detail = ("%s（静默期内累计 %d 条）" % (detail, count)) if detail \
+                else ("静默期内累计 %d 条" % count)
+        payload.update({"detail": detail[:200], "count": count, "ts": now, "resend": True})
+        _ensure_thread()
+        try:
+            _queue.put_nowait(payload)
+        except queue.Full:
+            with _stat_lock:
+                _pending_resend.setdefault(key, item)
+                dropped_back += 1
+            continue
+        with _stat_lock:
+            _active[key] = {
+                "key": key, "event": payload.get("event"), "level": payload.get("level"),
+                "username": payload.get("username") or "", "ip": payload.get("ip") or "",
+                "detail": (payload.get("detail") or "")[:200], "count": count,
+                "first_ts": item.get("first_ts") or now, "last_ts": now, "queued": True,
+            }
+        with _rate_lock:
+            _last_sent[key] = now
+        _bump("resent")
+        flushed.append(key)
+    if dropped_back:
+        _bump("dropped", dropped_back)
+    return flushed
 
 
 def active_alerts() -> list[dict]:
@@ -433,7 +510,17 @@ def notify_event(event: str, username: str = "", ip: str = "", detail: str = "",
             _bump("bypassed")
         else:
             _bump("silenced")
+            # 2.1.29：静默期内压下的告警记待补发，静默结束后补一次，不再「压完就没了」。
+            _remember_pending({
+                "event": event, "username": username, "ip": ip, "detail": detail,
+                "success": success, "level": level,
+                "key": f"{event}:{ip}:{(detail or '')[:40]}", "ts": time.time(), "count": 1,
+            })
             return "silenced"
+    else:
+        # 静默已经结束：先把这一轮之前被压下的条目补发掉（每 key 只补一次）
+        if pending_resend_count():
+            flush_pending()
     key = f"{event}:{ip}:{(detail or '')[:40]}"
     now = time.time()
     try:

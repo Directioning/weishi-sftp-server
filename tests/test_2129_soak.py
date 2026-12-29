@@ -207,6 +207,47 @@ def main() -> int:
     ok("evaluate 仍保持八项纯函数",
        len(lr.evaluate(full, quotas(), SCANS, 0, STATS)["checks"]) == len(lr.CRITERIA))
 
+    # T13~T15：Muse 2.1.28 复审探针——三处「字段被挖空仍判通过」的反例
+    # T13 对账点时间齐全、偏差数值全缺 → 证据不足
+    hollow = [{"at": "t", "drift_pct": None, "drift": None, "elapsed_min": i * 360.0}
+              for i in range(1, 13)]
+    r = lr.judge(META, full, hollow, SCANS, 10 * 1024 * 1024, STATS, DONE, LOG)
+    ok("T13 对账数值缺失判证据不足", r["verdict"] == "证据不足", r["verdict"])
+    ok("T13 点名 quota_values",
+       any(c["key"] == "quota_values" and not c["ok"] for c in r["evidence"]), "")
+
+    # T14 中段 elapsed_min 大面积缺失 → 证据不足
+    broken = [dict(s) for s in full]
+    for s in broken[200:-200]:
+        s["elapsed_min"] = None
+    r = lr.judge(META, broken, quotas(), SCANS, 10 * 1024 * 1024, STATS, DONE, LOG)
+    ok("T14 时间戳中段缺失判证据不足", r["verdict"] == "证据不足", r["verdict"])
+    ok("T14 点名 samples_elapsed",
+       any(c["key"] == "samples_elapsed" and not c["ok"] for c in r["evidence"]), "")
+
+    # T15 run_id 半数缺失 + 首窗计数全缺 → 证据不足
+    mixed = [dict(s) for s in full]
+    for i, s in enumerate(mixed):
+        if i % 2 == 0:
+            s["run_id"] = None
+    for s in mixed[:60]:
+        s["restarts"] = None
+        s["run_count"] = None
+        s["ok"] = None
+        s["fail"] = None
+    r = lr.judge(META, mixed, quotas(), SCANS, 10 * 1024 * 1024, STATS, DONE, LOG)
+    ok("T15 run_id 缺失混入判证据不足", r["verdict"] == "证据不足", r["verdict"])
+    ok("T15 点名 run_id_single 与计数",
+       any(c["key"] == "run_id_single" and not c["ok"] for c in r["evidence"])
+       and any(c["key"] in ("counters_present", "load_windows_present") and not c["ok"]
+               for c in r["evidence"]), "")
+
+    # T16 单点配额判定由 or 收紧为 and（≤1% 且 ≤4MB）
+    tight = lr.quota_check(TMP)
+    ok("T16 单点 ok 口径为 and", isinstance(tight.get("ok"), bool)
+       and tight["ok"] == (abs(tight["drift"]) <= lr.QUOTA_TOLERANCE_BYTES
+                           and tight["drift_pct"] <= 1.0), str(tight))
+
     print("== 2.1.28 长稳验收入口自测：通过 %d 项，失败 %d 项 ==" % (COUNT - len(FAILS), len(FAILS)))
     for item in FAILS:
         print("  [FAIL] %s" % item)

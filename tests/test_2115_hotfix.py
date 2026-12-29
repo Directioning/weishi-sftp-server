@@ -137,7 +137,8 @@ def main():
        (first.get("alert"), second.get("alert")))
     ledger = heartbeat.read_watchdog().get("ledger") or []
     ok("台账里写明这次有没有告警",
-       ledger and ledger[-1].get("alert") == "suppressed", ledger[-1] if ledger else None)
+       ledger and ledger[-1].get("alert") in ("suppressed", "coalesced"),
+       ledger[-1] if ledger else None)
 
     # 心跳恢复 → episode 归零，下次故障重新计一条
     heartbeat.write_heartbeat(pid=os.getpid())

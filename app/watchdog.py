@@ -44,6 +44,8 @@ SERVICE_NAME = "WeishiFTP"
 BACKOFF = [5, 15, 30, 60, 120, 300]
 LOG_NAME = "watchdog.log"
 LEDGER_MAX = 20
+# 2.1.29：同一条 hold 故障（同一 episode）首条 P1 之后，每 N 轮发一条汇总，避免「还在坏着」被忘掉
+COALESCE_ROUNDS = 6
 PROBE_TIMEOUT = 1.5
 MIN_FREE_MB = 200          # 数据盘低于这个余量：按整机故障处理，不再盲目重启
 UNKNOWN_RESTART_MAX = 3    # 2.1.15：未知原因 1 小时内最多自动拉起这么多次
@@ -311,18 +313,38 @@ def _hold(record: dict[str, Any], state: dict[str, Any], verdict: dict[str, Any]
     episode = dict(record.get("hold_episode") or {})
     if episode.get("key") != key:
         episode = {"key": key, "cause": cause, "event": event,
-                   "first_at": heartbeat.now_text(), "first_ts": time.time(), "alerts_sent": 0}
+                   "first_at": heartbeat.now_text(), "first_ts": time.time(), "alerts_sent": 0,
+                   "rounds_since_alert": 0}
     first_alert = int(episode.get("alerts_sent") or 0) == 0
     # 2.1.24：先发再记账。以前是「先置位再发」，notify_event 返回 None、还可能被等级过滤、
     # 静默、同源合并或队列满吞掉，台账里那句「已告警」其实只是「尝试过」，于是首条被吞掉后
     # 这个 episode 再也不会补发。现在按返回的处置结果决定记什么、要不要下轮重试。
+    # 2.1.29（Muse 复审）：首条立即通知之后不再一直沉默——每 COALESCE_ROUNDS 轮发一条汇总，
+    # 既不让整机故障刷成每轮一条，也不让「还在坏着」这件事被彻底忘掉。
     status = "suppressed"
     if first_alert:
         status = _notify_hold(event, detail)
         if _counts_as_done(status):
             episode["alerts_sent"] = 1
+            episode["rounds_since_alert"] = 0
         else:
             log.warning("本轮 P1 未送达（%s），保持未告警状态，下一轮重试", status)
+    else:
+        rounds = int(episode.get("rounds_since_alert") or 0) + 1
+        if rounds >= COALESCE_ROUNDS:
+            span_min = int(max(0, time.time() - float(episode.get("first_ts") or time.time())) / 60)
+            summary = "%s（同一故障已持续约 %d 分钟，本轮为第 %d 次汇总）" % (
+                detail[:160], span_min, int(episode.get("alerts_sent") or 0) + 1)
+            status = _notify_hold(event, summary)
+            if _counts_as_done(status):
+                episode["alerts_sent"] = int(episode.get("alerts_sent") or 1) + 1
+                episode["rounds_since_alert"] = 0
+            else:
+                # 没送达就保留轮次，下一轮接着试
+                episode["rounds_since_alert"] = rounds
+        else:
+            episode["rounds_since_alert"] = rounds
+            status = "coalesced"
     record.update({"attempts": attempts + 1, "last_action": ACTION_HOLD,
                    "last_action_at": heartbeat.now_text(), "last_action_ts": time.time(),
                    "next_delay_sec": BACKOFF[-1], "cause": cause, "cause_counts": counts,
