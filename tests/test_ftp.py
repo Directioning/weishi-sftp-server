@@ -15,7 +15,11 @@ import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
-TEST_ROOT = BASE / "tests" / "ftpenv"
+# 2.1.28：允许外部通过 SFTP_DATA_DIR 指定测试数据目录。
+# 原来写死在 repo\tests\ftpenv，机器只剩 1.7 GB 时产品的「最小可用空间 2048MB」
+# 保护会把上传拒掉，回归就永远红——那是环境问题，不该伪装成代码问题。
+_env_dir = os.environ.get("SFTP_DATA_DIR") or ""
+TEST_ROOT = (Path(_env_dir) / "ftpenv") if _env_dir else (BASE / "tests" / "ftpenv")
 if TEST_ROOT.exists():
     shutil.rmtree(TEST_ROOT, ignore_errors=True)
 os.environ["SFTP_DATA_DIR"] = str(TEST_ROOT / "data")

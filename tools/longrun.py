@@ -33,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
@@ -98,6 +99,14 @@ def walk_bytes(root: Path) -> int:
 
 def dir_bytes(path: Path) -> int:
     return walk_bytes(path)
+
+
+def free_gb(path: Path) -> float:
+    """所在卷剩余空间（GB）。长稳必须自己看盘，不然写满了才发现。"""
+    try:
+        return shutil.disk_usage(str(path)).free / (1024 ** 3)
+    except OSError:
+        return -1.0
 
 
 # ---------------------------------------------------------------- 采样（不依赖 psutil）
@@ -214,7 +223,9 @@ def seed(data_dir: Path, root: Path, username: str = "soak", password: str = "So
     os.environ["SFTP_DATA_DIR"] = str(data_dir)
     from app import database as db, security
     db.init_db()
-    db.set_settings({"sftp_port": str(port), "ftp_port": "0" if sftp_only else "2121"})
+    # 长稳必关回收站：每轮删除都进回收站会把磁盘吃干净（2.1.28 实测 45 分钟写满 57GB）
+    db.set_settings({"sftp_port": str(port), "ftp_port": "0" if sftp_only else "2121",
+                     "recycle_enabled": "0"})
     group_id = None
     for group in db.list_groups():
         if group.get("name") == "soak":
@@ -271,7 +282,9 @@ class Load:
         self.keep_files = max(2, int(keep_files or 0))
         self.stop = threading.Event()
         self.lock = threading.Lock()
-        self.stats = {"ok": 0, "fail": 0, "bytes_up": 0, "bytes_down": 0, "errors": []}
+        self.stats = {"ok": 0, "fail": 0, "bytes_up": 0, "bytes_down": 0, "errors": [],
+                      # 2.1.28：每线程各自的活动计数，避免「4 线程只有 1 条在干活」也判正式负载
+                      "workers": [0] * max(1, threads)}
         self._workers: list[threading.Thread] = []
 
     def _count(self, key: str, nbytes: int = 0, err: str = "") -> None:
@@ -329,6 +342,8 @@ class Load:
                             except Exception:  # noqa: BLE001 - 别的线程可能已删
                                 pass
                         self._count("ok")
+                        with self.lock:
+                            self.stats["workers"][index] += 1
                 finally:
                     try:
                         sftp.close()
@@ -405,13 +420,28 @@ def run(args) -> int:
     print("服务已就绪：127.0.0.1:%d（数据目录 %s，pid %s）" % (args.port, data_dir, external_pid))
 
     started = time.time()
+    started_mono = time.monotonic()   # 单调时钟计量实际运行时长，墙钟只作显示
+    planned_seconds = float(args.hours) * 3600.0
+    run_id = "%s-%s" % (time.strftime("%Y%m%d%H%M%S", time.localtime(started)),
+                        uuid.uuid4().hex[:8])
+    log_dir = data_dir / "logs"
+    log_baseline = dir_bytes(log_dir) if log_dir.exists() else 0
     meta = {"version": _app_version(), "started": now_text(started), "hours": args.hours,
             "port": args.port, "load_threads": args.load_threads, "file_mb": args.file_mb,
             "sample_seconds": args.sample_seconds, "criteria": CRITERIA,
+            "max_disk_gb": args.max_disk_gb, "min_free_gb": args.min_free_gb,
+            "run_id": run_id, "planned_seconds": planned_seconds,
+            "quota_seconds": args.quota_seconds,
+            "log_baseline_bytes": log_baseline,
             "host": os.environ.get("COMPUTERNAME", socket.gethostname()),
-            "python": py, "root": str(root)}
+            "python": py, "root": str(root),
+            "subject": args.subject or ("exe" if args.keep_server else "源码运行时")}
     _write_state(state_path, {"meta": meta, "samples": 0, "quotas": [], "scans": {},
-                              "done": False, "pid": external_pid})
+                              "done": False, "pid": external_pid, "run_id": run_id,
+                              "completion": {"done": False, "run_id": run_id,
+                                             "planned_seconds": planned_seconds,
+                                             "actual_seconds": 0.0,
+                                             "end_reason": "running"}})
 
     load = Load("127.0.0.1", args.port, "soak", "Soak#2026!pass", root,
                 threads=args.load_threads, file_mb=args.file_mb, keep_files=args.keep_files)
@@ -423,11 +453,13 @@ def run(args) -> int:
     scans: dict[str, float] = {"first": scan_cost(root)}
     next_quota = started + args.quota_seconds
     deadline = started + args.hours * 3600
+    ended_reason = "error"   # 默认按异常算，正常路径自己覆盖成 deadline / interrupt / disk
     web_port = _web_port(data_dir)
     try:
         while True:
             now = time.time()
             row = {"at": now_text(now), "elapsed_min": round((now - started) / 60.0, 1),
+                   "run_id": run_id,
                    "rss_mb": process_rss_mb(external_pid) if external_pid else None,
                    "threads": None, "restarts": None, "sessions": None,
                    "ok": load.stats["ok"], "fail": load.stats["fail"],
@@ -440,31 +472,62 @@ def run(args) -> int:
                 row["sessions"] = parse_metric(text, "wftp_sessions")
             except Exception:  # noqa: BLE001 - 管理台没开也不该中断长稳
                 pass
+            # 磁盘保护：数据目录超上限、或整卷快写满，立刻收工出报告（别把用户盘写死）
+            data_gb = dir_bytes(data_dir) / (1024 ** 3)
+            disk_free = free_gb(data_dir)
+            row["data_gb"] = round(data_gb, 2)
+            row["free_gb"] = round(disk_free, 2)
             samples.append(row)
             _append_jsonl(samples_path, row)
+            if data_gb > args.max_disk_gb or (0 <= disk_free < args.min_free_gb):
+                print("[%s] 磁盘保护触发：数据 %.2f GB（上限 %.2f）、剩余 %.2f GB（下限 %.2f）"
+                      % (now_text(now), data_gb, args.max_disk_gb, disk_free, args.min_free_gb))
+                meta["abort"] = "disk"
+                ended_reason = "disk"
+                break
             if now >= next_quota:
                 quotas.append(quota_check(root))
                 quotas[-1]["at"] = now_text(now)
+                quotas[-1]["elapsed_min"] = round((now - started) / 60.0, 1)
                 scans["last"] = scan_cost(root)
                 _write_state(state_path, {"meta": meta, "samples": len(samples),
                                           "quotas": quotas, "scans": scans, "done": False,
-                                          "pid": external_pid,
+                                          "pid": external_pid, "run_id": run_id,
+                                          "completion": {"done": False, "run_id": run_id,
+                                                         "planned_seconds": planned_seconds,
+                                                         "actual_seconds": round(time.monotonic() - started_mono, 1),
+                                                         "end_reason": "running"},
                                           "last_sample": row})
                 print("[%s] 对账点 %d：偏差 %.3f%%" % (now_text(now), len(quotas),
                                                    quotas[-1]["drift_pct"]))
                 next_quota += args.quota_seconds
             if now >= deadline:
+                ended_reason = "deadline"
                 break
             time.sleep(max(1.0, float(args.sample_seconds)))
     except KeyboardInterrupt:
-        print("收到中断，按当前数据出报告")
+        ended_reason = "interrupt"
+        print("收到中断，按当前数据出报告（结论只会是「未完成」）")
     finally:
         load.stop_all()
-        log_growth = dir_bytes(log_dir) if log_dir.exists() else 0
-        result = evaluate(samples, quotas, scans, log_growth, load.stats)
+        actual_seconds = round(time.monotonic() - started_mono, 1)
+        log_end = dir_bytes(log_dir) if log_dir.exists() else 0
+        log_growth = log_end - log_baseline if log_end >= log_baseline else log_end
+        reached = ended_reason == "deadline" and actual_seconds + 1.0 >= planned_seconds
+        completion = {"done": reached, "run_id": run_id, "end_reason": ended_reason,
+                      "planned_seconds": planned_seconds, "actual_seconds": actual_seconds,
+                      "ended_at": now_text()}
+        log_info = {"baseline": log_baseline, "end": log_end, "growth": log_growth}
+        load_stats = dict(load.stats)
+        result = judge(meta, samples, quotas, scans, log_growth, load_stats,
+                       completion, log_info)
         _write_state(state_path, {"meta": meta, "samples": len(samples), "quotas": quotas,
-                                  "scans": scans, "done": True,
+                                  "scans": scans, "done": completion["done"],
+                                  "run_id": run_id, "completion": completion, "log": log_info,
                                   "verdict": result["verdict"], "checks": result["checks"],
+                                  "evidence": result.get("evidence") or [],
+                                  "reason": result.get("reason", ""),
+                                  "workers": list(load_stats.get("workers") or []),
                                   "load_errors": load.stats["errors"][:10]})
         report = render_report(meta, result, samples, quotas, scans,
                                load.stats["errors"][:5])
@@ -476,7 +539,7 @@ def run(args) -> int:
                 proc.wait(timeout=30)
             except Exception:  # noqa: BLE001
                 pass
-    return 0 if result["verdict"] == "通过" else 1
+    return verdict_exit_code(result["verdict"])
 
 
 def _app_version() -> str:
@@ -503,6 +566,188 @@ def _write_state(path: Path, data: dict) -> None:
 
 
 # ---------------------------------------------------------------- 判定
+def _num_between(item: dict, key: str) -> float | None:
+    """取一个必须是非负有限数的字段；None / 空串 / 非数字一律当「缺失」返回 None。"""
+    value = item.get(key)
+    if value is None or value == "":
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return number
+
+
+def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans: dict,
+                      completion: dict, log: dict, load_stats: dict) -> list[dict]:
+    """先判「这份证据够不够正式验收」，再谈八项阈值。
+
+    2.1.28 新增（Codex 2.1.27 长稳补充审查 P0）：只跑 10 分钟、遥测全空、
+    对账点一个没有的合成数据，以前会被判「通过」——那是把证据缺失当成了指标达标。
+    这里把「必须跑满」与「缺证据绝不判通过」两条线单独列成检查项。
+    """
+    checks: list[dict] = []
+    planned = _num_between(meta, "planned_seconds") or 0.0
+    sample_seconds = _num_between(meta, "sample_seconds") or 60.0
+    quota_seconds = _num_between(meta, "quota_seconds") or 6 * 3600.0
+    run_id = (completion or {}).get("run_id") or meta.get("run_id")
+
+    def add(key: str, ok_flag: bool, text: str, actual: str) -> None:
+        checks.append({"key": key, "text": text, "ok": bool(ok_flag), "actual": actual})
+
+    verdict_done = bool((completion or {}).get("done"))
+    reason = (completion or {}).get("end_reason") or "未知"
+    actual_seconds = _num_between(completion or {}, "actual_seconds") or 0.0
+    add("run_complete", verdict_done and actual_seconds + 1.0 >= planned and planned > 0,
+        "跑满计划时长", "实际 %.1f 秒 / 计划 %.1f 秒，结束原因 %s"
+        % (actual_seconds, planned, {"deadline": "到点", "interrupt": "人工中断",
+                                     "error": "异常", "disk": "磁盘保护"}.get(reason, reason)))
+
+    # 采样连续性：末点要覆盖到计划尾，相邻两点不能断档超过 2 个采样周期
+    gaps: list[float] = []
+    for prev, cur in zip(samples, samples[1:]):
+        a, b = _num_between(prev, "elapsed_min"), _num_between(cur, "elapsed_min")
+        if a is not None and b is not None:
+            gaps.append(b - a)
+    worst_gap = max(gaps) if gaps else 0.0
+    span_min = _num_between(samples[-1], "elapsed_min") if samples else None
+    covered = bool(samples) and span_min is not None and \
+        span_min * 60.0 + sample_seconds >= planned
+    add("samples_cover", covered and worst_gap * 60.0 <= 2.0 * sample_seconds,
+        "采样覆盖全程且无断档",
+        ("共 %d 点，末点 %.1f 分钟，最大间隔 %.1f 分钟"
+         % (len(samples), span_min or 0, worst_gap)) if samples else "没有任何采样")
+
+    same_run = bool(run_id) and all(s.get("run_id") in (None, run_id) for s in samples) \
+        and len({s.get("run_id") for s in samples if s.get("run_id")}) <= 1
+    add("run_id_single", same_run, "样本同属一次运行",
+        "run_id=%s，样本中出现的 run_id %s"
+        % (run_id, sorted({str(s.get("run_id")) for s in samples})[:3]))
+
+    # 对账点：72 小时 / 每 6 小时 = 12 个，须落在各自预定时间点附近，不能重复凑数
+    expected = int(planned // quota_seconds) if quota_seconds > 0 else 0
+    marks: list[float] = []
+    tolerant = 0
+    for index, item in enumerate(quotas, start=1):
+        minute = _num_between(item, "elapsed_min")
+        want = index * quota_seconds / 60.0
+        if minute is None:
+            continue
+        if abs(minute - want) <= 0.25 * quota_seconds / 60.0:
+            tolerant += 1
+        marks.append(minute)
+    add("quota_points", expected > 0 and len(quotas) >= expected and tolerant >= expected,
+        "对账点按预定时间到齐",
+        "应有 %d 个（每 %.0f 小时），实有 %d 个，落在预定时间点 %d 个"
+        % (expected, quota_seconds / 3600.0, len(quotas), tolerant))
+
+    # 首末窗口遥测必须有真值；「None」不等于 0 次重启、0 增长
+    def window(values: list) -> tuple[float, float | None]:
+        nums = [v for v in values if v is not None]
+        return (float(len(nums)) / len(values) if values else 0.0, _median(nums) if nums else None)
+    head, tail = samples[:60], samples[-60:]
+    for key in ("threads", "rss_mb", "restarts", "run_count"):
+        ratio_head, _ = window([s.get(key) for s in head])
+        ratio_tail, tail_median = window([s.get(key) for s in tail])
+        if key == "rss_mb":
+            add("rss_windows", ratio_head >= 0.9 and ratio_tail >= 0.9 and tail_median is not None,
+                "内存首末窗口有实测值",
+                "首窗 %.0f%% / 末窗 %.0f%% 有值" % (ratio_head * 100, ratio_tail * 100))
+        if key == "threads":
+            add("threads_windows", ratio_head >= 0.9 and ratio_tail >= 0.9 and tail_median is not None,
+                "线程首末窗口有实测值",
+                "首窗 %.0f%% / 末窗 %.0f%% 有值" % (ratio_head * 100, ratio_tail * 100))
+    add("counters_present",
+        _num_between(samples[-1], "restarts") is not None
+        and _num_between(samples[-1], "run_count") is not None,
+        "重启/启动计数可核验",
+        "末点 restarts=%s，run_count=%s" % (samples[-1].get("restarts"),
+                                            samples[-1].get("run_count")) if samples else "无采样")
+
+    # 计数只能单调不减
+    regressed = False
+    last_ok = last_fail = -1
+    for item in samples:
+        cur_ok, cur_fail = _num_between(item, "ok"), _num_between(item, "fail")
+        if cur_ok is not None and last_ok >= 0 and cur_ok < last_ok:
+            regressed = True
+        if cur_fail is not None and last_fail >= 0 and cur_fail < last_fail:
+            regressed = True
+        if cur_ok is not None:
+            last_ok = cur_ok
+        if cur_fail is not None:
+            last_fail = cur_fail
+    add("counters_monotonic", not regressed, "负载计数不回退",
+        "成功/失败累计单调递减" if regressed else "成功/失败累计单调不减")
+
+    add("scans_present", bool(scans.get("first")) and bool(scans.get("last")),
+        "扫描首末两次都有值",
+        "首次 %s / 末次 %s" % (scans.get("first"), scans.get("last")))
+
+    add("log_window", _num_between(log or {}, "baseline") is not None
+        and _num_between(log or {}, "end") is not None,
+        "日志有本次基线与末值",
+        "基线 %s / 末值 %s" % (_size((log or {}).get("baseline")),
+                              _size((log or {}).get("end"))))
+
+    workers = [int(x or 0) for x in (load_stats.get("workers") or [])]
+    want_workers = int(_num_between(meta, "load_threads") or 0)
+    active = [w for w in workers if w > 0]
+    add("workers_active", want_workers <= 1 or len(active) >= want_workers,
+        "每条负载线程都有活动", "线程 %d 条，有活动 %d 条：%s"
+        % (want_workers, len(active), workers))
+    return checks
+
+
+def judge(meta: dict, samples: list[dict], quotas: list[dict], scans: dict, log_growth: int,
+          load_stats: dict, completion: dict | None = None, log: dict | None = None) -> dict:
+    """正式入口：先验证据，再验八项阈值，最后给四态结论。
+
+    结论只有四种：
+    - `短跑`：计划时长 < 1 小时（冒烟），只代表本次短跑，绝不冒充 72 小时验收；
+    - `未完成`：没跑满计划（中断 / 异常 / 磁盘保护 / 到点但时长不足）；
+    - `证据不足`：跑满了，但采样、对账、遥测、扫描、日志有缺口，不能拿零值充实测；
+    - 证据完整之后才可能是 `通过` / `未通过`。
+    """
+    planned = _num_between(meta, "planned_seconds") or 0.0
+    metrics = evaluate(samples, quotas, scans, log_growth, load_stats)
+    smoke = 0 < planned < 3600.0
+    evidence = validate_evidence(meta, samples, quotas, scans, completion or {}, log or {},
+                                 load_stats)
+    if not samples:
+        return {"verdict": "未完成", "checks": metrics["checks"], "evidence": evidence,
+                "smoke": smoke,
+                "reason": "没有任何采样，不能判长稳"}
+    if smoke:
+        bad = [c for c in metrics["checks"] if not c["ok"]]
+        verdict = "短跑" if not bad else "未通过"
+        return {"verdict": verdict, "checks": metrics["checks"], "evidence": evidence,
+                "smoke": True,
+                "reason": "计划不足 1 小时，只能算冒烟，不代表 72 小时长稳"}
+    missing = [c for c in evidence if not c["ok"]]
+    done = bool((completion or {}).get("done"))
+    if not done:
+        verdict = "未完成"
+        reason = "没有跑满计划时长（结束原因：%s）" % (
+            {"deadline": "到点", "interrupt": "人工中断", "error": "异常",
+             "disk": "磁盘保护"}.get((completion or {}).get("end_reason") or "", "未知"))
+    elif missing:
+        verdict = "证据不足"
+        reason = "证据缺口 %d 项：%s" % (len(missing), "、".join(c["text"] for c in missing[:4]))
+    else:
+        verdict = metrics["verdict"]
+        reason = "" if verdict == "通过" else "八项阈值有超标"
+    return {"verdict": verdict, "checks": metrics["checks"], "evidence": evidence,
+            "smoke": False, "reason": reason}
+
+
+def verdict_exit_code(verdict: str) -> int:
+    """退出码：通过/短跑 0，未通过 1，未完成/证据不足 2。"""
+    return {"通过": 0, "短跑": 0, "未通过": 1}.get(verdict, 2)
+
+
 def evaluate(samples: list[dict], quotas: list[dict], scans: dict, log_growth: int,
              load_stats: dict) -> dict:
     """按 CRITERIA 逐条判定，返回 {verdict, checks}。纯函数，方便单测。"""
@@ -572,12 +817,21 @@ def render_report(meta: dict, result: dict, samples: list[dict], quotas: list[di
                   scans: dict, errors: list[str] | None = None) -> str:
     lines = ["# 唯识科技SFTP 长稳验证报告（%s）" % meta.get("version", ""), "",
              "- 时间：%s 起，计划 %.1f 小时" % (meta.get("started", ""), float(meta.get("hours") or 0)),
+             "- 实测对象：%s" % (meta.get("subject") or meta.get("python") or "未记录"),
              "- 负载：%s 线程 × %s MB 上传/下载/列目录/改名/删除（真实 SFTP 协议）"
              % (meta.get("load_threads"), meta.get("file_mb")),
              "- 采样：每 %s 秒一次，共 %d 点；对账点 %d 个"
              % (meta.get("sample_seconds"), len(samples), len(quotas)),
-             "- 结论：**%s**" % result["verdict"], "",
-             "| 判据 | 实测 | 结论 |", "| --- | --- | --- |"]
+             "- 结论：**%s**" % result["verdict"], ""]
+    if result.get("reason"):
+        lines += ["- 判定依据：%s" % result["reason"], ""]
+    if result.get("evidence"):
+        lines += ["## 验收资格（先验证据，再验阈值）", "", "| 项目 | 实测 | 结论 |", "| --- | --- | --- |"]
+        for item in result["evidence"]:
+            lines.append("| %s | %s | %s |" % (item["text"], item["actual"],
+                                              "通过" if item["ok"] else "**不满足**"))
+        lines += [""]
+    lines += ["## 八项阈值", "", "| 判据 | 实测 | 结论 |", "| --- | --- | --- |"]
     for item in result["checks"]:
         lines.append("| %s | %s | %s |" % (item["text"], item["actual"],
                                           "通过" if item["ok"] else "**未通过**"))
@@ -615,21 +869,30 @@ def _size(value) -> str:
 
 
 def report_only(data_dir: Path) -> int:
+    """按归档证据重算，只读已落盘的终态，不去现读可能已经变化的日志目录。"""
     state = json.loads((data_dir / "soak-state.json").read_text(encoding="utf-8"))
     samples = [json.loads(line) for line in
                (data_dir / "soak-samples.jsonl").read_text(encoding="utf-8").splitlines() if line]
-    log_dir = data_dir / "logs"
-    log_growth = dir_bytes(log_dir) if log_dir.exists() else 0
+    meta = state.get("meta") or {}
+    quotas = state.get("quotas") or []
+    scans = state.get("scans") or {}
+    completion = state.get("completion")
+    log_info = state.get("log")
+    if completion is None:   # 旧版 state 没有完成标志：不臆造，按「未完成」处理
+        completion = {"done": False, "run_id": state.get("run_id") or meta.get("run_id"),
+                      "end_reason": "legacy", "planned_seconds": meta.get("planned_seconds") or 0,
+                      "actual_seconds": ((samples[-1].get("elapsed_min") or 0) * 60.0)
+                      if samples else 0.0}
+    log_growth = int((log_info or {}).get("growth") or 0)
     load_stats = {"ok": samples[-1]["ok"] if samples else 0,
-                  "fail": samples[-1]["fail"] if samples else 0}
-    result = evaluate(samples, state.get("quotas") or [], state.get("scans") or {},
-                      log_growth, load_stats)
-    text = render_report(state.get("meta") or {}, result, samples,
-                         state.get("quotas") or [], state.get("scans") or {},
+                  "fail": samples[-1]["fail"] if samples else 0,
+                  "workers": (state.get("workers") or [])}
+    result = judge(meta, samples, quotas, scans, log_growth, load_stats, completion, log_info)
+    text = render_report(meta, result, samples, quotas, scans,
                          state.get("load_errors") or [])
     (data_dir / "SOAK-REPORT.md").write_text(text, encoding="utf-8")
     print(text)
-    return 0 if result["verdict"] == "通过" else 1
+    return verdict_exit_code(result["verdict"])
 
 
 def main(argv=None) -> int:
@@ -642,10 +905,16 @@ def main(argv=None) -> int:
     parser.add_argument("--file-mb", type=int, default=4)
     parser.add_argument("--keep-files", type=int, default=300,
                         help="存留池大小（份）；全删干净看不出扫描/配额退化")
+    parser.add_argument("--max-disk-gb", type=float, default=6.0,
+                        help="数据目录占用上限（GB），超了自动停并出报告")
+    parser.add_argument("--min-free-gb", type=float, default=2.0,
+                        help="整卷剩余空间下限（GB），低于它自动停并出报告")
     parser.add_argument("--port", type=int, default=2222)
     parser.add_argument("--python", default=None, help="起服务用的解释器（默认本进程解释器）")
     parser.add_argument("--keep-server", action="store_true", help="服务已在跑，不自起")
     parser.add_argument("--pid", type=int, default=0, help="外部已启动服务的 pid（配合 --keep-server，取内存用）")
+    parser.add_argument("--subject", default="",
+                        help="实测对象（打包 EXE 路径 / 版本 / SHA-256 或源码提交），写进报告与 state")
     parser.add_argument("--report", nargs="?", const="", default=None,
                         help="只按已有数据出报告（可带目录）")
     args = parser.parse_args(argv)

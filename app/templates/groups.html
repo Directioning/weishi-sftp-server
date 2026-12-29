@@ -51,6 +51,9 @@
             {% else %}
               <span class="muted">不限制</span>
             {% endif %}
+            {% if g.scan and g.scan.hint %}
+              <div class="muted" data-scan-hint="{{ 'running' if g.scan.running else 'slow' }}">{{ g.scan.hint }}</div>
+            {% endif %}
           </td>
           <td class="num">{{ g.user_count }}</td>
           <td>

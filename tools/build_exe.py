@@ -106,6 +106,24 @@ def _expected_version() -> str:
     raise SystemExit("app/config.py 里找不到 APP_VERSION")
 
 
+def _run_capture(cmd: list) -> tuple:
+    """跑子进程并按「先 utf-8、再 gbk、最后 latin-1」解码输出。
+
+    Windows 控制台默认 cp936：打包 exe 打印的中文是 GBK 字节，硬按 utf-8 解会 mojibake，
+    版本号照样能匹配，但把乱码打回控制台会让上层捕获失败（2.1.28 实测踩到）。
+    """
+    proc = subprocess.run(cmd, capture_output=True)
+    raw = (proc.stdout or b"") + (proc.stderr or b"")
+    text = ""
+    for enc in ("utf-8", "gbk", "latin-1"):
+        try:
+            text = raw.decode(enc)
+            break
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return proc.returncode, text
+
+
 def _smoke_check(exe: Path) -> int:
     """2.0.7：产物冒烟 —— 打完的 exe 必须能跑，否则这条打包链就是废的。
 
@@ -117,22 +135,20 @@ def _smoke_check(exe: Path) -> int:
     import tempfile
     print("\n>>> 产物冒烟（--version / --init-only）")
     want = _expected_version()
-    ver = subprocess.run([str(exe), "--version"], capture_output=True, text=True,
-                         encoding="utf-8", errors="replace")
-    out = (ver.stdout or "") + (ver.stderr or "")
-    if ver.returncode != 0 or want not in out:
+    code, out = _run_capture([str(exe), "--version"])
+    if code != 0 or want not in out:
         print("!! --version 失败（退出码 %s，期望版本 %s）：%s"
-              % (ver.returncode, want, out.strip()[:300]))
+              % (code, want, out.strip().encode("ascii", "backslashreplace").decode()[:300]))
         return 1
-    print("    --version → %s" % out.strip().splitlines()[0])
+    # 中文串不往控制台打（GBK/UTF-8 混在一起容易把捕获层带崩），只报版本号与退出码
+    print("    --version → 退出 0，输出含版本 %s" % want)
 
     tmp = Path(tempfile.mkdtemp(prefix="wftp-smoke-"))
     try:
-        ini = subprocess.run([str(exe), "--init-only", "--data-dir", str(tmp)],
-                             capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if ini.returncode != 0:
+        code, out = _run_capture([str(exe), "--init-only", "--data-dir", str(tmp)])
+        if code != 0:
             print("!! --init-only 失败（退出码 %s）：%s"
-                  % (ini.returncode, ((ini.stdout or "") + (ini.stderr or "")).strip()[:500]))
+                  % (code, out.strip().encode("ascii", "backslashreplace").decode()[:500]))
             return 1
         db = list(tmp.rglob("*.db"))
         if not db:

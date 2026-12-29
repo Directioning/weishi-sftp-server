@@ -27,6 +27,12 @@ def build(app, ctx):
         for item in items:
             item["usage"] = sftp_app.group_usage(item["root_dir"]) if os.path.isdir(item["root_dir"]) else 0
             item["volume"] = volume_info(item["root_dir"])
+            # 2.1.28：大目录体验——只读扫描进度快照（不触发扫描），
+            # 扫得慢/文件多时页面直接给一句可执行建议，扫的过程中显示「扫到哪了」。
+            try:
+                item["scan"] = storage.scan_status(item["root_dir"])
+            except Exception:  # noqa: BLE001 - 进度读不到不该把列表页拖垮
+                item["scan"] = {}
         return render_template("groups.html", groups=items, active="groups")
 
 

@@ -29,23 +29,86 @@ _cache: dict[str, dict] = {}
 _scanning: set[str] = set()
 _last_error: dict[str, str] = {}
 
+# ── 2.1.28 大目录体验 ────────────────────────────────────────────────────────
+# 口径：**不改扫描算法**（还是 os.walk 全量数一遍，预算与后台补全跟以前一样），
+# 补的是「看得见」：扫描进行中报已扫文件/目录数与已用秒数，扫完记本次耗时；
+# 文件数到 BIG_FILES 或单次扫描超过 SLOW_SECONDS 就给一句可执行建议。
+# 阈值写死不做成设置项——少一个假承诺面（与 drill 的体积上限同思路）。
+SLOW_SECONDS = 5.0
+BIG_FILES = 20000
+_progress: dict[str, dict] = {}
+
+
+def _progress_start(root: str) -> dict:
+    item = {"root": root, "running": True, "dirs": 0, "files": 0, "bytes": 0,
+            "started_at": time.time(), "seconds": 0.0, "complete": False,
+            "finished_at": 0.0, "at": time.time()}
+    with _lock:
+        _progress[root] = item
+    return item
+
+
+def bigdir_hint(files: int, seconds: float, running: bool = False, dirs: int = 0) -> str:
+    """给页面用的一句话：扫描中报进度，扫完只在「大/慢」时给建议，其余返回空串。"""
+    if running:
+        return "正在统计：已扫 %s 个文件 / %s 个目录，已用 %.0f 秒" % (
+            format(int(files), ","), format(int(dirs), ","), max(0.0, seconds))
+    if int(files) >= BIG_FILES or float(seconds) >= SLOW_SECONDS:
+        return ("目录较大（%s 个文件，本次统计 %.1f 秒）：配额统计与容量刷新会变慢，"
+                "建议按子目录拆到不同账号组，或定期清理历史文件" % (
+            format(int(files), ","), float(seconds)))
+    return ""
+
 
 def _scan(root: str, budget: float = 0.0) -> tuple[int, bool]:
-    """扫描目录，返回 (总字节, 是否扫完)。budget<=0 表示不限时。"""
+    """扫描目录，返回 (总字节, 是否扫完)。budget<=0 表示不限时。
+
+    2.1.28：扫描过程中把「已扫目录数 / 文件数 / 字节 / 已用秒数」写进 _progress，
+    供管理台轮询显示进度；算法本身（os.walk + 预算 + 后台补全）没有改动。
+    """
     total = 0
-    deadline = time.perf_counter() + budget if budget > 0 else None
+    dirs = 0
+    seen = 0
+    started = time.perf_counter()
+    deadline = started + budget if budget > 0 else None
+    prog = _progress_start(root)
+
+    def _mark(complete: bool) -> None:
+        elapsed = time.perf_counter() - started
+        with _lock:
+            item = _progress.get(root)
+            if not item:
+                return
+            item.update({"dirs": dirs, "files": seen, "bytes": total,
+                         "seconds": round(elapsed, 2), "running": not complete,
+                         "complete": complete, "at": time.time()})
+            if complete:
+                item["finished_at"] = time.time()
+
     try:
         for current, _dirs, files in os.walk(root):
+            dirs += 1
             for name in files:
+                seen += 1
                 try:
                     total += os.path.getsize(os.path.join(current, name))
                 except OSError:
                     log.debug("storage.py:39 except OSError:", exc_info=True)
                     continue
-            if deadline is not None and time.perf_counter() > deadline:
+            if seen and seen % 500 == 0:
+                _mark(False)
+                # 2.1.28：大文件都堆在同一个目录里时，内层循环也要能按时收手
+                if deadline is not None and time.perf_counter() > deadline:
+                    return total, False
+            # 至少数到一点东西再判超时，避免极小预算下「一个文件都没扫就返回 0」
+            if deadline is not None and (dirs > 1 or seen > 0) \
+                    and time.perf_counter() > deadline:
+                _mark(False)
                 return total, False
     except OSError:
+        _mark(False)
         return total, False
+    _mark(True)
     return total, True
 
 
@@ -496,6 +559,33 @@ def describe(root: str = "") -> dict:
         return {"roots": len(_cache), "scanning": len(_scanning)}
 
 
+def scan_status(root: str = "") -> dict:
+    """2.1.28：大目录进度与耗时快照（只读，不触发扫描）。
+
+    root 为空时只看总体状态（是否有目录在扫）。页面/接口轮询这个，扫得慢也能看见「扫到哪了」。
+    """
+    key = str(root or "")
+    now = time.time()
+    with _lock:
+        item = dict(_progress.get(key) or {})
+        entry = dict(_cache.get(key) or {}) if key else {}
+    files = int(item.get("files") or 0)
+    dirs = int(item.get("dirs") or 0)
+    running = bool(item.get("running"))
+    seconds = float(item.get("seconds") or 0.0)
+    if running:
+        seconds = max(0.0, now - float(item.get("started_at") or now))
+    slow = (not running) and (seconds >= SLOW_SECONDS or files >= BIG_FILES)
+    return {"root": key, "known": bool(item), "running": running,
+            "files": files, "dirs": dirs,
+            "bytes": int(item.get("bytes") or entry.get("bytes") or 0),
+            "seconds": round(seconds, 2), "slow": slow, "slow_limit": SLOW_SECONDS,
+            "big_files": BIG_FILES, "complete": bool(item.get("complete", False)),
+            "scanning": running or bool(entry.get("scanning")),
+            "at": item.get("at") or entry.get("at") or 0,
+            "hint": bigdir_hint(files, seconds, running=running, dirs=dirs)}
+
+
 def reset_for_tests() -> None:
     with _lock:
         _cache.clear()
@@ -503,6 +593,8 @@ def reset_for_tests() -> None:
         _last_error.clear()
         # 2.1.25：_unbanked 也要清，否则上一个用例留下的「未入账字节」串到下一个用例
         _unbanked.clear()
+        # 2.1.28：扫描进度是运行态，用例之间不该串
+        _progress.clear()
     with _reserve_lock:
         _reservations.clear()
     reset_stats()

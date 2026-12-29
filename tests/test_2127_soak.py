@@ -164,7 +164,7 @@ def main() -> int:
     ok("启动次数可读", int(boot.get("run_count") or 0) >= 1, str(boot.get("run_count")))
     ok("重启次数默认 0", int(metrics._proc_stats().get("restarts") or 0) == 0)
 
-    # 16) 报告只读模式能在已有数据上重算
+    # 16) 报告只读模式：旧 state 没有完成标志，2.1.28 起只能判「未完成」（退出码 2）
     state_dir = TMP / "report"
     state_dir.mkdir(parents=True, exist_ok=True)
     import json
@@ -175,7 +175,7 @@ def main() -> int:
     (state_dir / "soak-samples.jsonl").write_text(
         "\n".join(json.dumps(s) for s in good) + "\n", encoding="utf-8")
     code = lr.report_only(state_dir)
-    ok("report_only 返回 0（通过）", code == 0, str(code))
+    ok("report_only 旧 state 返回 2（未完成）", code == 2, str(code))
     ok("report_only 落报告文件", (state_dir / "SOAK-REPORT.md").exists())
 
     print("== 2.1.27 长稳验证器自测：通过 %d 项，失败 %d 项 ==" % (COUNT - len(FAILS), len(FAILS)))
