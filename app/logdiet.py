@@ -41,6 +41,10 @@ LEVEL_TEXT = {OK: "占用正常", WARN: "偏大，已自动收紧", BAD: "超阈
 SAMPLE_INTERVAL = 3600
 SAMPLE_MIN_SPAN = 6 * 3600
 SAMPLE_KEEP = 400
+# 2.1.40：只用最近 7 天的采样做拟合（更早的采样被轮转吃掉，拟合到跨度太大没意义）；
+# 最后一条采样超过 24 小时视为不新鲜，直接不预测——宁可不说，也别拿过期样本骗人。
+FIT_WINDOW = 7 * 86400
+SAMPLE_STALE = 24 * 3600
 
 
 def archive_dir() -> Path:
@@ -193,17 +197,47 @@ def note_sample(current_bytes: int, now: float | None = None) -> bool:
     return True
 
 
+def _fit_slope(points: list[tuple[float, float]]) -> float:
+    """最小二乘拟合斜率（字节/秒）。点共用一条直线时退化成首末两点算法。
+
+    2.1.40：原来只拿首末两点估斜率，中间抖动（夜里停摆、白天暴涨）会让预测翻倍或腰斩；
+    多点线性拟合把每条采样都用上，抖动被摊平。
+    """
+    if len(points) < 2:
+        return 0.0
+    t0 = float(points[0][0])
+    xs = [float(p[0]) - t0 for p in points]
+    ys = [float(p[1]) for p in points]
+    n = float(len(xs))
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    sxx = sum((x - mx) ** 2 for x in xs)
+    if sxx <= 0:
+        # 所有点同一时刻（时间戳相同）：退化成首末两点，避免除零
+        span = float(points[-1][0]) - t0
+        if span <= 0:
+            return 0.0
+        return (float(points[-1][1]) - float(points[0][1])) / span
+    sxy = sum((xs[i] - mx) * (ys[i] - my) for i in range(len(xs)))
+    return sxy / sxx
+
+
 def forecast(limit_bytes: int = 0, current_bytes: int | None = None,
              samples: list[dict[str, Any]] | None = None,
              now: float | None = None) -> dict[str, Any]:
-    """按采样算「几天打满」。样本不足就明说不足，不外推、不填 0。"""
+    """按采样算「几天打满」。样本不足就明说不足，不外推、不填 0。
+
+    2.1.40：① 斜率改成「最近 7 天采样多点线性拟合」，不再只取首末两点；
+    ② 最后一条采样超过 24 小时就不预测（样本不新鲜，宁可不说）。
+    """
     limit = int(limit_bytes or max_file_bytes())
     rows = _read_samples() if samples is None else list(samples)
     cur = int(current_bytes if current_bytes is not None else
               sum(p.stat().st_size for p in _log_files() if p.exists()))
     stamp = time.time() if now is None else float(now)
     base = {"limit_bytes": limit, "limit_text": _mb(limit), "bytes": cur, "bytes_text": _mb(cur),
-            "samples": len(rows), "per_day": None, "per_day_text": "", "days_left": None}
+            "samples": len(rows), "samples_used": 0, "method": "", "stale": False,
+            "sample_age_hours": None, "per_day": None, "per_day_text": "", "days_left": None}
     if cur and limit and cur > limit:
         base["text"] = "当前日志占 %s，已超 %s 上限，下次维护会轮转" % (_mb(cur), _mb(limit))
         base["state"] = "over"
@@ -213,14 +247,28 @@ def forecast(limit_bytes: int = 0, current_bytes: int | None = None,
         base["state"] = "no_sample"
         return base
     first, last = rows[0], rows[-1]
-    span = float(last["t"]) - float(first["t"])
+    last_t = float(last["t"])
+    span = last_t - float(first["t"])
     if span < SAMPLE_MIN_SPAN:
         base["text"] = ("当前日志占 %s / 增长样本仅 %.1f 小时，不足 6 小时，暂不预测几天打满"
                         % (_mb(cur), span / 3600.0))
         base["state"] = "short_span"
         return base
-    grown = float(last["bytes"]) - float(first["bytes"])
-    per_day = grown / (span / 86400.0)
+    age = stamp - last_t
+    base["sample_age_hours"] = round(age / 3600.0, 1)
+    if age > SAMPLE_STALE:
+        base["stale"] = True
+        base["text"] = ("当前日志占 %s / 增长样本最后一条是 %.1f 小时前，已超过 24 小时，"
+                        "样本不新鲜，暂不预测几天打满" % (_mb(cur), age / 3600.0))
+        base["state"] = "stale"
+        return base
+    points = [(float(r["t"]), float(r["bytes"])) for r in rows
+              if last_t - float(r["t"]) <= FIT_WINDOW]
+    if len(points) < 2:
+        points = [(last_t - span, float(first["bytes"])), (last_t, float(last["bytes"]))]
+    base["samples_used"] = len(points)
+    base["method"] = "fit"
+    per_day = _fit_slope(points) * 86400.0
     base["per_day"] = round(per_day, 1)
     base["per_day_text"] = _mb(abs(per_day)) + "/天"
     if per_day <= 0:
@@ -231,11 +279,12 @@ def forecast(limit_bytes: int = 0, current_bytes: int | None = None,
     left = max(0.0, (float(limit) - float(cur)) / per_day)
     base["days_left"] = round(left, 1)
     if left > 365:
-        base["text"] = "当前日志占 %s / 按 %s 增长，一年内打不满" % (_mb(cur), base["per_day_text"])
+        base["text"] = "当前日志占 %s / 按 %s 增长（%d 点拟合），一年内打不满" % (
+            _mb(cur), base["per_day_text"], len(points))
         base["state"] = "far"
         return base
-    base["text"] = "当前日志占 %s / 按 %s 增长，预计 %.1f 天打满" % (
-        _mb(cur), base["per_day_text"], left)
+    base["text"] = "当前日志占 %s / 按 %s 增长（%d 点拟合），预计 %.1f 天打满" % (
+        _mb(cur), base["per_day_text"], len(points), left)
     base["state"] = "ok" if left > 7 else "soon"
     return base
 

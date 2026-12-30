@@ -629,9 +629,10 @@
       <div class="muted">经共享池发出的数据量</div>
     </div>
     <div class="stat">
+      {# 2.1.40：进入 / 放行 / 超时 / 取消 四个计数，排队状态机在日志里逐条留痕 #}
       <div class="stat-label">并发排队</div>
       <div class="stat-value">{{ THROTTLE_INFO.admission.admitted }} / {{ THROTTLE_INFO.admission.rejected }}</div>
-      <div class="muted">排队后成功 / 排队后仍被拒；最长等待 {{ THROTTLE_INFO.admission.max_wait_ms }} ms</div>
+      <div class="muted">排队后成功 / 排队后仍被拒；进入 {{ THROTTLE_INFO.admission.entered | default(0) }} 次、取消 {{ THROTTLE_INFO.admission.cancelled | default(0) }} 次；最长等待 {{ THROTTLE_INFO.admission.max_wait_ms }} ms</div>
     </div>
   </div>
   {% if THROTTLE_INFO.sched.top %}
