@@ -95,8 +95,9 @@ check("上次没记过的键不算差异（不是变化，是新增）", added.g
 check("新增的键会补进 boot.json",
       heartbeat.read_boot().get("ports_effective", {}).get("ftp") == "127.0.0.1:2121",
       str(heartbeat.read_boot().get("ports_effective")))
-check("空值不进记账", heartbeat.record_ports({"sftp": "", "ftp": "127.0.0.1:2121"}).get("effective")
-      .get("sftp", "") == "", "")
+check("空值不进记账（也不会把已记的值清成空，2.1.52 合并口径）",
+      heartbeat.record_ports({"sftp": "", "ftp": "127.0.0.1:2121"}).get("effective")
+      .get("sftp", "") == "127.0.0.1:2222", "")
 
 # ------------------------------------------------------------------- [5] 不改设置
 before = {k: db.get_setting(k, "") for k in ("sftp_host", "sftp_port", "ftp_host",

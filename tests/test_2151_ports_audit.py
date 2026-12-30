@@ -223,7 +223,7 @@ def case_wiring() -> None:
     runtime_src = (ROOT / "app" / "runtime.py").read_text(encoding="utf-8")
     check("启动记账带上版本号", "record_ports(ports, version=APP_VERSION)" in runtime_src, "")
     hb_src = (ROOT / "app" / "heartbeat.py").read_text(encoding="utf-8")
-    check("begin_start 带上一次的端口", '"ports_effective": prev_ports' in hb_src, "")
+    check("begin_start 带上一次的端口", '"ports_effective": dict(baseline)' in hb_src, "")
     check("begin_start 记上一次版本", '"prev_app_version"' in hb_src, "")
 
 

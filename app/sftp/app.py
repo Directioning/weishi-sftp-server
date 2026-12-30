@@ -117,12 +117,15 @@ class SFTPServerApp:
                 self._watchdog.start()
             # 2.1.38：把本实例的会话探针交给回收器（服务停了就摘掉）
             sessionreclaim.register_probe("SFTP", self.probe_session)
+            # 2.1.52：再把「对端清单」（本实例当前持有的 sid）交过去当第二证据
+            sessionreclaim.register_peer_list("SFTP", self.session_sids)
             log.info("SFTP 已启动 %s:%s", self.bind_host, self.bind_port)
             db.audit("server_start", path="/", detail=f"服务启动，监听 {self.bind_host}:{self.bind_port}")
             return True, "启动成功"
 
     def stop(self) -> tuple[bool, str]:
         sessionreclaim.unregister_probe("SFTP", self.probe_session)
+        sessionreclaim.unregister_peer_list("SFTP", self.session_sids)
         with self._lock:
             server, self._server = self._server, None
             if server:
@@ -254,6 +257,14 @@ class SFTPServerApp:
         except Exception:  # noqa: BLE001 - 判断不了就别下结论
             log.debug("SFTP 会话探针异常 sid=%s", sid, exc_info=True)
             return None
+
+    def session_sids(self) -> list[str]:
+        """2.1.52：本实例当前持有的会话 sid 清单（给回收器当第二证据，不是活性判断）。"""
+        try:
+            return [str(sid) for sid in list(self.sessions)]
+        except Exception:  # noqa: BLE001 - 第二证据拿不到时按「问不到」处理
+            log.debug("读取 SFTP 会话清单失败", exc_info=True)
+            return []
 
     def _idle_watchdog(self) -> None:
         while True:

@@ -197,6 +197,7 @@ def begin_start(reason: str = "", pid: int | None = None,
     # ports_effective 丢掉，等于每次重启都「没有上一次可比」，升级后端口悄然改变
     # 这件事永远只能在同一进程内比到——那正是 62871/62872 当时查不出的原因。
     prev_ports = prev.get("ports_effective")
+    baseline = prev_ports if isinstance(prev_ports, dict) else {}
     boot = {
         "version": STATE_VERSION,
         "started_ts": now,
@@ -210,7 +211,13 @@ def begin_start(reason: str = "", pid: int | None = None,
         "clean_exit": False,
         "run_count": int(prev.get("run_count") or 0) + 1,
         "prev_app_version": str(prev.get("app_version") or ""),
-        "ports_effective": prev_ports if isinstance(prev_ports, dict) else {},
+        "ports_effective": dict(baseline),
+        # 2.1.52：把「上一次」单独存一份基线。端口是分两段记的（先 SFTP/FTP，
+        # 后管理台），若拿「本次已记到的值」当基线比对，后一段就比不出差异——
+        # 管理台端口在升级后被改这件事恰好会漏报。基线整次启动内不覆盖。
+        "ports_baseline": dict(baseline),
+        "ports_reported": [],
+        "ports_pending": ["sftp", "ftp", "web"],
         "ports_prev_at": str(prev.get("ports_at") or ""),
     }
     _write_json(path_of(BOOT_NAME), boot)
@@ -234,7 +241,8 @@ def boot_info() -> dict:
         return {"started_at": "", "reason": "", "crash_streak": 0, "clean_exit": False,
                 "run_count": 0, "last_exit": "", "ports_effective": {},
                 "ports_changed": [], "ports_prev": {}, "ports_after_upgrade": False,
-                "prev_app_version": ""}
+                "prev_app_version": "", "ports_baseline": {}, "ports_reported": [],
+                "ports_pending": []}
     return boot
 
 
@@ -252,21 +260,50 @@ def record_ports(ports: dict[str, str], actor: str = "system", version: str = ""
     2.1.51 加：传入 ``version`` 时，与 ``boot.json`` 里上次启动的版本比，能判断
     「这次是不是升级后的首启」。升级后首启若端口也变了，审计与日志都写明
     「升级后首启（旧版 → 新版）」，避免把升级背锅或漏掉线索。
+
+    2.1.52 修：端口是**分两段**记的——``start_services()`` 之后先记 SFTP/FTP，
+    ``start_web()`` 之后才记管理台。以前这里把 ``ports_effective`` 整体换成
+    「本次传进来的那几键」，第一段就把上次的管理台端口冲掉了，第二段再比时
+    旧值已空、比不出差异，**管理台端口跨重启/升级后被改恰好漏报**（反过来的
+    启动顺序同理冲掉 SFTP/FTP）。现在改为：
+
+    - 「上一次」单独存一份 ``ports_baseline``（``begin_start()`` 写入，整次启动不覆盖）；
+    - ``ports_effective`` 合并写入：本次没报到的键沿用已记下的值，不整体替换；
+    - 只对**本次报到**的键做差异比对；本次全部报到完（``ports_pending`` 空）才算核对完成。
     """
-    effective = {str(k): str(v) for k, v in (ports or {}).items() if v}
+    reported = {str(k): str(v) for k, v in (ports or {}).items() if v}
     boot = read_boot()
-    prev = {str(k): str(v) for k, v in (boot.get("ports_effective") or {}).items() if v}
+    baseline_raw = boot.get("ports_baseline")
+    if not isinstance(baseline_raw, dict):
+        # 2.1.51 及更早的 boot.json 没有 ports_baseline：退回到当时记的 ports_effective
+        baseline_raw = boot.get("ports_effective") or {}
+    prev = {str(k): str(v) for k, v in baseline_raw.items() if v}
+    effective_prev = {str(k): str(v) for k, v in (boot.get("ports_effective") or {}).items() if v}
+    effective = dict(effective_prev)
+    effective.update(reported)
     prev_version = str(boot.get("prev_app_version") or "") or str(boot.get("app_version") or "")
+    upgraded = bool(version and prev_version and str(version) != prev_version)
+    done = [str(k) for k in (boot.get("ports_reported") or []) if str(k)]
     labels = {"sftp": "SFTP", "ftp": "FTP", "web": "管理台"}
     changed: list[str] = []
     for key in ("sftp", "ftp", "web"):
-        new = effective.get(key) or ""
-        old = prev.get(key) or ""
+        if key not in reported:
+            continue            # 2.1.52：本次没报到这个键，不比、也不覆盖
+        new = reported.get(key) or ""
+        # 2.1.52：本键这次启动已经报过一次，就和「刚记下的值」比（同一进程内的变化）；
+        # 第一次报到，才和上一次启动的基线比（跨重启 / 升级）。
+        old = (effective_prev.get(key) if key in done else prev.get(key)) or ""
         if old and new and old != new:
             changed.append("%s 上次 %s → 本次 %s" % (labels.get(key, key.upper()), old, new))
-    upgraded = bool(version and prev_version and str(version) != prev_version)
+    for key in reported:
+        if key not in done:
+            done.append(key)
+    pending = [k for k in ("sftp", "ftp", "web") if k not in done]
     boot["ports_effective"] = effective
     boot["ports_prev"] = prev
+    boot["ports_baseline"] = prev
+    boot["ports_reported"] = done
+    boot["ports_pending"] = pending
     boot["ports_changed"] = changed
     boot["ports_at"] = now_text()
     boot["ports_version"] = str(version or prev_version or "")
@@ -287,11 +324,15 @@ def record_ports(ports: dict[str, str], actor: str = "system", version: str = ""
                      detail=(head + text)[:200], success=False)
         except Exception:  # noqa: BLE001 - 库没起来也只丢审计，不影响启动
             log.debug("写端口差异审计失败", exc_info=True)
-    elif upgraded:
+    elif upgraded and not pending:
         log.info("升级后首启（%s → %s），监听端口与上次一致：%s",
                  prev_version, version, effective)
+    if pending:
+        log.info("端口记账：本次报到 %s，%s 尚未起服务，留待下一段再记",
+                 "/".join(sorted(reported)) or "无", "/".join(pending))
     return {"effective": effective, "changed": changed, "prev": prev,
-            "upgraded": upgraded, "version": str(version or "")}
+            "upgraded": upgraded, "version": str(version or ""),
+            "reported": list(done), "pending": pending}
 
 
 # ------------------------------------------------------------------ 只读降级

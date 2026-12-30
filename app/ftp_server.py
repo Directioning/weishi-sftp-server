@@ -919,6 +919,8 @@ class FTPServerApp:
             self.error = ""
             # 2.1.38：把本实例的会话探针交给回收器（服务停了就摘掉）
             sessionreclaim.register_probe("FTP", self.probe_session)
+            # 2.1.52：再把「对端清单」（本实例当前持有的 sid）交过去当第二证据
+            sessionreclaim.register_peer_list("FTP", self.session_sids)
             db.audit("server_start", path="/",
                      detail=f"FTP 服务启动，监听 {self.host}:{self.port}，"
                             f"明文 {'允许' if self.plain_enabled else '禁止'}")
@@ -927,6 +929,7 @@ class FTPServerApp:
 
     def stop(self) -> tuple[bool, str]:
         sessionreclaim.unregister_probe("FTP", self.probe_session)
+        sessionreclaim.unregister_peer_list("FTP", self.session_sids)
         with self._lock:
             server, self._server = self._server, None
             if server is not None:
@@ -996,6 +999,11 @@ class FTPServerApp:
             if current is not None:
                 self.sessions.pop(sid, None)
         limits.unregister(sid)
+
+    def session_sids(self) -> list[str]:
+        """2.1.52：本实例当前持有的会话 sid 清单（给回收器当第二证据，不是活性判断）。"""
+        with self._session_lock:
+            return [str(s.sid) for s in self.sessions.values()]
 
     def probe_session(self, sid: str):
         """2.1.38：这条 FTP 会话还在不在（True=还在 / False=已不在 / None=判断不了）。

@@ -42,24 +42,33 @@ REASON_GONE = "gone"          # 探针判客户端已走（连接确实死了 / 
 REASON_MISSING = "missing"    # 服务自己的会话表里根本没有这条（登记表残留）
 REASON_ERROR = "probe_error"  # 探针自己抛异常，判断不了
 REASON_NO_PROBE = "no_probe"  # 该协议没注册探针，判断不了
+# 2.1.52：探针判断不了（拿不到套接字 / 探针抛异常）时，去看服务自己的会话清单里
+# 还有没有这条。清单里也没有，就是第二证据成立：登记表里这条是真残留。
+REASON_PEER_ABSENT = "peer_absent"
 REASON_LABELS = {
     REASON_GONE: "探针判客户端已走",
     REASON_MISSING: "服务会话表里没有",
     REASON_ERROR: "探针异常跳过",
     REASON_NO_PROBE: "该协议没注册探针",
+    REASON_PEER_ABSENT: "第二证据：服务清单里已无此会话",
 }
-_BLAME = (REASON_GONE, REASON_MISSING, REASON_ERROR, REASON_NO_PROBE)
+_BLAME = (REASON_GONE, REASON_MISSING, REASON_PEER_ABSENT, REASON_ERROR, REASON_NO_PROBE)
 # 「这一轮判了还在」单独计一档：它不是问题原因，只为了让分布的总数能和检查次数对上
 REASON_ALIVE = "alive"
 
 _lock = threading.Lock()
 _probes: dict[str, Callable[[str], Any]] = {}
+# 2.1.52：协议侧的「对端清单」——服务自己当前持有的会话 sid 集合的来源。
+# 只回答「服务自己有没有这条」，不回答「连接还活着没有」，所以它只是第二证据。
+_peer_lists: dict[str, Callable[[], Any]] = {}
 _strikes: dict[str, int] = {}
 _checks = 0
 _reaped = 0
 _last_run: float = 0.0
 _reason_total: dict[str, int] = {k: 0 for k in _BLAME + (REASON_ALIVE,)}
 _reaped_by_reason: dict[str, int] = {k: 0 for k in _BLAME}
+# 第二证据的命中分布：absent=清单里没有（按不在处理）/ present=清单里还有 / none=问不到
+_evidence: dict[str, int] = {"absent": 0, "present": 0, "none": 0}
 
 
 def _norm_probe_result(result: Any) -> tuple[bool | None, str]:
@@ -107,13 +116,68 @@ def probes() -> list[str]:
         return sorted(_probes)
 
 
+def register_peer_list(protocol: str, source: Callable[[], Any]) -> None:
+    """2.1.52：注册某协议的「对端清单」来源（返回该协议当前持有的 sid 集合）。
+
+    探针判断不了时用它当第二证据。返回空集合**不作为证据**（分不清是「服务没起」
+    还是「真没有会话」），只在集合非空且不含该 sid 时才算「清单里已无此会话」。
+    """
+    if not protocol or not callable(source):
+        return
+    with _lock:
+        _peer_lists[str(protocol).upper()] = source
+
+
+def unregister_peer_list(protocol: str, source: Callable[[], Any] | None = None) -> None:
+    key = str(protocol or "").upper()
+    with _lock:
+        current = _peer_lists.get(key)
+        if current is None:
+            return
+        if source is not None and current is not source:
+            return
+        _peer_lists.pop(key, None)
+
+
+def peer_lists() -> list[str]:
+    with _lock:
+        return sorted(_peer_lists)
+
+
+def _second_evidence(protocol: str, sid: str, peer_map: dict) -> bool | None:
+    """2.1.52：第二证据——对端（服务自己）的会话清单里还有没有这条 sid。
+
+    True = 清单里还有；False = 清单里已没有；None = 问不到（没注册 / 抛异常 / 清单为空）。
+    """
+    source = peer_map.get(protocol)
+    if source is None:
+        return None
+    try:
+        items = source()
+    except Exception:  # noqa: BLE001 - 第二证据拿不到不影响主判定
+        log.debug("对端清单读取失败 协议=%s", protocol, exc_info=True)
+        return None
+    if items is None:
+        return None
+    try:
+        known = {str(x) for x in items}
+    except TypeError:
+        return None
+    if not known:
+        # 空清单分不清「服务没起」还是「真没有会话」，不拿它下结论
+        return None
+    return str(sid) in known
+
+
 def stats() -> dict:
     with _lock:
         return {"probes": sorted(_probes), "checks": _checks, "reaped": _reaped,
                 "strikes": len(_strikes), "last_run": _last_run,
                 # 2.1.47：判断口径的累计分布 + 各口径实际回收了多少条
                 "reasons": dict(_reason_total),
-                "reaped_by_reason": dict(_reaped_by_reason)}
+                "reaped_by_reason": dict(_reaped_by_reason),
+                # 2.1.52：第二证据（对端清单）的命中分布与已注册清单
+                "peer_lists": sorted(_peer_lists), "peer_evidence": dict(_evidence)}
 
 
 def reason_text(reasons: dict) -> str:
@@ -130,6 +194,7 @@ def reset_for_tests() -> None:
     global _checks, _reaped, _last_run
     with _lock:
         _probes.clear()
+        _peer_lists.clear()
         _strikes.clear()
         _checks = 0
         _reaped = 0
@@ -138,6 +203,8 @@ def reset_for_tests() -> None:
             _reason_total[key] = 0
         for key in _BLAME:
             _reaped_by_reason[key] = 0
+        for key in _evidence:
+            _evidence[key] = 0
 
 
 def _audit(sid: str, protocol: str, username: str, reason: str,
@@ -164,6 +231,7 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
     with _lock:
         _last_run = now
         probe_map = dict(_probes)
+        peer_map = dict(_peer_lists)
         # 已经不在登记表里的 sid，连同它的记账一起清掉，账本不越攒越大
         for sid in [k for k in _strikes if k not in live_sids]:
             _strikes.pop(sid, None)
@@ -171,6 +239,7 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
     checked = 0
     skipped = 0
     unknown = 0
+    evidenced = 0
     reasons = {key: 0 for key in _BLAME}
     for item in snap:
         sid = str(item.get("sid") or "")
@@ -185,25 +254,41 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
             skipped += 1
             continue
         probe = probe_map.get(proto)
-        if probe is None:
-            unknown += 1
-            reasons[REASON_NO_PROBE] += 1
-            with _lock:
-                _reason_total[REASON_NO_PROBE] += 1
-            continue
         reason = ""
-        try:
-            alive, reason = _norm_probe_result(probe(sid))
-        except Exception:  # noqa: BLE001 - 探针自己炸了只能算「判断不了」
-            # 2.1.39（Muse 复审 2.1.38 尾巴 #2）：探针异常计入 unknown，不再冒充 checked
-            log.debug("会话探针异常，本轮跳过 sid=%s", sid, exc_info=True)
-            alive, reason = None, REASON_ERROR
+        if probe is None:
+            # 没注册探针也去看一眼第二证据：协议没探针不代表问不到它的会话清单
+            alive, reason = None, REASON_NO_PROBE
+        else:
+            try:
+                alive, reason = _norm_probe_result(probe(sid))
+            except Exception:  # noqa: BLE001 - 探针自己炸了只能算「判断不了」
+                # 2.1.39（Muse 复审 2.1.38 尾巴 #2）：探针异常计入 unknown，不再冒充 checked
+                log.debug("会话探针异常，本轮跳过 sid=%s", sid, exc_info=True)
+                alive, reason = None, REASON_ERROR
         if alive is None:
-            unknown += 1
-            reasons[reason or REASON_ERROR] += 1
-            with _lock:
-                _reason_total[reason or REASON_ERROR] += 1
-            continue
+            # 2.1.52：探针判断不了时，补第二证据——对端（服务自己）的会话清单里
+            # 还有没有这条。清单里已没有 = 第二证据成立（按「已不在」走同一套
+            # 连续两轮判定），减少长期挂在 unknown 的会话；清单里还有或问不到，
+            # 照旧只记账不动手。
+            second = _second_evidence(proto, sid, peer_map)
+            if second is True:
+                with _lock:
+                    _evidence["present"] += 1
+            elif second is None:
+                with _lock:
+                    _evidence["none"] += 1
+            else:
+                with _lock:
+                    _evidence["absent"] += 1
+                evidenced += 1
+                reason = REASON_PEER_ABSENT
+                alive = False
+            if alive is None:
+                unknown += 1
+                reasons[reason or REASON_ERROR] += 1
+                with _lock:
+                    _reason_total[reason or REASON_ERROR] += 1
+                continue
         checked += 1
         if alive is True:
             reason = REASON_ALIVE
@@ -232,6 +317,6 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
                     sid, proto, username, required, REASON_LABELS.get(reason, reason))
         _audit(sid, proto, username, reason, required)
     return {"checked": checked, "skipped": skipped, "unknown": unknown,
-            "reaped": reaped, "reasons": reasons,
+            "evidenced": evidenced, "reaped": reaped, "reasons": reasons,
             "reasons_text": reason_text(reasons), "total": len(snap)}
 
