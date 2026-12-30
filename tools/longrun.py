@@ -580,9 +580,18 @@ def _app_version() -> str:
 
 
 # ---------------------------------------------------------------- 实测对象交叉核对（2.1.44）
-_SUBJECT_VERSION_RE = re.compile(r"2\.\d+\.\d+")
+# 2.1.45（Muse 2.1.44 尾巴 #3）：版本号加边界。原来的 `2\.\d+\.\d+` 会从 IP
+# `192.168.2.1` 里抽出 `2.168.2`；声明里先写「参考 2.1.28 清单，实际 2.1.44」时
+# 也会抽错第一个——两边都判定顺序往「拒绝起跑」错，不危险但会白拦。
+_SUBJECT_VERSION_RE = re.compile(r"(?<![\d.])2\.\d+\.\d+(?![\d.])")
 _SUBJECT_HASH_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
-_SUBJECT_EXE_RE = re.compile(r"([A-Za-z]:\\[^\s\"'，。；]*\.exe|[^\s\"'，。；\s]*\.exe)", re.IGNORECASE)
+# 2.1.45（Muse 2.1.44 尾巴 #2）：路径要能带空格。`D:\Program Files\WeishiFTP\WeishiFTP.exe`
+# 正是实际安装路径，原来 `[^\s…]` 在空格处断开，只抽出 `Files\WeishiFTP\...`，
+# 路径写对了反而判「不存在」、拒绝起跑。改成到第一个 `.exe` 为止（惰性），
+# 引号包裹的路径优先整体取。
+_SUBJECT_QUOTED_EXE_RE = re.compile(r"[\"'“”‘’]([^\"'“”‘’]*?\.exe)[\"'“”‘’]", re.IGNORECASE)
+_SUBJECT_EXE_RE = re.compile(r"([A-Za-z]:\\[^\"'“”‘’，。；\r\n]*?\.exe|[^\s\"'“”‘’，。；\s]*\.exe)",
+                             re.IGNORECASE)
 
 
 def parse_subject(text: str) -> dict:
@@ -591,15 +600,35 @@ def parse_subject(text: str) -> dict:
     为什么拆：`--subject` 以前就是一句自由文本，写「exe 2.1.28 / <sha256>」也行、
     写「打包版」也行——报告里看着像记录了实测对象，实际没法核。
     这里只抽可核验字段，抽不到的一律给空串，不猜。
+
+    2.1.45（Muse 2.1.44 尾巴 #2/#3）：
+    - exe 路径支持带空格 / 引号包裹，并把所有候选留下来；优先挑**盘上真存在**的那个，
+      都对不上才回落到最后一个——「路径写对了起不来」比「路径写错了能起跑」更伤人。
+    - 版本号取**最后一个**能独立成立的 `2.x.y`：声明通常以实际版本收尾，
+      前面出现的「参考 2.1.28」只是举例。
     """
     text = str(text or "")
-    version = _SUBJECT_VERSION_RE.search(text)
+    versions = _SUBJECT_VERSION_RE.findall(text)
     hashes = _SUBJECT_HASH_RE.findall(text)
-    exe = _SUBJECT_EXE_RE.search(text)
+    candidates = [c.strip() for c in _SUBJECT_QUOTED_EXE_RE.findall(text)]
+    if not candidates:
+        candidates = [c.strip() for c in _SUBJECT_EXE_RE.findall(text)]
+    candidates = [c for c in candidates if c]
+    exe = ""
+    for item in reversed(candidates):
+        try:
+            if Path(item).is_file():
+                exe = item
+                break
+        except OSError:
+            continue
+    if not exe and candidates:
+        exe = candidates[-1]
     return {"raw": text.strip(),
-            "version": version.group(0) if version else "",
+            "version": versions[-1] if versions else "",
             "sha256": hashes[0].lower() if hashes else "",
-            "exe": (exe.group(1) if exe else ""),}
+            "exe": exe,
+            "exe_candidates": candidates}
 
 
 def file_sha256(path: Path) -> str:
@@ -691,6 +720,10 @@ def subject_check(subject: str, pid: int = 0, exe_path: str = "") -> dict:
     - 声明了版本，且能读到 exe 的版本，两者不一致 → `ok=False`；
     - 声明里没写 SHA-256，但能摸到 exe → 实测值照样补进证据（`measured=True`），
       不算错：这是「帮你把没写的补上」，不是「你写错了」。
+    - 2.1.45（Muse 2.1.44 尾巴 #1）：`ok` 要求至少有一头落地——要么摸到实际 exe
+      （有实测哈希），要么明确是源码运行时（`runtime_image` 非空）。原来「什么都不声明」
+      反而 `ok=True`，激励方向是反的：声明错了被拦、干脆不声明反而放行。
+      两头都落不了地记一条 problem，默认拒绝起跑、强跑标红，和四种不通过同一待遇。
     """
     declared = parse_subject(subject)
     path = ""
@@ -726,11 +759,16 @@ def subject_check(subject: str, pid: int = 0, exe_path: str = "") -> dict:
     if declared["version"] and measured_version and declared["version"] != measured_version:
         problems.append("声明的版本 %s 与 exe 里的版本 %s 不一致"
                         % (declared["version"], measured_version))
+    # 2.1.45：两头都落不了地就不放行——没摸到 exe 也说不出是源码运行时，
+    # 这份报告里的「实测对象」就等于一句谁都能写的话。
+    if not path and not runtime_image:
+        problems.append("既没摸到实际 exe，也看不出是源码运行时（声明与进程都核不上）")
 
     return {"raw": declared["raw"],
             "declared_version": declared["version"],
             "declared_sha256": declared["sha256"],
             "declared_exe": declared["exe"],
+            "exe_candidates": declared.get("exe_candidates") or [],
             "exe_path": path,
             "exe_source": source,
             "runtime_image": image,

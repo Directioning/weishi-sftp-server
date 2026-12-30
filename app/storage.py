@@ -680,6 +680,14 @@ def scan_stats() -> dict:
         else:
             data["hint"] = ("容量扫描缓存命中率偏低（%s）：多半是刚启动或写入频繁时不断清缓存，"
                             "配额刷新会变慢；持续偏低再看是不是大目录" % data["hit_text"])
+    # 2.1.45（Muse 2.1.43 尾巴 #1）：给 waiting 一句独立弱提示。
+    # 原来 waiting 只挂在「命中率偏低」那个判据里面：waiting 占大头、但 hits+misses < 8
+    # 或命中比例尚可时，既不判退化、也不给任何话——「一直在等补全」在页面上完全看不见。
+    # 弱提示不判 degraded，也不进日报 warnings（不改变 ok），只作一句解释。
+    data["note"] = ""
+    if waiting and requests and waiting * 2 >= requests and not data["degraded"]:
+        data["note"] = ("%d 次请求里有 %d 次在等上一次扫描补完（先给已知量，不是缓存被清）；"
+                        "补全若一直卡着，再看「没在预算内扫完」那一项" % (requests, waiting))
     return data
 
 

@@ -72,10 +72,24 @@ def boom(*_a, **_k):
 os.walk = boom
 try:
     got = storage.usage(str(TMP), budget=1.0)
+    # 2.1.45（Muse 2.1.43 尾巴 #2）：这一步会 spawn 后台补全线程，用例原来立刻恢复
+    # os.walk，补全线程可能恢复前再撞一次 boom（errors 记 2 笔）或恢复后扫完覆盖缓存，
+    # 结果不确定。改成「等它跑完再恢复」，两次都撞 boom、记账确定。
+    for _ in range(50):
+        with storage._lock:
+            running = str(TMP) in storage._scanning
+        if not running:
+            break
+        time.sleep(0.1)
 finally:
     os.walk = real_walk
+with storage._lock:
+    running_after = str(TMP) in storage._scanning
 stats = storage.scan_stats()
 check("同步扫描异常时 errors 不再为 0", int(stats.get("errors") or 0) >= 1, str(stats))
+check("补全线程已收口（两次撞 boom，记账确定：1 次同步 + 1 次补全）",
+      int(stats.get("errors") or 0) in (1, 2)
+      and not running_after, "%s / running=%s" % (stats.get("errors"), running_after))
 check("最近错误原文被记下", "目录读不动" in str(stats.get("last_error") or ""),
       str(stats.get("last_error"))[:60])
 check("出错时页面给的是「容量扫描出错」提示",

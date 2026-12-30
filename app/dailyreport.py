@@ -158,7 +158,7 @@ def _capacity_scan() -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - 读不到就说读不到，不用 0 顶替
         log.debug("读取容量扫描记账失败", exc_info=True)
         return {"available": False, "hit_text": "容量扫描记账读不出来",
-                "degraded": False, "hint": ""}
+                "degraded": False, "hint": "", "note": ""}
     return {"available": True,
             "requests": int(info.get("requests") or 0),
             "hits": int(info.get("hits") or 0),
@@ -168,7 +168,9 @@ def _capacity_scan() -> dict[str, Any]:
             "hit_rate": info.get("hit_rate", 0.0),
             "hit_text": info.get("hit_text", ""),
             "degraded": bool(info.get("degraded")),
-            "hint": info.get("hint", "")}
+            "hint": info.get("hint", ""),
+            # 2.1.45：waiting 的独立弱提示（不判退化、不进 warnings，只解释一句）
+            "note": info.get("note", "")}
 
 
 def _anomalies(day: str, limit: int = 5) -> list[dict[str, Any]]:
@@ -301,11 +303,16 @@ def collect(day: str | None = None) -> dict[str, Any]:
     # 2.1.42：容量统计退化成保守口径时，配额判定会慢且可能看到旧数字，必须说出来
     if capacity_scan.get("degraded") and capacity_scan.get("hint"):
         warnings.append(capacity_scan["hint"][:80])
+    # 2.1.45：弱提示单独成列——它不是告警，不参与 ok 判定（ok = not warnings）
+    notes = []
+    if capacity_scan.get("note"):
+        notes.append(capacity_scan["note"][:120])
     return {
         "day": day,
         "generated_at": _now_text(),
         "ok": not warnings,
         "warnings": warnings[:6],
+        "notes": notes,
         "availability": availability,
         "transfers": transfers,
         "traffic": traffic,

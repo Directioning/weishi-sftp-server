@@ -93,7 +93,8 @@ def main() -> int:
                               % fake_hash)
     ok("T01 抽出版本", parsed["version"] == "2.1.44", parsed["version"])
     ok("T01 抽出 SHA-256", parsed["sha256"] == fake_hash, parsed["sha256"])
-    ok("T01 抽出 exe 路径", parsed["exe"].lower().endswith("weishiftp.exe"), parsed["exe"])
+    ok("T01 抽出 exe 路径（含空格全等，2.1.45 起不再只判后缀）",
+       parsed["exe"] == "D:\\Program Files\\WeishiFTP\\WeishiFTP.exe", parsed["exe"])
     empty = lr.parse_subject("打包版")
     ok("T01 抽不到就给空串（不猜）",
        empty["version"] == "" and empty["sha256"] == "" and empty["exe"] == "", str(empty))
