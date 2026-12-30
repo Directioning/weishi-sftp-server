@@ -53,6 +53,23 @@ def _scan_bump(key: str, n: int = 1) -> None:
         SCAN_STATS[key] = int(SCAN_STATS.get(key, 0)) + int(n)
 
 
+def _scan_note_error(exc: Exception, root: str = "") -> None:
+    """2.1.43：扫描出错统一记一笔（同步路径与后台补全共用，不重复计数）。
+
+    Muse 2.1.42 尾巴 #3：原来只有后台补全线程抛异常才 ``errors += 1``，
+    同步 ``_scan`` 撞上 OSError 时只算一次 misses，现场看 ``scan_stats``
+    会以为一次都没出错。现在两条路都落到这里。
+    """
+    text = str(exc)[:200]
+    if root:
+        with _lock:
+            _last_error[root] = str(exc)
+    _scan_bump("errors")
+    with _scan_stats_lock:
+        _last_scan_error["text"] = text
+        _last_scan_error["at"] = time.time()
+
+
 def _progress_start(root: str) -> dict:
     item = {"root": root, "running": True, "dirs": 0, "files": 0, "bytes": 0,
             "started_at": time.time(), "seconds": 0.0, "complete": False,
@@ -119,8 +136,10 @@ def _scan(root: str, budget: float = 0.0) -> tuple[int, bool]:
                     and time.perf_counter() > deadline:
                 _mark(False)
                 return total, False
-    except OSError:
+    except OSError as exc:
+        # 2.1.43：同步扫描撞上 OSError 也算一次「扫描出错」，不再只记 misses
         _mark(False)
+        _scan_note_error(exc, root)
         return total, False
     _mark(True)
     return total, True
@@ -149,13 +168,9 @@ def _spawn_rescan(root: str) -> None:
                 _unbanked[root] = max(0, int(_unbanked.get(root, 0)) - before)
         except Exception as exc:  # noqa: BLE001 - 后台线程不能把异常抛出去
             with _lock:
-                _last_error[root] = str(exc)
                 entry = _cache.setdefault(root, {})
                 entry["scanning"] = False
-            _scan_bump("errors")
-            with _scan_stats_lock:
-                _last_scan_error["text"] = str(exc)[:200]
-                _last_scan_error["at"] = time.time()
+            _scan_note_error(exc, root)
         finally:
             with _lock:
                 _scanning.discard(root)
@@ -619,10 +634,12 @@ def scan_stats() -> dict:
     - ``waiting``：前一次后台补全还没结束，先给已知量；
     - ``misses``：真扫了一次（含预算内扫完与被截断两种）；
     - ``incomplete``：扫描没在时间预算内扫完，配额判断走保守口径；
-    - ``errors``：后台补全线程抛异常的次数。
+    - ``errors``：扫描出错次数（后台补全线程抛异常，或同步扫描撞上 OSError）。
 
     命中率只作趋势看：刚启动、频繁写入都会把命中率压低，不据此判定好坏；
     真正值得动手的是 ``incomplete`` 占比高（大目录）与 ``errors`` 非零（真错）。
+    2.1.43（Muse 2.1.42 尾巴 #2）：命中率判据的分母剔掉 ``waiting``——那些请求是
+    上一次补全没跑完、先拿旧数，怪不到「缓存被清」头上；waiting 占大头时另给一句。
     """
     with _scan_stats_lock:
         data = dict(SCAN_STATS)
@@ -630,6 +647,7 @@ def scan_stats() -> dict:
         err_at = float(_last_scan_error["at"] or 0.0)
     requests = int(data.get("requests") or 0)
     hits = int(data.get("hits") or 0)
+    waiting = int(data.get("waiting") or 0)
     misses = int(data.get("misses") or 0)
     incomplete = int(data.get("incomplete") or 0)
     errors = int(data.get("errors") or 0)
@@ -641,6 +659,8 @@ def scan_stats() -> dict:
         data["hit_text"] = "本次启动还没有容量扫描请求"
     data["last_error"] = err_text
     data["last_error_at"] = err_at
+    data["degraded"] = False
+    data["hint"] = ""
     if errors:
         data["degraded"] = True
         data["hint"] = "容量扫描出错 %d 次，最近一次：%s" % (
@@ -651,13 +671,15 @@ def scan_stats() -> dict:
                         "配额判断一直走保守口径（能写但慢，刷新可能看到旧数字）："
                         "建议按子目录拆到不同账号组或清理历史文件" % (
                             misses, incomplete, SCAN_BUDGET))
-    elif requests >= 8 and hits * 2 < requests:
+    elif (hits + misses) >= 8 and hits * 2 < (hits + misses):
         data["degraded"] = True
-        data["hint"] = ("容量扫描缓存命中率偏低（%s）：多半是刚启动或写入频繁时不断清缓存，"
-                        "配额刷新会变慢；持续偏低再看是不是大目录" % data["hit_text"])
-    else:
-        data["degraded"] = False
-        data["hint"] = ""
+        if waiting * 2 >= requests:
+            data["hint"] = ("容量扫描缓存命中率偏低（%s）：其中 %d 次是在等上一次扫描补完，"
+                            "不是缓存被清；先看「没在预算内扫完」那一项是不是也高" % (
+                                data["hit_text"], waiting))
+        else:
+            data["hint"] = ("容量扫描缓存命中率偏低（%s）：多半是刚启动或写入频繁时不断清缓存，"
+                            "配额刷新会变慢；持续偏低再看是不是大目录" % data["hit_text"])
     return data
 
 

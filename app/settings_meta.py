@@ -62,12 +62,24 @@ def url_display(text):
         return "（空）"
     host = ""
     scheme = ""
+    port = None
     try:
         parsed = urlsplit(raw if "://" in raw else "//" + raw)
-        host = parsed.netloc or ""
         scheme = parsed.scheme or ""
+        # 2.1.43（Muse 2.1.42 尾巴 #1）：netloc 会把 userinfo 一起带出来，
+        # 形如 https://user:密码@host/hook 的地址曾把账号密码原样显示在审计卡上。
+        # 改用 hostname（不含 userinfo）+ 端口拼。
+        host = parsed.hostname or ""
+        try:
+            port = parsed.port
+        except ValueError:
+            port = None
     except ValueError:
         host = ""
+    if host and ":" in host and not host.startswith("["):
+        host = "[%s]" % host
+    if host and port:
+        host = "%s:%d" % (host, port)
     base = ("%s://%s" % (scheme, host)) if (scheme and host) else (host or "地址")
     if len(raw) >= 4:
         tail = "末尾 4 位：%s" % raw[-4:]

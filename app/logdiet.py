@@ -264,9 +264,14 @@ def forecast(limit_bytes: int = 0, current_bytes: int | None = None,
         return base
     points = [(float(r["t"]), float(r["bytes"])) for r in rows
               if last_t - float(r["t"]) <= FIT_WINDOW]
+    fallback = False
     if len(points) < 2:
+        # 2.1.43（Muse 2.1.41 尾巴 #2）：拟合窗口内点不足 2 个时退回首末两点，
+        # 此时跨度和「最近 7 天」对不上，flat 文案要说明是按整段采样估的。
         points = [(last_t - span, float(first["bytes"])), (last_t, float(last["bytes"]))]
+        fallback = True
     base["samples_used"] = len(points)
+    base["fit_fallback"] = bool(fallback)
     base["method"] = "fit"
     per_day = _fit_slope(points) * 86400.0
     base["per_day"] = round(per_day, 1)
@@ -275,8 +280,12 @@ def forecast(limit_bytes: int = 0, current_bytes: int | None = None,
         # 2.1.41：这里的天数按「参与拟合那批点的跨度」算，不再用全部采样的 span，
         # 否则采样攒了十几天、而拟合只看最近 7 天时，文案会写「最近 13 天没增长」对不上。
         fit_span = max(0.0, last_t - float(points[0][0]))
-        base["text"] = "当前日志占 %s / 最近 %d 天没有明显增长，暂无打满日期" % (
-            _mb(cur), max(1, int(round(fit_span / 86400.0))))
+        days = max(1, int(round(fit_span / 86400.0)))
+        if fallback:
+            base["text"] = ("当前日志占 %s / 最近 %d 天（整段采样，拟合窗口内点不足）没有明显增长，"
+                            "暂无打满日期" % (_mb(cur), days))
+        else:
+            base["text"] = "当前日志占 %s / 最近 %d 天没有明显增长，暂无打满日期" % (_mb(cur), days)
         base["state"] = "flat"
         return base
     left = max(0.0, (float(limit) - float(cur)) / per_day)

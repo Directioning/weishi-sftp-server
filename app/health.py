@@ -374,7 +374,11 @@ def session_rows(sessions: Iterable[dict[str, Any]], now: float | None = None) -
                      # 2.1.41：ops 要能回答「这条连接最后动是什么时候」，
                      # 只给「空闲了多久」看不出是刚才动的还是十分钟前动的。
                      "last_active": _clock_text(float(s.get("last") or 0)),
-                     "idle_seconds": max(0, int(now - float(s.get("last") or now))),
+                     # 2.1.43（Muse 2.1.41 尾巴 #1）：拿不到最后活跃时戳时给 None，
+                     # 原来给 0 会和「刚刚动过」同值，API 消费方会误读。
+                     "idle_seconds": (max(0, int(now - float(s["last"])))
+                                      if s.get("last") and float(s.get("last") or 0) > 0
+                                      else None),
                      "bytes_in": int(s.get("bytes_in") or 0),
                      "bytes_out": int(s.get("bytes_out") or 0)})
     rows.sort(key=lambda r: r["duration_seconds"], reverse=True)
