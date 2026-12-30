@@ -38,6 +38,20 @@ SLOW_SECONDS = 5.0
 BIG_FILES = 20000
 _progress: dict[str, dict] = {}
 
+# ── 2.1.42 扫描缓存健康口径 ────────────────────────────────────────────────
+# 缓存命中率高、扫描又快又完整，配额判断才准；命中率低、或扫描屡屡超出预算
+# （退化成「先给半截数字 + 后台补全」），判断会一直在保守口径上跑——能写但慢，
+# 大目录下还容易看到「刚传完刷新还是旧数字」。这里只记账，不改扫描算法。
+SCAN_STATS = {"requests": 0, "hits": 0, "waiting": 0, "misses": 0,
+              "incomplete": 0, "errors": 0}
+_scan_stats_lock = threading.Lock()
+_last_scan_error = {"text": "", "at": 0.0}
+
+
+def _scan_bump(key: str, n: int = 1) -> None:
+    with _scan_stats_lock:
+        SCAN_STATS[key] = int(SCAN_STATS.get(key, 0)) + int(n)
+
 
 def _progress_start(root: str) -> dict:
     item = {"root": root, "running": True, "dirs": 0, "files": 0, "bytes": 0,
@@ -138,6 +152,10 @@ def _spawn_rescan(root: str) -> None:
                 _last_error[root] = str(exc)
                 entry = _cache.setdefault(root, {})
                 entry["scanning"] = False
+            _scan_bump("errors")
+            with _scan_stats_lock:
+                _last_scan_error["text"] = str(exc)[:200]
+                _last_scan_error["at"] = time.time()
         finally:
             with _lock:
                 _scanning.discard(root)
@@ -151,16 +169,22 @@ def usage(root: str, budget: float = SCAN_BUDGET) -> dict:
     if not root:
         return {"bytes": 0, "complete": True, "scanning": False, "at": time.time()}
     now = time.time()
+    _scan_bump("requests")
     with _lock:
         entry = _cache.get(root)
         if entry and now - float(entry.get("at") or 0) < FRESH_SECONDS:
+            _scan_bump("hits")
             return dict(entry)
         if entry and entry.get("scanning"):
             # 前一次扫描还没补完，先把已知的（可能不完整的）用量给出去
+            _scan_bump("waiting")
             return dict(entry)
     with _lock:
         before_scan = int(_unbanked.get(root, 0))
+    _scan_bump("misses")
     total, complete = _scan(root, budget)
+    if not complete:
+        _scan_bump("incomplete")
     entry = {"bytes": total, "complete": complete, "scanning": not complete, "at": now}
     with _lock:
         _cache[root] = entry
@@ -586,6 +610,66 @@ def scan_status(root: str = "") -> dict:
             "hint": bigdir_hint(files, seconds, running=running, dirs=dirs)}
 
 
+def scan_stats() -> dict:
+    """2.1.42：容量扫描的缓存命中率与退化提示（日报与设置页用，只读不触发扫描）。
+
+    口径写清楚，免得被当成「性能评分」：
+    - ``requests``：调 ``usage()`` 的总次数（一次配额检查算一次）；
+    - ``hits``：30 秒内直接命中缓存、没有重扫；
+    - ``waiting``：前一次后台补全还没结束，先给已知量；
+    - ``misses``：真扫了一次（含预算内扫完与被截断两种）；
+    - ``incomplete``：扫描没在时间预算内扫完，配额判断走保守口径；
+    - ``errors``：后台补全线程抛异常的次数。
+
+    命中率只作趋势看：刚启动、频繁写入都会把命中率压低，不据此判定好坏；
+    真正值得动手的是 ``incomplete`` 占比高（大目录）与 ``errors`` 非零（真错）。
+    """
+    with _scan_stats_lock:
+        data = dict(SCAN_STATS)
+        err_text = _last_scan_error["text"]
+        err_at = float(_last_scan_error["at"] or 0.0)
+    requests = int(data.get("requests") or 0)
+    hits = int(data.get("hits") or 0)
+    misses = int(data.get("misses") or 0)
+    incomplete = int(data.get("incomplete") or 0)
+    errors = int(data.get("errors") or 0)
+    data["hit_rate"] = round(100.0 * hits / requests, 1) if requests else 0.0
+    if requests:
+        data["hit_text"] = "%d 次请求中 %d 次命中缓存（%.1f%%），重扫 %d 次" % (
+            requests, hits, data["hit_rate"], misses)
+    else:
+        data["hit_text"] = "本次启动还没有容量扫描请求"
+    data["last_error"] = err_text
+    data["last_error_at"] = err_at
+    if errors:
+        data["degraded"] = True
+        data["hint"] = "容量扫描出错 %d 次，最近一次：%s" % (
+            errors, (err_text or "详情见日志")[:80])
+    elif misses >= 4 and incomplete * 2 >= misses:
+        data["degraded"] = True
+        data["hint"] = ("容量扫描 %d 次里有 %d 次没在 %.0f 秒预算内扫完，"
+                        "配额判断一直走保守口径（能写但慢，刷新可能看到旧数字）："
+                        "建议按子目录拆到不同账号组或清理历史文件" % (
+                            misses, incomplete, SCAN_BUDGET))
+    elif requests >= 8 and hits * 2 < requests:
+        data["degraded"] = True
+        data["hint"] = ("容量扫描缓存命中率偏低（%s）：多半是刚启动或写入频繁时不断清缓存，"
+                        "配额刷新会变慢；持续偏低再看是不是大目录" % data["hit_text"])
+    else:
+        data["degraded"] = False
+        data["hint"] = ""
+    return data
+
+
+def reset_scan_stats() -> None:
+    """用例之间清扫描记账（不影响缓存本身）。"""
+    with _scan_stats_lock:
+        for key in SCAN_STATS:
+            SCAN_STATS[key] = 0
+        _last_scan_error["text"] = ""
+        _last_scan_error["at"] = 0.0
+
+
 def reset_for_tests() -> None:
     with _lock:
         _cache.clear()
@@ -597,5 +681,6 @@ def reset_for_tests() -> None:
         _progress.clear()
     with _reserve_lock:
         _reservations.clear()
+    reset_scan_stats()
     reset_stats()
     set_mode("standard")

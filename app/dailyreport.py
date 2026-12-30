@@ -150,6 +150,27 @@ def _capacity() -> list[dict[str, Any]]:
         return []
 
 
+def _capacity_scan() -> dict[str, Any]:
+    """2.1.42：容量扫描的缓存命中率与退化提示（只读，不触发扫描）。"""
+    try:
+        from . import storage
+        info = storage.scan_stats()
+    except Exception:  # noqa: BLE001 - 读不到就说读不到，不用 0 顶替
+        log.debug("读取容量扫描记账失败", exc_info=True)
+        return {"available": False, "hit_text": "容量扫描记账读不出来",
+                "degraded": False, "hint": ""}
+    return {"available": True,
+            "requests": int(info.get("requests") or 0),
+            "hits": int(info.get("hits") or 0),
+            "missing_scans": int(info.get("misses") or 0),
+            "incomplete": int(info.get("incomplete") or 0),
+            "errors": int(info.get("errors") or 0),
+            "hit_rate": info.get("hit_rate", 0.0),
+            "hit_text": info.get("hit_text", ""),
+            "degraded": bool(info.get("degraded")),
+            "hint": info.get("hint", "")}
+
+
 def _anomalies(day: str, limit: int = 5) -> list[dict[str, Any]]:
     try:
         with db.connect() as con:
@@ -240,6 +261,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
     drill = _drill()
     integrity = _integrity()
     anomalies = _anomalies(day)
+    capacity_scan = _capacity_scan()
     warnings: list[str] = []
     if availability.get("degraded"):
         warnings.append("处于只读降级")
@@ -276,6 +298,9 @@ def collect(day: str | None = None) -> dict[str, Any]:
     for item in anomalies:
         if item.get("level") == "P1":
             warnings.append("P1 异常：%s × %d" % (item["event"], item["count"]))
+    # 2.1.42：容量统计退化成保守口径时，配额判定会慢且可能看到旧数字，必须说出来
+    if capacity_scan.get("degraded") and capacity_scan.get("hint"):
+        warnings.append(capacity_scan["hint"][:80])
     return {
         "day": day,
         "generated_at": _now_text(),
@@ -285,6 +310,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
         "transfers": transfers,
         "traffic": traffic,
         "capacity": _capacity(),
+        "capacity_scan": capacity_scan,
         "anomalies": anomalies,
         "backup": backup,
         "backup_evidence": evidence,

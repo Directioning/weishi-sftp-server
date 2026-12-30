@@ -15,6 +15,8 @@
 - ``conn``：新连接生效，已建立的会话保持原值。
 """
 
+from urllib.parse import urlsplit
+
 from .config import DEFAULT_SETTINGS
 
 EFFECT_LABELS = {
@@ -37,6 +39,42 @@ AUDIT_GROUPS = (
 )
 
 SECRET_WORDS = ("password", "secret", "token")
+
+# 2.1.42（Muse 2.1.35 尾巴）：URL 类配置的审计卡脱敏。
+# 机器人地址常把 token 写在 path 或 query 里（钉钉 / 企业微信的 key、Discord 的
+# webhook token 都在 URL 上），而审计卡是「给人看、还会被截图外发」的表。
+# 所以 URL 类只留 scheme + host 与末 4 位，path 与 query 一律隐去。
+URL_WORDS = ("url", "_uri")
+
+
+def _looks_url(key, text):
+    """值或键名像 URL 就按 URL 处理（键名 *_url、值 http(s):// 开头）。"""
+    name = str(key or "").lower()
+    if any(word in name for word in URL_WORDS):
+        return True
+    return str(text).lower().startswith(("http://", "https://"))
+
+
+def url_display(text):
+    """URL 只留 host + 末尾 4 位：能认出「发到哪个域、是不是我以为的那个」，但抄不走 token。"""
+    raw = str(text or "")
+    if not raw:
+        return "（空）"
+    host = ""
+    scheme = ""
+    try:
+        parsed = urlsplit(raw if "://" in raw else "//" + raw)
+        host = parsed.netloc or ""
+        scheme = parsed.scheme or ""
+    except ValueError:
+        host = ""
+    base = ("%s://%s" % (scheme, host)) if (scheme and host) else (host or "地址")
+    if len(raw) >= 4:
+        tail = "末尾 4 位：%s" % raw[-4:]
+    else:
+        tail = "地址过短，不显示末尾"
+    hidden = "路径与参数已隐去"
+    return "%s（%s，%s）" % (base, hidden, tail)
 
 EFFECT_ORDER = ["live", "conn", "sftp", "ftp", "web"]
 
@@ -517,12 +555,14 @@ def restart_targets(old, new):
 
 # ---------------------------------------------------------------- 生效值可核验（2.1.35）
 def _display(key, value):
-    """把值翻成页面上能看的短句；密钥类只说「配没配、几个字符」。"""
+    """把值翻成页面上能看的短句；密钥类只说「配没配、几个字符」，URL 类只留 host + 末 4 位。"""
     text = "" if value is None else str(value)
     if text == "":
         return "（空）"
     if any(word in key for word in SECRET_WORDS):
         return "已配置（不显示明文，共 %d 字符）" % len(text)
+    if _looks_url(key, text):
+        return url_display(text)
     return text
 
 
