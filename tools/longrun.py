@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import statistics
@@ -425,6 +426,25 @@ def run(args) -> int:
         return 2
     print("服务已就绪：127.0.0.1:%d（数据目录 %s，pid %s）" % (args.port, data_dir, external_pid))
 
+    # 2.1.44：开跑前先把「这次到底测的是哪个 exe」核一遍。
+    # 声明与实际不一致时默认拒绝起跑——72 小时的时间不能拿去产出一份注定不合格的证据。
+    check = subject_check(getattr(args, "subject", "") or "", pid=external_pid)
+    if not check["ok"]:
+        print("实测对象核对不通过：%s" % "；".join(check["problems"]))
+        if not getattr(args, "allow_subject_mismatch", False):
+            print("拒绝起跑（改了它会烧掉 %.1f 小时却交出废证据）。"
+                  " 确认要跑请加 --allow-subject-mismatch，届时证据里会标红。" % float(args.hours))
+            if proc is not None:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=30)
+                except Exception:  # noqa: BLE001
+                    pass
+            return 2
+        print("按 --allow-subject-mismatch 继续起跑；这条不一致会写进证据，结论不会是「通过」。")
+    else:
+        print("实测对象：%s" % subject_text(check))
+
     started = time.time()
     started_mono = time.monotonic()   # 单调时钟计量实际运行时长，墙钟只作显示
     planned_seconds = float(args.hours) * 3600.0
@@ -442,9 +462,11 @@ def run(args) -> int:
             "log_baseline_bytes": log_baseline,
             "host": os.environ.get("COMPUTERNAME", socket.gethostname()),
             "python": py, "root": str(root),
-            "subject": args.subject or ("exe" if args.keep_server else "源码运行时")}
+            "subject": args.subject or ("exe" if args.keep_server else "源码运行时"),
+            "subject_check": check}
     _write_state(state_path, {"meta": meta, "samples": 0, "quotas": [], "scans": {},
-                              "done": False, "pid": external_pid, "run_id": run_id,
+                              "subject_check": check, "done": False, "pid": external_pid,
+                              "run_id": run_id,
                               "completion": {"done": False, "run_id": run_id,
                                              "planned_seconds": planned_seconds,
                                              "actual_seconds": 0.0,
@@ -499,6 +521,7 @@ def run(args) -> int:
                 scans["last"] = scan_cost(root)
                 _write_state(state_path, {"meta": meta, "samples": len(samples),
                                           "quotas": quotas, "scans": scans, "done": False,
+                                          "subject_check": check,
                                           "pid": external_pid, "run_id": run_id,
                                           "completion": {"done": False, "run_id": run_id,
                                                          "planned_seconds": planned_seconds,
@@ -527,9 +550,10 @@ def run(args) -> int:
         log_info = {"baseline": log_baseline, "end": log_end, "growth": log_growth}
         load_stats = dict(load.stats)
         result = judge(meta, samples, quotas, scans, log_growth, load_stats,
-                       completion, log_info)
+                       completion, log_info, subject_check=check)
         _write_state(state_path, {"meta": meta, "samples": len(samples), "quotas": quotas,
                                   "scans": scans, "done": completion["done"],
+                                  "subject_check": check,
                                   "run_id": run_id, "completion": completion, "log": log_info,
                                   "verdict": result["verdict"], "checks": result["checks"],
                                   "evidence": result.get("evidence") or [],
@@ -537,7 +561,7 @@ def run(args) -> int:
                                   "workers": list(load_stats.get("workers") or []),
                                   "load_errors": load.stats["errors"][:10]})
         report = render_report(meta, result, samples, quotas, scans,
-                               load.stats["errors"][:5])
+                               load.stats["errors"][:5], check)
         (data_dir / "SOAK-REPORT.md").write_text(report, encoding="utf-8")
         print(report)
         if proc is not None:  # 只收自己起的服务，外部的绝不动
@@ -553,6 +577,190 @@ def _app_version() -> str:
     os.environ.pop("SFTP_DATA_DIR", None)
     from app.config import APP_VERSION
     return APP_VERSION
+
+
+# ---------------------------------------------------------------- 实测对象交叉核对（2.1.44）
+_SUBJECT_VERSION_RE = re.compile(r"2\.\d+\.\d+")
+_SUBJECT_HASH_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])")
+_SUBJECT_EXE_RE = re.compile(r"([A-Za-z]:\\[^\s\"'，。；]*\.exe|[^\s\"'，。；\s]*\.exe)", re.IGNORECASE)
+
+
+def parse_subject(text: str) -> dict:
+    """把 `--subject` 这段人写的说明里能核验的东西拆出来（版本 / SHA-256 / exe 路径）。
+
+    为什么拆：`--subject` 以前就是一句自由文本，写「exe 2.1.28 / <sha256>」也行、
+    写「打包版」也行——报告里看着像记录了实测对象，实际没法核。
+    这里只抽可核验字段，抽不到的一律给空串，不猜。
+    """
+    text = str(text or "")
+    version = _SUBJECT_VERSION_RE.search(text)
+    hashes = _SUBJECT_HASH_RE.findall(text)
+    exe = _SUBJECT_EXE_RE.search(text)
+    return {"raw": text.strip(),
+            "version": version.group(0) if version else "",
+            "sha256": hashes[0].lower() if hashes else "",
+            "exe": (exe.group(1) if exe else ""),}
+
+
+def file_sha256(path: Path) -> str:
+    """分块算文件 SHA-256（exe 有 20 MB，一次读进内存没必要）。"""
+    digest = hashlib.sha256()
+    with open(path, "rb") as fp:
+        for block in iter(lambda: fp.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def process_image_path(pid: int) -> str:
+    """取进程可执行文件的完整路径：Windows 走 QueryFullProcessImageNameW，其它平台读 /proc。
+
+    不引入 psutil，理由同内存采样。取不到就返回空串，绝不抛异常打断长稳。
+    """
+    pid = int(pid or 0)
+    if not pid:
+        return ""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+            if not handle:
+                return ""
+            size = wintypes.DWORD(32768)
+            buf = ctypes.create_unicode_buffer(size.value)
+            got = kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size))
+            kernel32.CloseHandle(handle)
+            return buf.value if got else ""
+        except Exception:  # noqa: BLE001 - 取不到路径不该中断长稳
+            return ""
+    try:
+        return os.readlink("/proc/%d/exe" % pid)
+    except OSError:
+        return ""
+
+
+def exe_version(path: Path) -> str:
+    """读 PE 里的 ProductVersion（Windows 资源）。取不到返回空串。
+
+    为什么不拿 `app.config.APP_VERSION` 当被测对象版本：
+    `--keep-server` 跑的是已经装好的 exe，而源码目录可能早往前走了好几个版本；
+    用源码版本去核 exe，会把「老 exe 在跑」这种正常情况误判成不一致。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        path = Path(path)
+        if not path.is_file():
+            return ""
+        version = ctypes.WinDLL("version", use_last_error=True)
+        size = version.GetFileVersionInfoSizeW(str(path), None)
+        if not size:
+            return ""
+        buf = ctypes.create_string_buffer(size)
+        if not version.GetFileVersionInfoW(str(path), 0, size, buf):
+            return ""
+        ptr = ctypes.c_void_p()
+        length = wintypes.UINT()
+        if not version.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)) or not ptr:
+            return ""
+
+        class _Fixed(ctypes.Structure):
+            _fields_ = [("dwSignature", wintypes.DWORD), ("dwStrucVersion", wintypes.DWORD),
+                        ("dwFileVersionMS", wintypes.DWORD), ("dwFileVersionLS", wintypes.DWORD),
+                        ("dwProductVersionMS", wintypes.DWORD),
+                        ("dwProductVersionLS", wintypes.DWORD)]
+
+        fixed = ctypes.cast(ptr, ctypes.POINTER(_Fixed)).contents
+        parts = (fixed.dwProductVersionMS >> 16, fixed.dwProductVersionMS & 0xFFFF,
+                 fixed.dwProductVersionLS >> 16, fixed.dwProductVersionLS & 0xFFFF)
+        text = "%d.%d.%d.%d" % parts
+        return text[:-2] if text.endswith(".0") else text
+    except Exception:  # noqa: BLE001 - 读不到版本资源不算证据问题，交给别的判据
+        return ""
+
+
+def subject_check(subject: str, pid: int = 0, exe_path: str = "") -> dict:
+    """核对「这轮长稳测的到底是什么」：实测 exe 的 SHA-256 / 版本 vs `--subject` 声明。
+
+    判定口径（这里的结论会进报告、进归档 manifest，所以只认能对得上的证据）：
+    - 声明的 SHA-256 与实测不一致 → `ok=False`（拿旧 exe 交新版本证据，这一条就拦住）；
+    - 声明的 exe 路径不存在 → `ok=False`（声明不实）；
+    - 声明了版本，且能读到 exe 的版本，两者不一致 → `ok=False`；
+    - 声明里没写 SHA-256，但能摸到 exe → 实测值照样补进证据（`measured=True`），
+      不算错：这是「帮你把没写的补上」，不是「你写错了」。
+    """
+    declared = parse_subject(subject)
+    path = ""
+    source = ""
+    image = process_image_path(pid) if pid else ""
+    # 源码运行时进程镜像是 python.exe：那是解释器，不是被测对象。
+    # 把它当「实际 exe」算 SHA-256 只会误导人，因此单独记下来、不参与核对。
+    runtime_image = image if Path(image).name.lower().startswith(("python", "py")) else ""
+    for candidate, why in ((exe_path, "参数"), (declared["exe"], "声明"),
+                           ("" if runtime_image else image, "进程")):
+        if candidate and Path(str(candidate)).is_file():
+            path, source = str(candidate), why
+            break
+    measured_hash = ""
+    measured_size = 0
+    measured_version = ""
+    if path:
+        try:
+            measured_hash = file_sha256(Path(path))
+            measured_size = Path(path).stat().st_size
+        except OSError:
+            measured_hash = ""
+        measured_version = exe_version(Path(path))
+
+    problems: list[str] = []
+    if declared["sha256"] and not measured_hash:
+        problems.append("声明了 SHA-256，但没摸到实际 exe，无法核对")
+    elif declared["sha256"] and measured_hash and declared["sha256"] != measured_hash:
+        problems.append("声明的 SHA-256（%s…）与实际运行的 exe（%s…）不一致"
+                        % (declared["sha256"][:12], measured_hash[:12]))
+    if declared["exe"] and not Path(declared["exe"]).is_file():
+        problems.append("声明的 exe 路径不存在：%s" % declared["exe"])
+    if declared["version"] and measured_version and declared["version"] != measured_version:
+        problems.append("声明的版本 %s 与 exe 里的版本 %s 不一致"
+                        % (declared["version"], measured_version))
+
+    return {"raw": declared["raw"],
+            "declared_version": declared["version"],
+            "declared_sha256": declared["sha256"],
+            "declared_exe": declared["exe"],
+            "exe_path": path,
+            "exe_source": source,
+            "runtime_image": image,
+            "measured_sha256": measured_hash,
+            "measured_size": measured_size,
+            "measured_version": measured_version,
+            "measured": bool(measured_hash) and not declared["sha256"],
+            "ok": not problems,
+            "problems": problems}
+
+
+def subject_text(check: dict | None) -> str:
+    """把核对结果渲染成一行给人看的话（报告与 manifest 共用同一口径）。"""
+    if not isinstance(check, dict) or not check:
+        return "未记录（2.1.44 之前的证据没有这一项）"
+    bits = []
+    if check.get("exe_path"):
+        bits.append("exe %s（来源：%s）" % (check["exe_path"], check.get("exe_source") or "?"))
+    elif check.get("runtime_image"):
+        bits.append("源码运行时（进程 %s，非打包 exe）" % check["runtime_image"])
+    else:
+        bits.append("未能定位实际 exe")
+    if check.get("measured_sha256"):
+        bits.append("SHA-256 %s%s" % (check["measured_sha256"],
+                                     "（实测补录）" if check.get("measured") else ""))
+    if check.get("measured_version"):
+        bits.append("exe 版本 %s" % check["measured_version"])
+    if not check.get("ok"):
+        bits.append("核对不通过：" + "；".join(check.get("problems") or ["原因未记录"]))
+    return "，".join(bits)
 
 
 def _web_port(data_dir: Path) -> int:
@@ -588,7 +796,8 @@ def _num_between(item: dict, key: str) -> float | None:
 
 
 def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans: dict,
-                      completion: dict, log: dict, load_stats: dict) -> list[dict]:
+                      completion: dict, log: dict, load_stats: dict,
+                      subject_check: dict | None = None) -> list[dict]:
     """先判「这份证据够不够正式验收」，再谈八项阈值。
 
     2.1.28 新增（Codex 2.1.27 长稳补充审查 P0）：只跑 10 分钟、遥测全空、
@@ -747,11 +956,24 @@ def validate_evidence(meta: dict, samples: list[dict], quotas: list[dict], scans
     add("workers_active", want_workers <= 1 or len(active) >= want_workers,
         "每条负载线程都有活动", "线程 %d 条，有活动 %d 条：%s"
         % (want_workers, len(active), workers))
+
+    # 2.1.44：实测对象可核验。以前 `--subject` 是自由文本，报告里写「exe 2.1.28」，
+    # 实际跑的可能还是 2.1.27 那个 exe——旧 exe 交新版本证据，谁也看不出来。
+    # 口径：2.1.44 起的新证据必须核对得上；2.1.44 之前的老证据没有这一项，
+    # 记「未记录」并放行（不追溯判红，正在跑的那轮不受影响）。
+    declared = None if not isinstance(subject_check, dict) or not subject_check else subject_check
+    if declared is None:
+        add("subject_verifiable", True, "实测对象可核验（此项为本版新增）",
+            "本版未记录实测对象核对（2.1.44 之前的证据），按「未记录」放行")
+    else:
+        add("subject_verifiable", bool(declared.get("ok")), "实测对象可核验",
+            subject_text(declared))
     return checks
 
 
 def judge(meta: dict, samples: list[dict], quotas: list[dict], scans: dict, log_growth: int,
-          load_stats: dict, completion: dict | None = None, log: dict | None = None) -> dict:
+          load_stats: dict, completion: dict | None = None, log: dict | None = None,
+          subject_check: dict | None = None) -> dict:
     """正式入口：先验证据，再验八项阈值，最后给四态结论。
 
     结论只有四种：
@@ -764,7 +986,7 @@ def judge(meta: dict, samples: list[dict], quotas: list[dict], scans: dict, log_
     metrics = evaluate(samples, quotas, scans, log_growth, load_stats)
     smoke = 0 < planned < 3600.0
     evidence = validate_evidence(meta, samples, quotas, scans, completion or {}, log or {},
-                                 load_stats)
+                                 load_stats, subject_check=subject_check)
     if not samples:
         return {"verdict": "未完成", "checks": metrics["checks"], "evidence": evidence,
                 "smoke": smoke,
@@ -863,10 +1085,12 @@ def evaluate(samples: list[dict], quotas: list[dict], scans: dict, log_growth: i
 
 
 def render_report(meta: dict, result: dict, samples: list[dict], quotas: list[dict],
-                  scans: dict, errors: list[str] | None = None) -> str:
+                  scans: dict, errors: list[str] | None = None,
+                  check: dict | None = None) -> str:
     lines = ["# 唯识科技SFTP 长稳验证报告（%s）" % meta.get("version", ""), "",
              "- 时间：%s 起，计划 %.1f 小时" % (meta.get("started", ""), float(meta.get("hours") or 0)),
              "- 实测对象：%s" % (meta.get("subject") or meta.get("python") or "未记录"),
+             "- 对象核对：%s" % subject_text(check or meta.get("subject_check")),
              "- 负载：%s 线程 × %s MB 上传/下载/列目录/改名/删除（真实 SFTP 协议）"
              % (meta.get("load_threads"), meta.get("file_mb")),
              "- 采样：每 %s 秒一次，共 %d 点；对账点 %d 个"
@@ -980,6 +1204,10 @@ def _load_evidence(data_dir: Path) -> dict:
         log_info = _expect_kind(log_info, dict, "log")
     workers = _expect_kind(state.get("workers"), list, "workers")
     load_errors = _expect_kind(state.get("load_errors"), list, "load_errors")
+    # 2.1.44：实测对象核对段。老证据没有这一项（None 合法，按「未记录」处理）；
+    # 写坏了（比如写成字符串）就是坏证据，别让下游 subject_text 抛 AttributeError。
+    subject_check = _expect_kind(state.get("subject_check"), dict, "subject_check") if \
+        state.get("subject_check") is not None else None
     if completion is None:   # 旧版 state 没有完成标志：不臆造，按「未完成」处理
         last_min = _num_between(samples[-1], "elapsed_min") if samples else None
         completion = {"done": False, "run_id": state.get("run_id") or meta.get("run_id"),
@@ -1005,14 +1233,16 @@ def _load_evidence(data_dir: Path) -> dict:
                   "fail": _num_between(last, "fail") or 0,
                   "workers": workers}
     try:
-        result = judge(meta, samples, quotas, scans, log_growth, load_stats, completion, log_info)
+        result = judge(meta, samples, quotas, scans, log_growth, load_stats, completion, log_info,
+                       subject_check=subject_check)
     except TypeError as exc:
         # 字段类型写坏后，真正的报错往往发生在 judge 里的比较/相加；
         # 兜一层，保证对外仍然是「证据坏了」的 ValueError，而不是程序崩了。
         raise ValueError("证据字段类型不对，无法判定：%s" % exc) from None
     return {"meta": meta, "samples": samples, "quotas": quotas, "scans": scans,
             "completion": completion, "log": log_info, "result": result,
-            "subject": state.get("subject") or "", "errors": load_errors}
+            "subject": state.get("subject") or "", "errors": load_errors,
+            "subject_check": subject_check}
 
 
 def report_only(data_dir: Path) -> int:
@@ -1026,7 +1256,7 @@ def report_only(data_dir: Path) -> int:
         print("证据文件读不出来，无法出报告：%s" % exc)
         return 2
     text = render_report(data["meta"], data["result"], data["samples"], data["quotas"],
-                         data["scans"], data["errors"])
+                         data["scans"], data["errors"], data.get("subject_check"))
     (data_dir / "SOAK-REPORT.md").write_text(text, encoding="utf-8")
     print(text)
     return verdict_exit_code(data["result"]["verdict"])
@@ -1065,7 +1295,8 @@ def archive_evidence(data_dir: Path, dest: Path) -> int:
     dest.mkdir(parents=True, exist_ok=True)
     report = dest / "SOAK-REPORT.md"
     report.write_text(render_report(data["meta"], data["result"], data["samples"],
-                                    data["quotas"], data["scans"], data["errors"]),
+                                    data["quotas"], data["scans"], data["errors"],
+                                    data.get("subject_check")),
                       encoding="utf-8")
     files = []
     for src in required:
@@ -1082,6 +1313,7 @@ def archive_evidence(data_dir: Path, dest: Path) -> int:
     manifest = {
         "version": data["meta"].get("version") or "",
         "subject": data["subject"],
+        "subject_check": data.get("subject_check") or None,
         "verdict": verdict,
         "exit_code": verdict_exit_code(verdict),
         "reason": data["result"].get("reason") or "",
@@ -1124,6 +1356,8 @@ def main(argv=None) -> int:
     parser.add_argument("--pid", type=int, default=0, help="外部已启动服务的 pid（配合 --keep-server，取内存用）")
     parser.add_argument("--subject", default="",
                         help="实测对象（打包 EXE 路径 / 版本 / SHA-256 或源码提交），写进报告与 state")
+    parser.add_argument("--allow-subject-mismatch", action="store_true",
+                        help="实测对象核对不通过时仍起跑（证据里会标红，结论不会是「通过」）")
     parser.add_argument("--report", nargs="?", const="", default=None,
                         help="只按已有数据出报告（可带目录）")
     parser.add_argument("--archive", default=None,
