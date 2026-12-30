@@ -83,7 +83,8 @@ def _tls_peer_gone(sock: Any, log_debug: Optional[Callable[[str], Any]]) -> bool
         return False
     if pending > 0:
         return False
-    _debug(log_debug, "TLS 连接不做 MSG_PEEK 偷看，按还活着处理")
+    # 2.1.41：正常判活这条路上不再打 debug——回收器每 30 秒探一遍、
+    # 排队期还会高频轮询，一行正常的结论会把日志刷满，没有信息量。
     return False
 
 

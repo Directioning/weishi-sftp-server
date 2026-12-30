@@ -535,7 +535,7 @@
             <div>
               <div class="session-user">{{ s.username }}
                 <span class="badge">{{ s.protocol }}</span></div>
-              <div class="session-meta">来源 {{ s.ip }} · 已连接 {{ s.duration }} · 空闲 {{ s.idle_text or '—' }}</div>
+              <div class="session-meta">来源 {{ s.ip }} · 已连接 {{ s.duration }} · 空闲 {{ s.idle_text or '—' }} · 最后活跃 {{ s.last_active or '—' }}</div>
               <div class="session-meta">上传 {{ s.bytes_in }} B · 下载 {{ s.bytes_out }} B · 会话 {{ s.sid }}</div>
             </div>
             <div class="table-actions">

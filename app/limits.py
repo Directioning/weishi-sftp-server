@@ -153,34 +153,29 @@ def check_admission(username: str, group_id: int = 0, user_limit: int = 0,
             _adm_peak_waiting = _adm_waiting
         _adm_waiters_by_user[username] = int(_adm_waiters_by_user.get(username, 0)) + 1
         depth = _adm_waiting
-    log.info("准入排队 开始 user=%s 原因=%s 等待上限=%.1fs 队列深度=%d",
-             username, why or "并发已满", wait_seconds, depth)
+    # 2.1.41：开头的「在排」含自己，三种结局的「在排」都在递减后打（不含自己），
+    # 口径只差这一处，所以在开头那条里显式标注「在排含本条」，翻日志对账不会差 1。
+    log.info("准入排队 开始 user=%s 原因=%s 等待上限=%.1fs 队列深度=%d 计数=%s（在排含本条）",
+             username, why or "并发已满", wait_seconds, depth, _adm_counter_text())
+    outcome = "timeout"      # timeout / admit / cancel
+    cancel_reason = ""
     try:
         while time.monotonic() < deadline:
             if is_cancelled is not None:
                 try:
                     if is_cancelled():
-                        waited = time.monotonic() - started
-                        with _adm_lock:
-                            _adm_cancelled += 1
-                            _adm_max_wait = max(_adm_max_wait, waited)
-                        log.info("准入排队 取消 user=%s 原因=客户端已断开 等了=%.2fs 计数=%s",
-                                 username, waited, _adm_counter_text())
-                        return False, "排队中客户端已断开，取消等待"
+                        outcome = "cancel"
+                        cancel_reason = "客户端已断开"
+                        break
                 except Exception:  # noqa: BLE001 - 探测不能把准入带崩
                     pass
             # 排队位置：同账号在排的人数 + 自己；预估等待按已等时间与队列长度估
             position = 1 + _waiters_for(username)
             time.sleep(min(0.05, max(0.01, position * 0.01)))
-            ok, why = _judge()
+            ok, _why = _judge()
             if ok:
-                waited = time.monotonic() - started
-                with _adm_lock:
-                    _adm_admitted += 1
-                    _adm_max_wait = max(_adm_max_wait, waited)
-                log.info("准入排队 获得空位 user=%s 等了=%.2fs 计数=%s",
-                         username, waited, _adm_counter_text())
-                return True, ""
+                outcome = "admit"
+                break
     finally:
         with _adm_lock:
             _adm_waiting = max(0, _adm_waiting - 1)
@@ -192,10 +187,24 @@ def check_admission(username: str, group_id: int = 0, user_limit: int = 0,
 
     waited = time.monotonic() - started
     with _adm_lock:
-        _adm_rejected += 1
         _adm_max_wait = max(_adm_max_wait, waited)
+        if outcome == "admit":
+            _adm_admitted += 1
+        elif outcome == "cancel":
+            _adm_cancelled += 1
+        else:
+            _adm_rejected += 1
+    # 三条结局统一在递减之后打快照：在排不含本条，与开头那条的标注一一对应
+    snap = _adm_counter_text()
+    if outcome == "admit":
+        log.info("准入排队 获得空位 user=%s 等了=%.2fs 计数=%s", username, waited, snap)
+        return True, ""
+    if outcome == "cancel":
+        log.info("准入排队 取消 user=%s 原因=%s 等了=%.2fs 计数=%s",
+                 username, cancel_reason or "客户端已断开", waited, snap)
+        return False, "排队中客户端已断开，取消等待"
     log.warning("准入排队 超时 user=%s 原因=%s 等了=%.2fs 计数=%s",
-                username, why or "仍无空位", waited, _adm_counter_text())
+                username, why or "仍无空位", waited, snap)
     return False, f"{why}（已排队 {waited:.1f} 秒仍无空位）"
 
 

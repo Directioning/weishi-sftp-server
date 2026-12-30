@@ -371,10 +371,24 @@ def session_rows(sessions: Iterable[dict[str, Any]], now: float | None = None) -
                      "protocol": s.get("protocol") or "SFTP",
                      "duration": duration, "duration_seconds": seconds,
                      "idle_text": s.get("idle_text") or "",
+                     # 2.1.41：ops 要能回答「这条连接最后动是什么时候」，
+                     # 只给「空闲了多久」看不出是刚才动的还是十分钟前动的。
+                     "last_active": _clock_text(float(s.get("last") or 0)),
+                     "idle_seconds": max(0, int(now - float(s.get("last") or now))),
                      "bytes_in": int(s.get("bytes_in") or 0),
                      "bytes_out": int(s.get("bytes_out") or 0)})
     rows.sort(key=lambda r: r["duration_seconds"], reverse=True)
     return rows
+
+
+def _clock_text(stamp: float) -> str:
+    """会话最后活跃的钟点（HH:MM:SS）；拿不到时间戳时返回「—」。"""
+    if not stamp:
+        return "—"
+    try:
+        return datetime.fromtimestamp(float(stamp)).strftime("%H:%M:%S")
+    except (OverflowError, OSError, ValueError):
+        return "—"
 
 
 def data_dir_environment() -> dict[str, str]:

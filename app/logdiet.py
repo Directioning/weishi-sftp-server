@@ -272,8 +272,11 @@ def forecast(limit_bytes: int = 0, current_bytes: int | None = None,
     base["per_day"] = round(per_day, 1)
     base["per_day_text"] = _mb(abs(per_day)) + "/天"
     if per_day <= 0:
+        # 2.1.41：这里的天数按「参与拟合那批点的跨度」算，不再用全部采样的 span，
+        # 否则采样攒了十几天、而拟合只看最近 7 天时，文案会写「最近 13 天没增长」对不上。
+        fit_span = max(0.0, last_t - float(points[0][0]))
         base["text"] = "当前日志占 %s / 最近 %d 天没有明显增长，暂无打满日期" % (
-            _mb(cur), max(1, int(round(span / 86400.0))))
+            _mb(cur), max(1, int(round(fit_span / 86400.0))))
         base["state"] = "flat"
         return base
     left = max(0.0, (float(limit) - float(cur)) / per_day)
