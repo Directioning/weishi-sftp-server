@@ -48,10 +48,10 @@ jobs:
           }
 
       - name: Compile check
-        run: python -m compileall -q app tests
+        run: python tools/ci_run.py --name compileall -- python -m compileall -q app tests
 
       - name: Release consistency (version single source)
-        run: python tools/check_release_consistency.py
+        run: python tools/ci_run.py --name release_consistency -- python tools/check_release_consistency.py
 
       - name: Selftest (57)
         run: python tools/ci_run.py --name selftest -- python tests/selftest.py
@@ -241,7 +241,7 @@ jobs:
           pip install -r requirements/legacy.txt
 
       - name: Compile check
-        run: python -m compileall -q app tests
+        run: python tools/ci_run.py --name compileall -- python -m compileall -q app tests
 
       - name: Full suite on legacy runtime
         run: python tools/ci_run.py --name ci-run_tests -- python tools/run_tests.py

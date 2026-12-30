@@ -1,5 +1,60 @@
 # 更新日志
 
+## 2.1.39（2026-12-30）
+
+**FTPS 不许「偷看」：有数据到达的加密连接不再被误判成断开；
+CI 最后两步也走执行器；长稳加 `--skip-seed`**
+
+这一版是稳定性补丁，三项都来自 Muse 复审（2.1.37 / 2.1.38 的尾巴），
+第一项是我们自己实测发现、比审查意见更严重的一条。
+
+### 一、FTPS 误判（真问题，P1）
+
+- 2.1.37 把「客户端还在不在」抽成 `app/netcheck.py` 的 `peer_gone()`：
+  `select` 可读 + `MSG_PEEK` 读到空 → 判已走。
+- 但 FTPS 在 `AUTH TLS` 之后 `handler.socket` 是 `ssl.SSLSocket`，
+  CPython 的 `SSLSocket.recv(1, MSG_PEEK)` 直接抛
+  `ValueError: non-zero flags not allowed`（开发机自签证书 + 真握手实测），
+  而异常分支是「按已走处理」——**只要那一刻有数据到达，活的 FTPS 连接就被判成断开**。
+- 影响两面：排队期误拒登录（审计写「排队期间客户端已断开（FTP）」）；
+  2.1.38 的回收器把正在传数据的 FTPS 会话连续两轮判死，并发计数与审计被污染。
+- 修法：新增 `is_tls_socket()` 与 `_tls_peer_gone()`。TLS 连接不再做 `MSG_PEEK`、
+  也不拿 `select` 可读当「已走」（TLS 上可读既可能是数据、也可能是 EOF，分辨不了）；
+  只在 `pending() > 0`（已解密缓冲有数据）时确认「还在」，其余一律保守判活，
+  真断交给空闲超时与写失败。明文套接字的判法一字未改。
+- 「FTPS 是默认加密、客户侧会看到连上又断」这条，按 P1 处理，本版第一项。
+
+### 二、CI 留痕收口
+
+- `ci.yml` 里 `compileall`（两处）与 `tools/check_release_consistency.py` 原来还是裸 `run:`，
+  红在这几步时 `ci-logs/` 里没有对应日志；现在统一走 `tools/ci_run.py`。
+- 回归用例的正则从「只查 `tests/*.py`、`run_tests`、`build_exe`」放宽到
+  「任何 `run: python ...` 都必须走执行器，执行器自身除外」。
+- `install-check.yml`：下载安装包一步也走执行器（`--name install-download`），
+  artifact 补 `retention-days: 14`，与 `ci.yml` 三个 job 对齐。
+
+### 三、长稳 `--skip-seed`
+
+- `tools/longrun.py` 的 `run()` 原来无条件 `seed()` 一次，即使 `--keep-server`：
+  服务已在跑还要写库，读起来像「热改配置」，容易让人不敢用。
+- 新增 `--skip-seed`：账号与三项设置（`sftp_port` / `ftp_port=0` / `recycle_enabled=0`）
+  在起服务之前 seed 过一次即可，压测阶段不再写库；`meta.seed` 记 `skipped` / `done`，
+  证据里能看出这一轮到底 seed 没 seed。
+
+### 四、回收统计口径
+
+- `sessionreclaim.reconcile()` 里探针异常原来记进 `checked`，看着像「查过了」；
+  现在计入 `unknown`，与 `stats` 口径一致（Muse 复审 2.1.38 尾巴 #2）。
+
+### 五、验收
+
+- 双运行时全量回归全绿（py312 / py38）。
+- 新增 `tests/test_2139_tls_peer_gone.py`：真 TLS 握手（自签证书）——
+  有数据到达不再判已走、偷看不吃字节、缓冲空着判活、对端关闭保守判活；
+  明文三态不回归；`--skip-seed` 与源码口径；探针异常计 unknown 且不动会话。
+- 真机：FTPS 登录（显式 AUTH TLS）排队时不出现「排队期间客户端已断开」误拒；
+  传数据中的 FTPS 会话不再出现在 `session_reclaim` 审计里。
+
 ## 2.1.38（2026-12-30）
 
 **会话回收兜底：登记表里有、连接其实已经不在的会话，每 30 秒自动放回去；

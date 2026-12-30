@@ -129,12 +129,14 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
         if probe is None:
             unknown += 1
             continue
-        checked += 1
         try:
             alive = probe(sid)
         except Exception:  # noqa: BLE001 - 探针自己炸了只能算「判断不了」
+            # 2.1.39（Muse 复审 2.1.38 尾巴 #2）：探针异常计入 unknown，不再冒充 checked
             log.debug("会话探针异常，本轮跳过 sid=%s", sid, exc_info=True)
-            alive = None
+            unknown += 1
+            continue
+        checked += 1
         with _lock:
             _checks += 1
             if alive is False:

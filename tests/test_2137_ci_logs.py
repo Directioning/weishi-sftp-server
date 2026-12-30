@@ -84,11 +84,16 @@ def main():
 
     # ------------------------------------------------------------ ci.yml 接线
     ci = open(CI_YML, encoding="utf-8").read()
-    raw_runs = re.findall(r"(?m)^\s+run: python (?:tests/\S+\.py|tools/(?:run_tests|build_exe)\.py)",
-                          ci)
-    ok("ci.yml 里不再有裸跑的测试/全量/打包命令", not raw_runs, str(raw_runs))
+    # 2.1.39（Muse 复审尾巴 #1）：正则原来只覆盖 tests/*.py 与 run_tests/build_exe，
+    # 漏了 compileall 与 check_release_consistency。这里放宽成「任何 run: python ...
+    # 都必须走执行器」，除执行器自身外不许有裸跑。
+    raw_runs = re.findall(r"(?m)^\s+run: python (?!tools/ci_run\.py)\S.*$", ci)
+    ok("ci.yml 里不再有裸跑 python 命令", not raw_runs, str(raw_runs[:3]))
     wrapped = len(re.findall(r"run: python tools/ci_run\.py --name ", ci))
     ok("测试步骤都走 ci_run.py", wrapped >= 40, str(wrapped))
+    ok("compileall 也走执行器", "ci_run.py --name compileall -- python -m compileall" in ci)
+    ok("发布一致性检查也走执行器",
+       "ci_run.py --name release_consistency -- python tools/check_release_consistency.py" in ci)
     ok("严格线日志 artifact 存在", "ci-logs-strict-py${{ matrix.python }}" in ci)
     ok("兼容线日志 artifact 存在", "ci-logs-compat-py38" in ci)
     ok("打包线日志 artifact 存在", "ci-logs-packaging-py312" in ci)
@@ -103,6 +108,11 @@ def main():
     ic = open(IC_YML, encoding="utf-8").read() if os.path.isfile(IC_YML) else ""
     ok("安装检查 workflow 也留日志（同一套执行器）",
        "tools/ci_run.py" in ic and "ci-logs/" in ic, ic[:80])
+    # 2.1.39（Muse 复审尾巴 #2）：下载也走执行器，artifact 补了保留期
+    ok("安装检查的下载步骤也走执行器",
+       "ci_run.py --name install-download" in ic, ic[:80])
+    ok("安装检查 artifact 有保留期、与 ci.yml 对齐",
+       "retention-days: 14" in ic, ic[-160:])
 
     print("\n通过 %d 项，失败 %d 项" % (PASS, FAIL))
     return 0 if FAIL == 0 else 1

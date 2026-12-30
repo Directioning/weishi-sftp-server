@@ -410,7 +410,10 @@ def run(args) -> int:
     samples_path = data_dir / "soak-samples.jsonl"
     log_path = data_dir / "server.log"
 
-    info = seed(data_dir, root, port=args.port)
+    if args.skip_seed:
+        info = {"group": None, "root": str(root), "port": args.port, "skipped": True}
+    else:
+        info = seed(data_dir, root, port=args.port)
     py = args.python or sys.executable
     proc = None
     external_pid = int(args.pid or 0)
@@ -430,6 +433,7 @@ def run(args) -> int:
     log_dir = data_dir / "logs"
     log_baseline = dir_bytes(log_dir) if log_dir.exists() else 0
     meta = {"version": _app_version(), "started": now_text(started), "hours": args.hours,
+            "seed": "skipped" if args.skip_seed else "done",
             "port": args.port, "load_threads": args.load_threads, "file_mb": args.file_mb,
             "sample_seconds": args.sample_seconds, "criteria": CRITERIA,
             "max_disk_gb": args.max_disk_gb, "min_free_gb": args.min_free_gb,
@@ -1114,6 +1118,9 @@ def main(argv=None) -> int:
     parser.add_argument("--port", type=int, default=2222)
     parser.add_argument("--python", default=None, help="起服务用的解释器（默认本进程解释器）")
     parser.add_argument("--keep-server", action="store_true", help="服务已在跑，不自起")
+    parser.add_argument("--skip-seed", action="store_true",
+                        help="不再 seed（账号与三项设置在起服务之前已经 seed 过；"
+                             "配合 --keep-server 用，避免服务运行中写库）")
     parser.add_argument("--pid", type=int, default=0, help="外部已启动服务的 pid（配合 --keep-server，取内存用）")
     parser.add_argument("--subject", default="",
                         help="实测对象（打包 EXE 路径 / 版本 / SHA-256 或源码提交），写进报告与 state")

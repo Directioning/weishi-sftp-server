@@ -55,6 +55,8 @@ jobs:
           pip install -r requirements/build.txt
 
       - name: Download released installer
+        # 2.1.39（Muse 复审 2.1.37 尾巴 #2）：下载也走 ci_run.py，
+        # 红在这一步时 ci-logs/ 里有命令、解释器、平台与输出可查。
         shell: pwsh
         run: |
           $tag = "${{ steps.meta.outputs.tag }}"
@@ -62,7 +64,7 @@ jobs:
           $url = "https://github.com/${{ github.repository }}/releases/download/$tag/WeishiFTP-Setup-$ver.exe"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Write-Host "downloading $url"
-          curl.exe -L --fail --retry 3 -o "dist/WeishiFTP-Setup-$ver.exe" $url
+          python tools/ci_run.py --name install-download -- curl.exe -L --fail --retry 3 -o "dist/WeishiFTP-Setup-$ver.exe" $url
           Get-Item "dist/WeishiFTP-Setup-$ver.exe" | Select-Object Name, Length
 
       - name: Install / upgrade / uninstall verification
@@ -81,6 +83,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: install-check-logs
+          # 2.1.39：补上保留期，与 ci.yml 三个 job 对齐（默认 90 天不一致）
+          retention-days: 14
           path: |
             docs/benchmarks/*.json
             ci-logs/
