@@ -67,6 +67,12 @@ def build(app, ctx):
             # 那个端口上 accept 到的，比读配置更可信；host 取运行时的 bind 值。
             web_host = str(getattr(runtime, "web_host", "") or "")
             web_port = str(request.environ.get("SERVER_PORT") or "")
+            # 2.1.57：带上本次启动的端口记账，用来判断「核对做完了没有」——
+            # 某段服务没起来就没报到，那不是「没变化」，得在页面上说清。
+            try:
+                boot = _heartbeat.read_boot()
+            except Exception:  # noqa: BLE001 - 记账读不到就按「核对未知」显示
+                boot = {}
             data["portlink"] = _portlink.check(
                 db.get_settings(),
                 {"sftp": {"host": status.get("host"), "port": status.get("port"),
@@ -75,7 +81,8 @@ def build(app, ctx):
                          "running": bool(ftp_status.get("running"))},
                  "web": {"host": web_host, "port": web_port, "running": True}},
                 {"sftp": _portlink.last("sftp"), "ftp": _portlink.last("ftp"),
-                 "web": {"port": web_port}})
+                 "web": {"port": web_port}},
+                boot=boot)
         except Exception:  # noqa: BLE001 - 自检取不到不影响总览
             data["portlink"] = None
         data["min_free_mb"] = diskguard.threshold_bytes() // 1024 ** 2

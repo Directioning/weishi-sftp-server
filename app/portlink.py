@@ -168,13 +168,82 @@ def _row(key: str, settings: dict, listening: dict, clients: dict) -> dict:
     return row
 
 
-def check(settings: dict, listening: dict, clients: dict | None = None) -> dict:
+COVERAGE_TOTAL = len(PROTOCOLS)
+
+
+def coverage(boot: dict | None = None) -> dict:
+    """2.1.57：本次启动的端口记账做完了没有。
+
+    为什么单独立一档：端口是分两段记的（先 SFTP/FTP，后管理台），如果某段服务没
+    起来、或还在启动中，那一段根本没报到——**没报到不等于没变化**。以前这种情况
+    表上那一行只是「信息不足」，容易被读成「核对过了、没问题」。这里把「记账全不
+    全」单独摆出来：全了才说核对完整，缺谁就点名缺谁。
+
+    口径（写死）：
+    - ``ok``：三段（SFTP/FTP/管理台）都报到过，核对是完整的；
+    - ``warn``：还有段没报到，点名是哪几段，说明可能没起来或还在启动中；
+      这条**不影响**三列对照的结论档位，两者是两件事，别合并；
+    - ``read``：连本次启动的记账都没读到（``boot.json`` 缺失或还是旧格式），
+      无法判断完整不完整——不去猜。
+
+    :param boot: ``heartbeat.read_boot()`` 的结果；省略或取不到按「只知道没读到」处理
+    """
+    data = boot if isinstance(boot, dict) else {}
+    done_raw = data.get("ports_reported")
+    pend_raw = data.get("ports_pending")
+    has_state = isinstance(done_raw, list) or isinstance(pend_raw, list)
+    done: list[str] = []
+    if isinstance(done_raw, list):
+        for item in done_raw:
+            key = str(item or "").strip().lower()
+            if key in PROTOCOLS and key not in done:
+                done.append(key)
+    # 以「已报到」为准反推缺哪几段：boot.json 的 ports_pending 与它同源，但派生
+    # 一次更稳（旧版 boot.json 可能只带其中一个键）。
+    pending = [k for k in PROTOCOLS if k not in done]
+    labels = [LABELS[k] for k in pending]
+    base = {
+        "keys": pending,
+        "labels": labels,
+        "pending_count": len(pending),
+        "pending_text": "、".join(labels),
+        "reported": done,
+        "reported_count": len(done),
+        "total": COVERAGE_TOTAL,
+        "at": str(data.get("ports_at") or ""),
+    }
+    if not has_state:
+        base.update({
+            "level": "read", "badge": "badge-read", "label": "核对未知",
+            "text": "还没读到本次启动的端口记账（boot.json 缺失或还是旧格式），"
+                    "这次核对完整了没有，看不出来。",
+        })
+        return base
+    if pending:
+        base.update({
+            "level": "warn", "badge": "badge-warn", "label": "核对未完",
+            "text": "本次启动的端口核对还没做完：%s 还没报到（那段服务可能没起来，"
+                    "或还在启动中）。没报到不等于没变化，别把表里的「一致」当整次启动的结论。"
+                    % ("、".join(labels) or "全部段"),
+        })
+        return base
+    base.update({
+        "level": "ok", "badge": "badge-ok", "label": "核对完整",
+        "text": "本次启动三段端口都已报到，核对是完整的。",
+    })
+    return base
+
+
+def check(settings: dict, listening: dict, clients: dict | None = None,
+          boot: dict | None = None) -> dict:
     """三列对照，返回 ``rows`` / ``conclusion`` / ``level`` / ``warn`` / ``note``。
 
     :param settings: ``db.get_settings()``（已合并默认值）
     :param listening: ``{"sftp": {"host":..., "port":..., "running": bool}, ...}``
     :param clients: ``{"sftp": last("sftp"), "ftp": last("ftp"), "web": {"port": 8080}}``；
                     省略时自动取本进程记录（管理台仍然只能由调用方传进来）
+    :param boot: ``heartbeat.read_boot()`` 的结果，用来看本次启动的端口记账全不全
+                 （2.1.57 的 ``coverage``）；不传就按「没读到记账」处理
     """
     settings = settings or {}
     listening = listening or {}
@@ -204,6 +273,8 @@ def check(settings: dict, listening: dict, clients: dict | None = None) -> dict:
         "level": level,
         "conclusion": conclusion,
         "note": note,
+        # 2.1.57：本次启动的端口记账全不全，单独一档，不参与上面三档的判定
+        "coverage": coverage(boot),
         "checked_at": _now_text(time.time()),
     }
 

@@ -142,6 +142,10 @@
           {% endfor %}
         </tbody>
       </table>
+      {% if stats.portlink.coverage and stats.portlink.coverage.level != 'ok' %}
+      {# 2.1.57 核对做完了没有：某段服务没起来就没报到，不能当成「没变化」 #}
+      <p class="hint" id="portlink-coverage"><span class="badge {{ stats.portlink.coverage.badge }}">{{ stats.portlink.coverage.label }}</span> {{ stats.portlink.coverage.text }}</p>
+      {% endif %}
       <p class="hint">{{ stats.portlink.note }}核对时间 {{ stats.portlink.checked_at }}。</p>
     </div>
   </section>
