@@ -27,7 +27,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from . import limits
+from . import limits, recailledger
 
 log = logging.getLogger("sessionreclaim")
 
@@ -75,10 +75,36 @@ _reaped_by_reason: dict[str, int] = {k: 0 for k in _BLAME}
 _evidence: dict[str, int] = {"absent": 0, "present": 0, "none": 0, "vacant": 0}
 
 # 2.1.54：最近回收台账（sid → 记录）。回收器以前只累加计数，问不到「这条是不是被回收过」，
-# 也就没法回答「有没有重复回收 / 回收之后又出现同一条」。台账有上限，服务重启即清空。
-_REAPED_LEDGER_MAX = 200
+# 也就没法回答「有没有重复回收 / 回收之后又出现同一条」。台账有上限。
+# 2.1.60：台账落一份小文件（``reclaim_ledger.json``，上限 200 条）到数据目录，重启后仍可对账。
+_REAPED_LEDGER_MAX = recailledger.MAX_ITEMS
 _reaped_ledger: dict[str, dict] = {}
 _reap_dupes = 0
+# 2.1.60：台账是否已从文件读过一次。读过就不再读——本进程回收的记录以内存为准，
+# 反过来重读文件会把内存里更新的记录盖回旧的。
+_ledger_loaded = False
+
+
+def _ensure_ledger_loaded() -> dict:
+    """进程起来后第一次取台账时，把上一次进程留在数据目录里的记录读回来。
+
+    只在没读过时读一次；读失败也只当空台账，不影响回收与页面。
+    """
+    global _ledger_loaded
+    with _lock:
+        if _ledger_loaded:
+            return {"loaded": 0, "merged": 0, "trimmed": 0}
+        _ledger_loaded = True
+        # 文件很小（上限 200 条），一次读盘放在锁里，省得边读边改成半条
+        return recailledger.merge_into(_reaped_ledger)
+
+
+def reload_ledger_from_disk() -> dict:
+    """强制重读一次台账文件（自检 / 用例用；正常路径只在启动后第一次读）。"""
+    global _ledger_loaded
+    with _lock:
+        _ledger_loaded = True
+        return recailledger.merge_into(_reaped_ledger)
 
 
 def _norm_probe_result(result: Any) -> tuple[bool | None, str]:
@@ -226,7 +252,17 @@ def _second_evidence(protocol: str, sid: str, peer_map: dict,
     return (str(sid) in known), ("present" if str(sid) in known else "absent")
 
 
+def _is_history(rec: Any) -> bool:
+    """这条台账记录是不是上一次进程写的（2.1.60）。"""
+    try:
+        own = float((rec or {}).get("own") or 0)
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return bool(own) and own != recailledger.boot_mark()
+
+
 def stats() -> dict:
+    _ensure_ledger_loaded()
     with _lock:
         return {"probes": sorted(_probes), "checks": _checks, "reaped": _reaped,
                 "strikes": len(_strikes), "last_run": _last_run,
@@ -238,13 +274,30 @@ def stats() -> dict:
                 # 2.1.58：哪些协议交了「服务是否在运行」判据（空清单判定口径的前置条件）
                 "peer_running": sorted(_peer_running),
                 # 2.1.54：回收台账规模与重复回收次数
-                "ledger_size": len(_reaped_ledger), "reap_dupes": _reap_dupes}
+                "ledger_size": len(_reaped_ledger), "reap_dupes": _reap_dupes,
+                # 2.1.60：台账已落文件——带一句文件状态，以及其中几条来自上一次进程
+                "ledger_file": recailledger.info(),
+                "ledger_history": sum(1 for v in _reaped_ledger.values()
+                                      if _is_history(v))}
 
 
 def reaped_ledger(limit: int = 50) -> list[dict]:
-    """2.1.54：最近被回收的会话（新的在前），给对账页与日报用。"""
+    """2.1.54：最近被回收的会话（新的在前），给对账页与日报用。
+
+    2.1.60：里面可能包含上一次进程留下的记录，每条带 ``stale`` 标明来源；
+    页面据此区分「本进程回收的」与「重启前回收的」。
+    """
+    _ensure_ledger_loaded()
     with _lock:
         items = [dict(v) for v in _reaped_ledger.values()]
+    boot = recailledger.boot_mark()
+    for item in items:
+        try:
+            own = float(item.get("own") or 0)
+        except (TypeError, ValueError):
+            own = 0.0
+        item["stale"] = bool(own) and own != boot
+        item["when_text"] = "重启前" if item["stale"] else "本进程"
     items.sort(key=lambda v: float(v.get("last") or 0), reverse=True)
     return items[:max(0, int(limit))]
 
@@ -260,7 +313,7 @@ def reason_text(reasons: dict) -> str:
 
 
 def reset_for_tests() -> None:
-    global _checks, _reaped, _last_run, _reap_dupes
+    global _checks, _reaped, _last_run, _reap_dupes, _ledger_loaded
     with _lock:
         _probes.clear()
         _peer_lists.clear()
@@ -271,6 +324,9 @@ def reset_for_tests() -> None:
         _last_run = 0.0
         _reaped_ledger.clear()
         _reap_dupes = 0
+        # 2.1.60：reset 之后不再自动把文件里的旧记录读回来，用例要读就显式
+        # 调 reload_ledger_from_disk()，免得共用数据目录时互相串。
+        _ledger_loaded = True
         for key in _BLAME + (REASON_ALIVE,):
             _reason_total[key] = 0
         for key in _BLAME:
@@ -295,6 +351,7 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
               strikes: int = STRIKES_BEFORE_REAP) -> dict:
     """扫一遍登记表，按探针结果回收幽灵会话。返回本轮结果（给日志 / 心跳 / 日报用）。"""
     global _checks, _reaped, _last_run, _reap_dupes
+    _ensure_ledger_loaded()
     now = float(now or time.time())
     min_age = max(0.0, float(min_age))
     required = max(1, int(strikes))
@@ -398,7 +455,9 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
                                  key=lambda kv: float(kv[1].get("last") or 0))
                     _reaped_ledger.pop(oldest[0], None)
                 _reaped_ledger[sid] = {"sid": sid, "protocol": proto, "username": username,
-                                       "reason": reason, "first": now, "last": now, "count": 1}
+                                       "reason": reason, "first": now, "last": now, "count": 1,
+                                       # 2.1.60：记下是谁写的，读回来才分得清本进程与重启前
+                                       "own": recailledger.boot_mark()}
         limits.unregister(sid)
         reaped.append({"sid": sid, "protocol": proto, "username": username,
                        "age": round(now - created, 1), "reason": reason,
@@ -406,6 +465,12 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
         log.warning("回收幽灵会话 sid=%s 协议=%s 账号=%s（连续 %d 轮判 %s）",
                     sid, proto, username, required, REASON_LABELS.get(reason, reason))
         _audit(sid, proto, username, reason, required)
+    if reaped:
+        # 2.1.60：只在真回收了会话之后写一次盘（一轮最多一次），且放在锁外做 IO。
+        # 写不进去只记日志——台账丢了，回收照旧。
+        with _lock:
+            snapshot_items = dict(_reaped_ledger)
+        recailledger.save(snapshot_items)
     return {"checked": checked, "skipped": skipped, "unknown": unknown,
             "evidenced": evidenced, "reaped": reaped, "reasons": reasons,
             "reasons_text": reason_text(reasons), "total": len(snap)}

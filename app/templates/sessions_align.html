@@ -122,7 +122,7 @@
 <section class="card" style="margin-top:18px">
   <div class="card-head">
     <h2>最近回收的会话</h2>
-    <span class="badge badge-read">{{ data.rec.reaped }} 条累计</span>
+    <span class="badge badge-read">{{ data.rec.reaped }} 条（本进程）</span>
   </div>
   <div class="card-body">
     {% if data.ledger %}
@@ -134,6 +134,7 @@
           <th scope="col">账号</th>
           <th scope="col">原因</th>
           <th scope="col">回收次数</th>
+          <th scope="col">记录来自</th>
         </tr>
       </thead>
       <tbody>
@@ -144,6 +145,7 @@
           <td class="mono">{{ item.username }}</td>
           <td class="hint">{{ item.reason }}</td>
           <td class="mono">{{ item.count }}</td>
+          <td class="hint">{{ item.when_text|default('本进程') }}</td>
         </tr>
         {% endfor %}
       </tbody>
@@ -152,6 +154,15 @@
       回收原因口径见会话回收器：探针判走 / 服务会话表里没有 / 第二证据（服务清单里已无此会话）。
       同一 sid 出现两次即重复回收，此时上面的「回收没有重复计数」会点名。
     </p>
+    {% if data.ledger_info %}
+    <p class="hint">
+      台账已落文件：数据目录下的 <span class="mono">{{ data.ledger_info.name }}</span>
+      （{% if data.ledger_info.exists %}{{ data.ledger_info.size_text }}{% else %}还没写过{% endif %}，
+      上限 {{ data.ledger_info.max }} 条），服务重启后仍可对账。
+      「记录来自」里的<span class="mono">重启前</span>是上一次进程回收的，
+      「本进程」是这次启动之后回收的——两者分开看，不混算。
+    </p>
+    {% endif %}
     {% else %}
     <p class="hint">这段时间没有回收过会话。</p>
     {% endif %}

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from . import limits, sessionreclaim
+from . import limits, recailledger, sessionreclaim
 
 # 对账表最多列多少行（按问题优先、其次按活跃度排序）
 ROW_LIMIT = 60
@@ -178,6 +178,8 @@ def build(now=None, limit: int = ROW_LIMIT) -> dict:
         "sess": sess,
         "rec": rec,
         "ledger": ledger,
+        # 2.1.60：台账已落文件，页面要能说清「存在哪、多大、上限多少」
+        "ledger_info": recailledger.info(),
         "checks": check_rows,
         "rows": table,
         "warn": warn,
