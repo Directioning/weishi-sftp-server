@@ -52,3 +52,5 @@ docs/screenshots/github-repo.png
 tests/bench164/
 tests/exetest/
 tests/ftpenv/
+# CI 单步日志（tools/ci_run.py 生成，作为 artifact 上传，不进仓库）
+ci-logs/

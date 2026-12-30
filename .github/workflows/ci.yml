@@ -54,157 +54,168 @@ jobs:
         run: python tools/check_release_consistency.py
 
       - name: Selftest (57)
-        run: python tests/selftest.py
+        run: python tools/ci_run.py --name selftest -- python tests/selftest.py
 
       - name: Security features (37)
-        run: python tests/test_169_features.py
+        run: python tools/ci_run.py --name test_169_features -- python tests/test_169_features.py
 
       - name: FTP / FTPS protocol (28)
-        run: python tests/test_ftp.py
+        run: python tools/ci_run.py --name test_ftp -- python tests/test_ftp.py
 
       - name: Protocol switch (20)
-        run: python tests/test_protocol_switch.py
+        run: python tools/ci_run.py --name test_protocol_switch -- python tests/test_protocol_switch.py
 
       - name: Firewall arguments (13)
-        run: python tests/test_firewall_args.py
+        run: python tools/ci_run.py --name test_firewall_args -- python tests/test_firewall_args.py
 
       - name: Log clear and chain (6)
-        run: python tests/test_log_clear.py
+        run: python tools/ci_run.py --name test_log_clear -- python tests/test_log_clear.py
 
       - name: Branding (13)
-        run: python tests/test_branding.py
+        run: python tools/ci_run.py --name test_branding -- python tests/test_branding.py
 
       - name: Geo filter and netlog (39)
-        run: python tests/test_geo.py
+        run: python tools/ci_run.py --name test_geo -- python tests/test_geo.py
 
       # ── 2.1.29 门禁四条（封顶四条，任何一条红就不出版本）──
       # 这四条是 2.1.2x 系列里真出过问题、又只在本地跑过的点，纳管到 CI 才算真守门：
       # 老库样本迁移（升级不炸）/ 扫描动作（大目录统计不卡死）/ 准入并发（并发上传不丢账）/ nameguard（文件名与保留字）
       - name: Gate 1/4 老库样本迁移 (upgrade must not break)
-        run: python tests/test_1920_recovery_migrate.py
+        run: python tools/ci_run.py --name test_1920_recovery_migrate -- python tests/test_1920_recovery_migrate.py
 
       - name: Gate 2/4 扫描动作 + Gate 3/4 准入并发 (scan + concurrent admit)
-        run: python tests/test_2122_scan_action_race.py
+        run: python tools/ci_run.py --name test_2122_scan_action_race -- python tests/test_2122_scan_action_race.py
 
       - name: Gate 4/4 nameguard (filename policy)
-        run: python tests/test_2119_nameguard.py
+        run: python tools/ci_run.py --name test_2119_nameguard -- python tests/test_2119_nameguard.py
 
       # 1.9.x 功能用例：此前只在本地跑，未纳管到 CI，导致红用例有机会随版本发布
       - name: Admin role / backup restore / log search (76)
-        run: python tests/test_admin_backup.py
+        run: python tools/ci_run.py --name test_admin_backup -- python tests/test_admin_backup.py
 
       - name: Source allowlist editor / trial check (71)
-        run: python tests/test_geo_allow_ui.py
+        run: python tools/ci_run.py --name test_geo_allow_ui -- python tests/test_geo_allow_ui.py
 
       - name: Schema migration (1.6.8)
-        run: python tests/test_migration_168.py
+        run: python tools/ci_run.py --name test_migration_168 -- python tests/test_migration_168.py
 
       - name: Public key login
-        run: python tests/test_publickey_login.py
+        run: python tools/ci_run.py --name test_publickey_login -- python tests/test_publickey_login.py
 
       - name: Hardening (ban escalation / channel cap)
-        run: python tests/test_security_hardening.py
+        run: python tools/ci_run.py --name test_security_hardening -- python tests/test_security_hardening.py
 
       - name: Backup protection
-        run: python tests/test_backup_protection.py
+        run: python tools/ci_run.py --name test_backup_protection -- python tests/test_backup_protection.py
 
       - name: Security bans / installer upgrade
-        run: python tests/test_security_bans.py
+        run: python tools/ci_run.py --name test_security_bans -- python tests/test_security_bans.py
 
       # 1.9.4 新增：容量服务统一、审计可靠写入、版本快照隔离
       - name: Shared quota service (25)
-        run: python tests/test_storage_quota.py
+        run: python tools/ci_run.py --name test_storage_quota -- python tests/test_storage_quota.py
 
       - name: Audit reliability (21)
-        run: python tests/test_audit_reliability.py
+        run: python tools/ci_run.py --name test_audit_reliability -- python tests/test_audit_reliability.py
 
       - name: Version snapshot isolation (20)
-        run: python tests/test_version_isolation.py
+        run: python tools/ci_run.py --name test_version_isolation -- python tests/test_version_isolation.py
 
       # 1.9.5 新增：审计导出不截断、归档后台分卷 + sha256、日志页游标翻页
       - name: Audit stream export / archive / cursor paging (48)
-        run: python tests/test_logs_streaming.py
+        run: python tools/ci_run.py --name test_logs_streaming -- python tests/test_logs_streaming.py
 
       # 1.9.6 新增：维护循环可停止、磁盘低空间保护、每日自动备份、证书/TLS
       - name: Maintenance loop / disk guard / auto backup (87)
-        run: python tests/test_stability_196.py
+        run: python tools/ci_run.py --name test_stability_196 -- python tests/test_stability_196.py
 
       # 1.9.7 新增：账号有效期自动禁用、一键临时账号、上下行分别限速、实时传输列表
       - name: Account expiry / temp account / throttle / live transfers (102)
-        run: python tests/test_197_users.py
+        run: python tools/ci_run.py --name test_197_users -- python tests/test_197_users.py
       # 1.9.8 新增：审计应急回读与提交后确认、配额三态、版本快照保留顺序
       - name: Audit recovery / quota tri-state / version retention (37)
-        run: python tests/test_reliability_198.py
+        run: python tools/ci_run.py --name test_reliability_198 -- python tests/test_reliability_198.py
       # 1.9.9 新增：版本历史登记/恢复/清理、上传配额预留、SHA-256 校验
       - name: Version history / quota reservation / SHA-256 (64)
-        run: python tests/test_199_versions.py
+        run: python tools/ci_run.py --name test_199_versions -- python tests/test_199_versions.py
       # 1.9.10 新增：数据库 / WAL 健康、告警出口上限与重试、深色模式
       - name: DB health / alert queue / dark mode (37)
-        run: python tests/test_1910_health.py
+        run: python tools/ci_run.py --name test_1910_health -- python tests/test_1910_health.py
       # 1.9.11 新增：账号批量操作、权限模板
       - name: Batch account ops / permission templates (53)
-        run: python tests/test_1911_batch.py
+        run: python tools/ci_run.py --name test_1911_batch -- python tests/test_1911_batch.py
       # 1.9.12 新增：账号流量统计、三级并发限制
       - name: Account traffic stats / 3-level concurrency caps (56)
-        run: python tests/test_1912_traffic.py
+        run: python tools/ci_run.py --name test_1912_traffic -- python tests/test_1912_traffic.py
       # 1.9.13 新增：运行体检（端口 / 磁盘 / 数据库 / 证书 / 在线连接）
       - name: Runtime health checks (59)
-        run: python tests/test_1913_health.py
+        run: python tools/ci_run.py --name test_1913_health -- python tests/test_1913_health.py
       # 1.9.14 新增：未完成上传登记与清理 + 脱敏诊断包
       - name: Pending uploads and diagnostics bundle (90)
-        run: python tests/test_1914_pending_diag.py
+        run: python tools/ci_run.py --name test_1914_pending_diag -- python tests/test_1914_pending_diag.py
       # 1.9.15 新增：一个账号映射多个授权目录
       - name: Multi-root mounts per account (85)
-        run: python tests/test_1915_mounts.py
+        run: python tools/ci_run.py --name test_1915_mounts -- python tests/test_1915_mounts.py
       # 1.9.16 新增：上传扩展名策略 / 断线续传 / 存储目录迁移
       - name: Upload extension policy, resume, group migration (96)
-        run: python tests/test_1916_exts_resume_migrate.py
+        run: python tools/ci_run.py --name test_1916_exts_resume_migrate -- python tests/test_1916_exts_resume_migrate.py
       # 1.9.17 新增：管理台可用性（响应式 / 表格工具 / 筛选预设 / 快速搜索 / 配置说明 / 提示条）
       - name: Admin UI usability (93)
-        run: python tests/test_1917_ui.py
+        run: python tools/ci_run.py --name test_1917_ui -- python tests/test_1917_ui.py
       # 1.9.18 新增：Web 层拆分等价性（路由表快照）与异常/日志规范
       - name: Web package split, error & log conventions (65)
-        run: python tests/test_1918_web_split.py
+        run: python tools/ci_run.py --name test_1918_web_split -- python tests/test_1918_web_split.py
       # 1.9.19 新增：SFTP 引擎拆分（兼容入口）与 SFTP/FTP 共用文件管理服务
       - name: SFTP package split & shared file service (85)
-        run: python tests/test_1919_split_service.py
+        run: python tools/ci_run.py --name test_1919_split_service -- python tests/test_1919_split_service.py
 
       - name: Recovery & DB schema migration (59)
-        run: python tests/test_1920_recovery_migrate.py
+        run: python tools/ci_run.py --name test_1920_recovery_migrate -- python tests/test_1920_recovery_migrate.py
 
       # 1.9.21 新增：发版自动化 / 安装验证 / 性能基线 / CI 矩阵自检
       - name: Release automation, install-verify, benchmark & CI matrix (66)
-        run: python tests/test_1921_infra.py
+        run: python tools/ci_run.py --name test_1921_infra -- python tests/test_1921_infra.py
 
       # 2.0.0 新增：构建信息 build_info.json、代码签名接入（无证书跳过）、管理台版本卡片
       - name: Build info, signing & version card (2.0.0)
-        run: python tests/test_200_buildinfo.py
+        run: python tools/ci_run.py --name test_200_buildinfo -- python tests/test_200_buildinfo.py
 
       # 2.0.1 新增：限速与并发治理（令牌桶 / 组共享池 / 并发排队）
       - name: Throttling & admission queue (2.0.1)
-        run: python tests/test_201_throttle.py
+        run: python tools/ci_run.py --name test_201_throttle -- python tests/test_201_throttle.py
 
       # 2.0.2 新增：3.12 打包链（依赖口径、构建脚本、spec 兼容、CI/安装验证口径）
       - name: Python 3.12 packaging chain (2.0.2)
-        run: python tests/test_202_packaging.py
+        run: python tools/ci_run.py --name test_202_packaging -- python tests/test_202_packaging.py
 
       # 2.0.3 新增：审计与合规报表（周期口径、统计口径、导出渲染、投递与定时）
       - name: Audit & compliance reports (2.0.3)
-        run: python tests/test_203_report.py
+        run: python tools/ci_run.py --name test_203_report -- python tests/test_203_report.py
 
       # 2.0.4 新增：备份 / 迁移 / 演练（包内容、校验、迁移检查、临时目录演练）
       - name: Backup / migration / restore drill (2.0.4)
-        run: python tests/test_204_backup.py
+        run: python tools/ci_run.py --name test_204_backup -- python tests/test_204_backup.py
 
       # 2.0.5 新增：审计应急恢复加固（超 2 万条不丢、坏行隔离、轮转不删）+ 签名严格解析
       - name: Audit spill recovery & signature verify (2.0.5)
-        run: python tests/test_205_audit_recovery.py
+        run: python tools/ci_run.py --name test_205_audit_recovery -- python tests/test_205_audit_recovery.py
       # 2.0.6 新增：Prometheus 指标文本 / 真实健康探针 / 告警分级与静默、轨迹与死信
       - name: Metrics, health probe & alert severity (2.0.6)
-        run: python tests/test_206_metrics.py
+        run: python tools/ci_run.py --name test_206_metrics -- python tests/test_206_metrics.py
       # 2.0.7 新增：依赖分层（runtime/build/test/production/legacy + 锁文件）、打包后冒烟、CI 三线自检
       - name: Dependency layers & post-build smoke (2.0.7)
-        run: python tests/test_207_packaging.py
+        run: python tools/ci_run.py --name test_207_packaging -- python tests/test_207_packaging.py
+
+      # 2.1.37：把每步输出落盘并作为 artifact 留 14 天。CI 三条历史红一直
+      # 定不了因，就是因为拿不到那一步的完整输出（Actions job 日志接口 401）。
+      - name: Upload CI logs (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-strict-py${{ matrix.python }}
+          path: ci-logs/
+          if-no-files-found: warn
+          retention-days: 14
 
   # ── 2.0.7 兼容线：3.8 + legacy pin，一条命令跑完同一套脚本 ──
   compat:
@@ -233,7 +244,17 @@ jobs:
         run: python -m compileall -q app tests
 
       - name: Full suite on legacy runtime
-        run: python tools/run_tests.py
+        run: python tools/ci_run.py --name ci-run_tests -- python tools/run_tests.py
+
+      # 2.1.37：兼容线历史红的关键就是把 90 个脚本的输出留全，别只留「失败脚本 N 个」。
+      - name: Upload CI logs (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-compat-py38
+          path: ci-logs/
+          if-no-files-found: warn
+          retention-days: 14
 
 
   # ── 2.0.7 打包线：build 依赖 + 真的打一次 exe，产物跑不起来就失败 ──
@@ -261,5 +282,15 @@ jobs:
 
       - name: Build exe (with post-build smoke)
         # build_exe.py 自带冒烟：--version 与 --init-only 不通过则本步骤直接失败
-        run: python tools/build_exe.py --no-installer
+        run: python tools/ci_run.py --name ci-build_exe -- python tools/build_exe.py --no-installer
+
+      # 2.1.37：打包线红在 PyInstaller 哪一段，只能靠这一步的日志定因。
+      - name: Upload CI logs (always)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-logs-packaging-py312
+          path: ci-logs/
+          if-no-files-found: warn
+          retention-days: 14
 

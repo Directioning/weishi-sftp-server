@@ -5,8 +5,6 @@ from __future__ import annotations
 import hmac
 import logging
 import os
-import select as _select
-import socket as _socket
 import threading
 import time
 from typing import Any
@@ -16,6 +14,7 @@ import paramiko
 from .. import accounts
 from .. import database as db
 from .. import mounts
+from .. import netcheck
 from ..security import effective_perms, ip_allowed, perm_text, verify_password
 from .common import _audit
 from .interface import SFTPInterface
@@ -60,15 +59,12 @@ class SSHServer(paramiko.ServerInterface):
             return False
         if not t.is_active():
             return True
-        sock = getattr(t, "sock", None)
-        if sock is None:
-            return False
-        try:
-            if not _select.select([sock], [], [], 0)[0]:
-                return False
-            return sock.recv(1, _socket.MSG_PEEK) == b""
-        except Exception:
-            return True
+        # 2.1.37：套接字层判断抽到 app/netcheck.py，与 FTP 侧共用；探测异常会按
+        # 「已走」处理（偏保守），并留一条 debug 日志，真误杀活连接能查到原因。
+        return netcheck.peer_gone(
+            getattr(t, "sock", None),
+            log_debug=lambda m: log.debug("client_gone: %s", m),
+        )
 
     def add_bytes(self, sid: str, uploaded: int = 0, downloaded: int = 0) -> None:
         if sid:

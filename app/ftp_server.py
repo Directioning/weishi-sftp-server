@@ -25,8 +25,8 @@ from pyftpdlib.log import logger
 from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
-from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, nameguard, netlog,
-               pending, policy, protection, resume, sched, storage, transfers)
+from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, nameguard, netcheck,
+               netlog, pending, policy, protection, resume, sched, storage, transfers)
 from .config import DATA_DIR
 from .fileservice import Denied, FileService
 from .security import (
@@ -745,10 +745,27 @@ class _Authorizer:
             raise AuthenticationFailed("账号组根目录不可用")
 
         # 1.9.12（审查意见 #31）：与 SFTP 同一套三级并发判定，跨协议合计
-        allowed, why = app.check_admission(username, int(group.get("id") or 0), user, group)
+        # 2.1.37（Muse 2.1.36 复审尾巴 #2）：FTP 侧也把「客户端还在不在」传进去，
+        # 排队期间客户端走了立刻停止等待，别再排满 5 秒。
+        allowed, why = app.check_admission(
+            username, int(group.get("id") or 0), user, group,
+            is_cancelled=lambda: netcheck.peer_gone(
+                getattr(handler, "socket", None),
+                log_debug=lambda m: log.debug("ftp admission cancel: %s", m),
+            ),
+        )
         if not allowed:
             _audit("login_denied", {"username": username, "ip": ip}, "/", why, ok=False)
             raise AuthenticationFailed("并发连接已达上限")
+        # 2.1.37：排到空位后、登记会话前再复核一次，已走就不再登记，避免 FTP 侧
+        # 也留幽灵会话（2.1.36 修的是 SFTP 侧同一层问题）。
+        if netcheck.peer_gone(
+            getattr(handler, "socket", None),
+            log_debug=lambda m: log.debug("ftp post-admission: %s", m),
+        ):
+            _audit("login_denied", {"username": username, "ip": ip}, "/",
+                   "排队期间客户端已断开（FTP）", ok=False)
+            raise AuthenticationFailed("连接已断开")
 
         perms = effective_perms(user)
         handler.session_ctx = {

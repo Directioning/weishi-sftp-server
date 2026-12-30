@@ -68,13 +68,13 @@ jobs:
       - name: Install / upgrade / uninstall verification
         shell: pwsh
         run: |
-          python tools/verify_install.py --setup "dist/WeishiFTP-Setup-${{ steps.meta.outputs.version }}.exe"
+          python tools/ci_run.py --name install-verify -- python tools/verify_install.py --setup "dist/WeishiFTP-Setup-${{ steps.meta.outputs.version }}.exe"
 
       - name: Transfer benchmark (informational)
         continue-on-error: true
         shell: pwsh
         run: |
-          python tools/bench_transfer.py --no-write
+          python tools/ci_run.py --name install-bench -- python tools/bench_transfer.py --no-write
 
       - name: Upload benchmark note
         if: always()
@@ -83,4 +83,5 @@ jobs:
           name: install-check-logs
           path: |
             docs/benchmarks/*.json
+            ci-logs/
           if-no-files-found: ignore
