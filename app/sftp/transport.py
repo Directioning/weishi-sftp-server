@@ -10,7 +10,7 @@ import time
 
 import paramiko
 
-from .. import geo, netlog, policy
+from .. import geo, netlog, policy, portlink
 from .auth import SSHServer
 
 log = logging.getLogger("sftp")
@@ -43,6 +43,12 @@ class _TCPHandler(socketserver.BaseRequestHandler):
                             ip, reason, app.admission.snapshot())
                 return
             admitted = True
+            # 2.1.56：记下客户端这次连到的**本机**端口（本地端口才是客户端填的号），
+            # 给总览的「端口联动自检」当第三列。记账失败不影响握手。
+            try:
+                portlink.note("sftp", self.request.getsockname()[1], ip)
+            except (OSError, ValueError):
+                log.debug("记录 SFTP 客户端端口失败 ip=%s", ip, exc_info=True)
             self.request.settimeout(20)
             try:
                 self.request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)

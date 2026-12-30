@@ -112,6 +112,41 @@
     </div>
   </section>
 
+  {% if stats.portlink %}
+  {# 2.1.56 端口联动自检：设置值 / 实际监听 / 客户端最近连的端口，只读对照 #}
+  <section class="card" id="portlink-card" data-portlink="{{ stats.portlink.level }}">
+    <div class="card-head">
+      <h2>端口联动自检</h2>
+      <span class="badge {{ 'badge-ok' if stats.portlink.level == 'ok' else ('badge-warn' if stats.portlink.level == 'warn' else 'badge-read') }}">{{ stats.portlink.conclusion }}</span>
+    </div>
+    <div class="card-body tight">
+      <table class="table">
+        <thead>
+          <tr>
+            <th scope="col">服务</th>
+            <th scope="col">设置值</th>
+            <th scope="col">实际监听</th>
+            <th scope="col">客户端最近连的端口</th>
+            <th scope="col">结论</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in stats.portlink.rows %}
+          <tr>
+            <td>{{ row.label }}</td>
+            <td class="mono">{{ row.setting or '—' }}</td>
+            <td class="mono">{{ row.listen or '—' }}</td>
+            <td class="mono">{{ row.client or '—' }}{% if row.client_at %}<br><span class="hint">{{ row.client_at }}{% if row.client_ip %} · {{ row.client_ip }}{% endif %}</span>{% endif %}</td>
+            <td><span class="badge {{ row.badge }}">{{ row.level_text }}</span>{% if row.note %}<br><span class="hint">{{ row.note }}</span>{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="hint">{{ stats.portlink.note }}核对时间 {{ stats.portlink.checked_at }}。</p>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="card">
     <div class="card-head"><h2>安全防护</h2><span class="badge badge-on">已启用</span></div>
     <div class="card-body">

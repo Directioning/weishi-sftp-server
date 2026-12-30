@@ -59,6 +59,25 @@ def build(app, ctx):
         except Exception:  # noqa: BLE001
             pass
         data["low_disks"] = diskguard.low_disk_report(disk_paths)
+        # 2.1.56：端口联动自检——设置值 / 实际监听 / 客户端最近连的端口摆在一张表上。
+        # 只读比对，不做连通探测，不改任何设置；取不到就整块不显示，绝不影响总览。
+        try:
+            from ... import portlink as _portlink
+            # 管理台「实际监听」直接用本请求的 SERVER_PORT：这条 TCP 连接就是服务端在
+            # 那个端口上 accept 到的，比读配置更可信；host 取运行时的 bind 值。
+            web_host = str(getattr(runtime, "web_host", "") or "")
+            web_port = str(request.environ.get("SERVER_PORT") or "")
+            data["portlink"] = _portlink.check(
+                db.get_settings(),
+                {"sftp": {"host": status.get("host"), "port": status.get("port"),
+                          "running": bool(status.get("running"))},
+                 "ftp": {"host": ftp_status.get("host"), "port": ftp_status.get("port"),
+                         "running": bool(ftp_status.get("running"))},
+                 "web": {"host": web_host, "port": web_port, "running": True}},
+                {"sftp": _portlink.last("sftp"), "ftp": _portlink.last("ftp"),
+                 "web": {"port": web_port}})
+        except Exception:  # noqa: BLE001 - 自检取不到不影响总览
+            data["portlink"] = None
         data["min_free_mb"] = diskguard.threshold_bytes() // 1024 ** 2
         data["auto_backups"] = autobackup.list_backups()[-3:]
         data["auto_backup_dir"] = str(autobackup.backup_dir())

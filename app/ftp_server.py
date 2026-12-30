@@ -26,8 +26,8 @@ from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
 from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, nameguard, netcheck,
-               netlog, pending, policy, protection, resume, sched, sessionreclaim, storage,
-               transfers)
+               netlog, pending, policy, portlink, protection, resume, sched, sessionreclaim,
+               storage, transfers)
 from .config import DATA_DIR
 from .fileservice import Denied, FileService
 from .security import (
@@ -564,6 +564,12 @@ class _HandlerMixin:
                     log.debug("ftp_server.py:509 except Exception:", exc_info=True)
                 return
         netlog.note("connect", self.remote_ip, net_cfg["log_connect"], "FTP 连接建立")
+        # 2.1.56：记下客户端这次连到的**本机**端口（本地端口才是客户端填的号），
+        # 给总览的「端口联动自检」当第三列。记账失败不影响连接处理。
+        try:
+            portlink.note("ftp", self.socket.getsockname()[1], self.remote_ip)
+        except (OSError, ValueError):
+            log.debug("记录 FTP 客户端端口失败 ip=%s", self.remote_ip, exc_info=True)
 
     def on_disconnect(self):
         sess = getattr(self, "ftp_session", None)
