@@ -468,6 +468,9 @@ def build(app, ctx):
         audit_rows = settings_meta.audit_rows(values, db.get_setting_rows())
         audit_block = settings_meta.audit_groups(audit_rows)
         audit_sum = settings_meta.audit_summary(audit_rows)
+        # 2.1.49：把「排队等待 vs 客户端超时」的关系算成一句话，直接显示在设置页该项下面
+        admission_advice = settings_meta.admission_wait_advice(
+            values.get("admission_wait_seconds", 5))
         check_ip = (request.args.get("check_ip") or "").strip()[:64]
         geo_check = None
         if check_ip:
@@ -481,6 +484,7 @@ def build(app, ctx):
         return render_template("settings.html", s=values, status=sftp_app.status(),
                                ftp=ftp_app.status(), active="settings",
                                audit_groups=audit_block, audit_sum=audit_sum,
+                               admission_advice=admission_advice,
                                geo_info=geo.get_filter().describe(),
                                geo_allow_text=geo.read_extra_text(),
                                geo_check=geo_check,

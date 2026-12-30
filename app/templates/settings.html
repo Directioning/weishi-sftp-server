@@ -207,6 +207,7 @@
             <label for="admission_wait_seconds">并发已满时排队等待（秒）</label>
             <input id="admission_wait_seconds" name="admission_wait_seconds" type="number" min="0" max="60" value="{{ s.admission_wait_seconds }}">
             <div class="hint">连接数已达账号 / 账号组 / 全站上限时，先排队等空位再决定拒绝，客户端不会立刻报错。0 表示不排队、像以前一样立即拒绝。</div>
+            <div class="hint admission-note {{ 'warn' if admission_advice.level == 'warn' }}" id="admission-wait-note" data-level="{{ admission_advice.level }}" data-would-cancel="{{ '1' if admission_advice.would_cancel else '0' }}">{{ admission_advice.text }}</div>
           </div>
           <div class="field">
             <label for="quota_mode">配额判定口径</label>

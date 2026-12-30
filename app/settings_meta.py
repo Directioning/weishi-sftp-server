@@ -187,8 +187,11 @@ ITEMS = [
          hint="所有账号合计的会话上限，0 表示不限；按服务器内存与带宽设置。",
          recommend="0（不限）", effect="live"),
     dict(key="admission_wait_seconds", group="连接与容量", label="并发已满时的排队等待（秒）",
-         hint="2.0.1：连接数已达账号/组/全站上限时，先排队等空位再拒绝，减少客户端直接报错。0 表示不排队、像以前一样立刻拒绝。",
-         recommend="5", effect="live"),
+         hint="2.0.1：连接数已达账号/组/全站上限时，先排队等空位再拒绝，减少客户端直接报错。0 表示不排队、像以前一样立刻拒绝。"
+             "2.1.49：这个值要比客户端自己的连接超时短——真机上常见客户端约 4.98 秒先断，"
+             "服务端还在等的那些会话只会记一条「准入排队 取消」，看起来像登录失败却查不到原因；"
+             "默认 5 秒正好卡在边上，建议设 4 秒以内，或先确认客户端超时再调大。",
+         recommend="4", effect="live"),
     dict(key="upload_limit_mb", group="连接与容量", label="单文件上传上限（MB）",
          hint="超过该大小的文件直接拒绝，防止误传大镜像把磁盘塞满。",
          recommend="10240", effect="live"),
@@ -628,4 +631,85 @@ def audit_summary(rows):
     return {"total": total, "changed": changed, "default": total - changed,
             "text": "共 %d 项安全相关配置：%d 项被改过、%d 项仍为默认。" % (
                 total, changed, total - changed)}
+
+
+# ---------------------------------------------------------------- 排队时长 vs 客户端超时（2.1.49）
+# 2.1.49（ROADMAP）：真机里服务端排队等待 5 秒、客户端常在 4.98 秒左右先自己断开，
+# 服务端只落一条「准入排队 取消」，现场看像「登录失败但查不到原因」。
+# 这一版不改任何排队行为（是否缩短等待、还是放宽客户端，等作者拍板），
+# 只把两者关系摊在设置页上，并给一句能直接照做的建议。
+CLIENT_TIMEOUT_DEFAULT_SEC = 4.98
+# 留一点余量：客户端掐断通常在超时那一刻，贴着边界设值等于随机输赢
+ADMISSION_SAFE_MARGIN_SEC = 0.5
+
+
+def _num(value):
+    """把秒数写成「5」或「4.5」这种不带多余零的形式。"""
+    number = float(value)
+    if abs(number - int(number)) < 1e-9:
+        return "%d" % int(number)
+    return ("%.2f" % number).rstrip("0").rstrip(".")
+
+
+def admission_wait_advice(wait_seconds, client_timeout_sec=CLIENT_TIMEOUT_DEFAULT_SEC):
+    """排队等待时长与客户端连接超时的关系，一句话 + 一句可执行建议。
+
+    返回 dict：
+    - ``level``：``ok``（排队在客户端超时之内，或本来就不排队）/ ``warn``（等于或超过客户端超时）；
+    - ``wait`` / ``client_timeout`` / ``safe_max``：实际参与判断的三个秒数；
+    - ``would_cancel``：当前设置是否落在「客户端先断、服务端只记取消」的那一侧；
+    - ``text``：设置页直接显示的整句中文；
+    - ``advice``：短句建议（表格 / 日报复用）。
+
+    取值非法（None、非数字、负数）时按 0 处理，并按「不排队」给文案，不猜用户想填多少。
+    """
+    try:
+        wait = float(str(wait_seconds))
+    except (TypeError, ValueError):
+        wait = 0.0
+    if wait != wait:  # NaN
+        wait = 0.0
+    if wait < 0:
+        wait = 0.0
+    try:
+        limit = float(str(client_timeout_sec))
+    except (TypeError, ValueError):
+        limit = CLIENT_TIMEOUT_DEFAULT_SEC
+    safe_max = limit - ADMISSION_SAFE_MARGIN_SEC
+    if safe_max < 0:
+        safe_max = 0.0
+    base = {"wait": wait, "client_timeout": limit, "safe_max": safe_max}
+    if wait <= 0:
+        base.update({
+            "level": "ok",
+            "would_cancel": False,
+            "text": "当前为 0 秒：并发满时立刻拒绝，客户端马上拿到「并发已满」的明确结果，"
+                    "不会出现「等一会儿连接就没了」的静默取消。",
+            "advice": "并发满时立刻拒绝（原因最直白）",
+        })
+        return base
+    if wait > safe_max:
+        base.update({
+            "level": "warn",
+            "would_cancel": True,
+            "text": "当前排队 %s 秒，不小于客户端默认连接超时 %.2f 秒（留 %.1f 秒余量后建议不超过 %s 秒）："
+                    "并发满时客户端往往在 %s 秒前就自己断开，服务端只留一条「准入排队 取消」，"
+                    "现场看起来像登录失败却查不到原因。建议改成 %s 秒以内（例如 4 秒），"
+                    "或先把客户端的连接超时调到大于 %s 秒再调大这里；不想等就直接设 0 秒，"
+                    "拒绝原因更直白。" % (_num(wait), limit, ADMISSION_SAFE_MARGIN_SEC,
+                                          _num(safe_max), _num(limit), _num(safe_max),
+                                          _num(limit)),
+            "advice": "排队时长要短于客户端超时，建议不超过 %s 秒" % _num(safe_max),
+        })
+        return base
+    base.update({
+        "level": "ok",
+        "would_cancel": False,
+        "text": "当前排队 %s 秒，客户端默认连接超时约 %.2f 秒，还有 %s 秒余量：并发满时客户端"
+                "要么等到空位、要么收到明确的「并发已满」，不会先自己断开而只剩一条「取消」。" % (
+                    _num(wait), limit, _num(limit - wait)),
+        "advice": "排队 %s 秒 < 客户端超时 %.2f 秒，留有余量" % (_num(wait), limit),
+    })
+    return base
+
 
