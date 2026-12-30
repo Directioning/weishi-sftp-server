@@ -404,6 +404,18 @@ def _load_settings(path: Path) -> dict[str, str]:
         return {}
 
 
+def _rollback_failed(detail: str, snapshot: str, evidence: dict[str, Any]) -> dict[str, Any]:
+    """回滚失败：台账留一行可读证据，并把「为什么」按结构返回。
+
+    2.1.46：早退分支以前只返回 detail、不记台账，事后翻 `upgrade_journal.jsonl`
+    查不到这次回滚尝试——「回滚失败必须留可读证据」就是把这一行补上。
+    """
+    _journal("rollback", "回滚失败：%s" % detail, snapshot=str(snapshot or ""), ok=False)
+    return {"ok": False, "snapshot": str(snapshot or ""), "changed": [],
+            "exe_staged": "", "db_staged": "", "note": "",
+            "detail": detail, "evidence": dict(evidence or {})}
+
+
 def rollback(name: str = "", stage_exe: bool = True,
              restore_db: bool = False) -> dict[str, Any]:
     """按快照回滚：写回设置，并把快照里的 exe 暂存到 ``restore/``。
@@ -413,13 +425,15 @@ def rollback(name: str = "", stage_exe: bool = True,
     """
     row = get_snapshot(name) if name else latest_snapshot()
     if not row:
-        return {"ok": False, "snapshot": "", "changed": [], "exe_staged": "",
-                "detail": "没有可用快照，先执行「创建快照」", "note": ""}
+        return _rollback_failed("没有可用快照，先执行「创建快照」", "", {
+            "kind": "no_snapshot", "wanted": str(name or ""),
+            "snapshot_root": str(snapshot_root())})
     path = Path(str(row.get("path") or ""))
     saved = _load_settings(path)
     if not saved:
-        return {"ok": False, "snapshot": str(row.get("name") or ""), "changed": [],
-                "exe_staged": "", "detail": "快照里没有可用的设置文件", "note": ""}
+        return _rollback_failed("快照里没有可用的设置文件", str(row.get("name") or ""), {
+            "kind": "no_settings", "path": str(path),
+            "exists": path.exists(), "expected": SETTINGS_NAME})
     current = db.get_settings()
     changed = sorted(k for k, v in saved.items() if str(current.get(k, "")) != str(v))
     if changed:
