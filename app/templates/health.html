@@ -55,6 +55,39 @@
   </div>
 </section>
 
+<section class="card" id="selflines-card">
+  <div class="card-head">
+    <h2>三项自检一行看（2.1.59）</h2>
+    {% if selflines_info.warn %}
+    <span class="badge badge-warn">{{ selflines_info.conclusion }}</span>
+    {% elif selflines_info.read %}
+    <span class="badge">能看的都正常，{{ selflines_info.read }} 项算不出来</span>
+    {% else %}
+    <span class="badge badge-on">三项都正常</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <p><strong>{{ selflines_info.conclusion }}</strong>
+      <span class="muted">· 检查于 {{ selflines_info.checked_at }}</span></p>
+    <table class="table">
+      <thead><tr><th scope="col">自检项</th><th scope="col">档位</th><th scope="col">一句话</th></tr></thead>
+      <tbody>
+      {% for row in selflines_info.lines %}
+        <tr id="selflines-{{ row.key }}">
+          <td>{{ row.label }}</td>
+          <td>{% if row.level == 'ok' %}正常{% elif row.level == 'warn' %}点名{% else %}取不到{% endif %}</td>
+          <td>{{ row.text }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="muted">{{ selflines_info.note }}
+      原页面：<a href="{{ url_for('settings_check_page') }}">设置自检</a> ·
+      <a href="{{ url_for('sessions_align_page') }}">会话对账</a> ·
+      <a href="{{ url_for('dashboard') }}">总览（端口联动自检卡）</a>。</p>
+  </div>
+</section>
+
 <section class="card" id="selfreport-card">
   <div class="card-head">
     <h2>交出证据：自检报告一键导出（2.1.7）</h2>

@@ -514,6 +514,13 @@
         {% for w in dr.warnings %}<li>{{ w }}</li>{% endfor %}
       </ul>
       {% endif %}
+      {% set sl = dr.selflines or {} %}
+      {% if sl.get('lines') %}
+      <ul class="hint" style="padding:0 14px 6px;margin:0" id="daily-selflines">
+        三项自检（{{ sl.get('conclusion') }}）：
+        {% for row in sl.lines %}<li>【{{ row.label }}】{{ row.text }}</li>{% endfor %}
+      </ul>
+      {% endif %}
       {% else %}
       <div class="hint" style="padding:12px 14px">
         维护线程每天 {{ dl.hour }} 点后自动生成一份当天日报（可用性 / 传输 / 流量 / 容量 / 异常 / 备份 / 完整性），

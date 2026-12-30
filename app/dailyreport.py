@@ -284,6 +284,42 @@ def _drill() -> dict[str, Any]:
             "enabled": bool(info.get("enabled"))}
 
 
+def _selflines() -> dict[str, Any]:
+    """2.1.59：三项自检（设置项 / 会话对账 / 端口核对）的一行摘要。
+
+    日报跑在维护线程里，没有请求上下文——端口核对所需的「实际监听」只能从
+    ``boot.json`` 的 ``ports_effective`` 还原；管理台「客户端最近连的端口」这一栏
+    没有请求就拿不到，按「信息不足」处理，**不拿实际监听冒充客户端端口**
+    （那等于自证一致，等于把这一栏废掉）。
+
+    偏差只进 ``notes``（弱提示一列），**不进 ``warnings``**：这三项本来就是
+    「值得看一眼」而不是故障，不改变当天日报的 ok 结论。
+    """
+    try:
+        from . import selflines
+    except Exception:  # noqa: BLE001
+        log.debug("三项自检模块加载失败", exc_info=True)
+        return {"available": False, "lines": [], "notes": [], "warn": 0, "read": 0,
+                "conclusion": "", "checked_at": "", "note": ""}
+    boot = {}
+    try:
+        from . import heartbeat
+        boot = heartbeat.read_boot()
+    except Exception:  # noqa: BLE001 - 记账读不到就按「取不到」处理，不猜
+        log.debug("读取启动记账失败", exc_info=True)
+        boot = {}
+    try:
+        values = db.get_settings()
+    except Exception:  # noqa: BLE001
+        log.debug("读取设置失败（设置自检退回默认值核对）", exc_info=True)
+        values = None
+    portlink_data = selflines.portlink_result(values, selflines.listen_from_boot(boot), None, boot)
+    info = selflines.summary(portlink_data=portlink_data, values=values)
+    info["available"] = True
+    info["notes"] = selflines.notes(info)
+    return info
+
+
 def _integrity() -> dict[str, Any]:
     try:
         from . import integrity as _integrity
@@ -311,6 +347,8 @@ def collect(day: str | None = None) -> dict[str, Any]:
     anomalies = _anomalies(day)
     capacity_scan = _capacity_scan()
     reclaim = _reclaim(day)
+    # 2.1.59：三项自检（设置 / 会话对账 / 端口核对）——只读汇总，偏差进弱提示，不新增告警
+    selflines = _selflines()
     warnings: list[str] = []
     if availability.get("degraded"):
         warnings.append("处于只读降级")
@@ -357,6 +395,9 @@ def collect(day: str | None = None) -> dict[str, Any]:
     # 2.1.47：回收器当轮判断做不成时，把它明说（弱提示，不判红——它反而说明没误回收）
     if reclaim.get("note"):
         notes.append(reclaim["note"][:120])
+    # 2.1.59：三项自检里点名了的那几行进弱提示（不参与 ok 判定，也不重复进 warnings）
+    for text in selflines.get("notes") or []:
+        notes.append(str(text)[:120])
     return {
         "day": day,
         "generated_at": _now_text(),
@@ -369,6 +410,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
         "capacity": _capacity(),
         "capacity_scan": capacity_scan,
         "reclaim": reclaim,
+        "selflines": selflines,
         "anomalies": anomalies,
         "backup": backup,
         "backup_evidence": evidence,
