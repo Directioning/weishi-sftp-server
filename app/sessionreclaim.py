@@ -61,6 +61,10 @@ _probes: dict[str, Callable[[str], Any]] = {}
 # 2.1.52：协议侧的「对端清单」——服务自己当前持有的会话 sid 集合的来源。
 # 只回答「服务自己有没有这条」，不回答「连接还活着没有」，所以它只是第二证据。
 _peer_lists: dict[str, Callable[[], Any]] = {}
+# 2.1.58：清单注册时一并交来的「服务是否在运行」判据。
+# 空清单本身说明不了什么——服务没起来时它也是空的（分不清「没在服务」还是「真没有会话」）。
+# 有了这个判据就能分开：服务确实在运行、清单又是空的，才按「真没有会话」处理。
+_peer_running: dict[str, Callable[[], Any]] = {}
 _strikes: dict[str, int] = {}
 _checks = 0
 _reaped = 0
@@ -68,7 +72,7 @@ _last_run: float = 0.0
 _reason_total: dict[str, int] = {k: 0 for k in _BLAME + (REASON_ALIVE,)}
 _reaped_by_reason: dict[str, int] = {k: 0 for k in _BLAME}
 # 第二证据的命中分布：absent=清单里没有（按不在处理）/ present=清单里还有 / none=问不到
-_evidence: dict[str, int] = {"absent": 0, "present": 0, "none": 0}
+_evidence: dict[str, int] = {"absent": 0, "present": 0, "none": 0, "vacant": 0}
 
 # 2.1.54：最近回收台账（sid → 记录）。回收器以前只累加计数，问不到「这条是不是被回收过」，
 # 也就没法回答「有没有重复回收 / 回收之后又出现同一条」。台账有上限，服务重启即清空。
@@ -122,16 +126,29 @@ def probes() -> list[str]:
         return sorted(_probes)
 
 
-def register_peer_list(protocol: str, source: Callable[[], Any]) -> None:
+def register_peer_list(protocol: str, source: Callable[[], Any],
+                       running: Callable[[], Any] | None = None) -> None:
     """2.1.52：注册某协议的「对端清单」来源（返回该协议当前持有的 sid 集合）。
 
-    探针判断不了时用它当第二证据。返回空集合**不作为证据**（分不清是「服务没起」
-    还是「真没有会话」），只在集合非空且不含该 sid 时才算「清单里已无此会话」。
+    探针判断不了时用它当第二证据。
+
+    2.1.58：可以再交一个 `running` 判据（返回「该协议服务此刻是否在运行」）。
+    - 清单非空且不含该 sid → 清单里已无此会话（第二证据成立），与以前一样；
+    - 清单为空时，只有 `running()` 明确回 True 才按「真没有会话」处理（第二证据成立）；
+      服务没在运行、`running()` 抛异常、或压根没交这个判据 → 仍然「不拿它下结论」。
+      回归里发现的坑：服务刚停 / 没起来时清单本来就是空的，拿它当证据会把
+      重启瞬间还挂着的会话误判成残留。
     """
     if not protocol or not callable(source):
         return
+    key = str(protocol).upper()
     with _lock:
-        _peer_lists[str(protocol).upper()] = source
+        _peer_lists[key] = source
+        # 重新注册时判据以后来的为准：这次没交就摘掉旧的，免得和另一批对象串着用
+        if callable(running):
+            _peer_running[key] = running
+        else:
+            _peer_running.pop(key, None)
 
 
 def unregister_peer_list(protocol: str, source: Callable[[], Any] | None = None) -> None:
@@ -143,6 +160,7 @@ def unregister_peer_list(protocol: str, source: Callable[[], Any] | None = None)
         if source is not None and current is not source:
             return
         _peer_lists.pop(key, None)
+        _peer_running.pop(key, None)
 
 
 def peer_lists() -> list[str]:
@@ -150,29 +168,62 @@ def peer_lists() -> list[str]:
         return sorted(_peer_lists)
 
 
-def _second_evidence(protocol: str, sid: str, peer_map: dict) -> bool | None:
+def peer_running() -> list[str]:
+    """2.1.58：哪些协议交了「服务是否在运行」判据（只看登记，不去调它）。"""
+    with _lock:
+        return sorted(_peer_running)
+
+
+def _service_running(protocol: str, running_map: dict) -> bool | None:
+    """2.1.58：该协议的服务此刻在不在运行。True/False，问不到或没交判据时 None。"""
+    probe = running_map.get(protocol)
+    if probe is None:
+        return None
+    try:
+        val = probe()
+    except Exception:  # noqa: BLE001 - 判据自己炸了只能是「说不清」
+        log.debug("服务运行判据异常 协议=%s", protocol, exc_info=True)
+        return None
+    if val is True:
+        return True
+    if val is False:
+        return False
+    return None
+
+
+def _second_evidence(protocol: str, sid: str, peer_map: dict,
+                     running_map: dict | None = None) -> tuple[bool | None, str]:
     """2.1.52：第二证据——对端（服务自己）的会话清单里还有没有这条 sid。
 
-    True = 清单里还有；False = 清单里已没有；None = 问不到（没注册 / 抛异常 / 清单为空）。
+    返回 (结论, 口径)：
+      (True,  "present") 清单里还有这条；
+      (False, "absent")  清单非空、里面没有这条；
+      (False, "vacant")  2.1.58：服务在运行且清单为空 —— 真没有会话，等于清单里没有这条；
+      (None,  "none")    问不到（没注册 / 抛异常 / 清单为空且服务没在运行或说不清）。
     """
     source = peer_map.get(protocol)
     if source is None:
-        return None
+        return None, "none"
     try:
         items = source()
     except Exception:  # noqa: BLE001 - 第二证据拿不到不影响主判定
         log.debug("对端清单读取失败 协议=%s", protocol, exc_info=True)
-        return None
+        return None, "none"
     if items is None:
-        return None
+        return None, "none"
     try:
         known = {str(x) for x in items}
     except TypeError:
-        return None
+        return None, "none"
     if not known:
-        # 空清单分不清「服务没起」还是「真没有会话」，不拿它下结论
-        return None
-    return str(sid) in known
+        # 2.1.58：空清单先看服务在不在运行。服务确实在跑、清单又是空的，
+        # 那这条 sid 一定不在清单里（真没有会话），可以算第二证据；
+        # 服务没在跑 / 说不清时，空清单分不清「服务没起」还是「真没有会话」，
+        # 不拿它下结论。
+        if (running_map and _service_running(protocol, running_map)) is True:
+            return False, "vacant"
+        return None, "none"
+    return (str(sid) in known), ("present" if str(sid) in known else "absent")
 
 
 def stats() -> dict:
@@ -184,6 +235,8 @@ def stats() -> dict:
                 "reaped_by_reason": dict(_reaped_by_reason),
                 # 2.1.52：第二证据（对端清单）的命中分布与已注册清单
                 "peer_lists": sorted(_peer_lists), "peer_evidence": dict(_evidence),
+                # 2.1.58：哪些协议交了「服务是否在运行」判据（空清单判定口径的前置条件）
+                "peer_running": sorted(_peer_running),
                 # 2.1.54：回收台账规模与重复回收次数
                 "ledger_size": len(_reaped_ledger), "reap_dupes": _reap_dupes}
 
@@ -211,6 +264,7 @@ def reset_for_tests() -> None:
     with _lock:
         _probes.clear()
         _peer_lists.clear()
+        _peer_running.clear()
         _strikes.clear()
         _checks = 0
         _reaped = 0
@@ -250,6 +304,7 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
         _last_run = now
         probe_map = dict(_probes)
         peer_map = dict(_peer_lists)
+        running_map = dict(_peer_running)
         # 已经不在登记表里的 sid，连同它的记账一起清掉，账本不越攒越大
         for sid in [k for k in _strikes if k not in live_sids]:
             _strikes.pop(sid, None)
@@ -288,7 +343,7 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
             # 还有没有这条。清单里已没有 = 第二证据成立（按「已不在」走同一套
             # 连续两轮判定），减少长期挂在 unknown 的会话；清单里还有或问不到，
             # 照旧只记账不动手。
-            second = _second_evidence(proto, sid, peer_map)
+            second, how = _second_evidence(proto, sid, peer_map, running_map)
             if second is True:
                 with _lock:
                     _evidence["present"] += 1
@@ -298,6 +353,10 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
             else:
                 with _lock:
                     _evidence["absent"] += 1
+                    # 2.1.58：空清单但服务在跑 → 单独记一档，事后能分清
+                    # 「清单里还有别的会话、唯独没有这条」与「整张清单就是空的」
+                    if how == "vacant":
+                        _evidence["vacant"] += 1
                 evidenced += 1
                 reason = REASON_PEER_ABSENT
                 alive = False

@@ -2,7 +2,7 @@
 ; 编译：ISCC.exe installer.iss
 
 #define MyAppName "唯识科技SFTP"
-#define MyAppVersion "2.1.57"
+#define MyAppVersion "2.1.58"
 #define MyAppPublisher "唯识科技"
 #define MyAppExeName "WeishiFTP.exe"
 #define MyLegacyExeName "WeishiFTP-legacy.exe"

@@ -926,7 +926,8 @@ class FTPServerApp:
             # 2.1.38：把本实例的会话探针交给回收器（服务停了就摘掉）
             sessionreclaim.register_probe("FTP", self.probe_session)
             # 2.1.52：再把「对端清单」（本实例当前持有的 sid）交过去当第二证据
-            sessionreclaim.register_peer_list("FTP", self.session_sids)
+            # 2.1.58：连同「本实例是否在运行」一起交过去（空清单的判定口径以前置条件为准）
+            sessionreclaim.register_peer_list("FTP", self.session_sids, self.is_running)
             db.audit("server_start", path="/",
                      detail=f"FTP 服务启动，监听 {self.host}:{self.port}，"
                             f"明文 {'允许' if self.plain_enabled else '禁止'}")

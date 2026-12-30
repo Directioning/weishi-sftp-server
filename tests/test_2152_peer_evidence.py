@@ -257,13 +257,14 @@ def case_wiring() -> None:
     print("\n[9] 两个协议都在启动时注册清单、停止时摘掉")
     sftp_src = (ROOT / "app" / "sftp" / "app.py").read_text(encoding="utf-8")
     ftp_src = (ROOT / "app" / "ftp_server.py").read_text(encoding="utf-8")
-    check("SFTP 启动注册清单", 'register_peer_list("SFTP", self.session_sids)' in sftp_src, "")
+    check("SFTP 启动注册清单", 'register_peer_list("SFTP", self.session_sids, self.is_running)' in sftp_src, "")
     check("SFTP 停止摘掉清单", 'unregister_peer_list("SFTP", self.session_sids)' in sftp_src, "")
-    check("FTP 启动注册清单", 'register_peer_list("FTP", self.session_sids)' in ftp_src, "")
+    check("FTP 启动注册清单", 'register_peer_list("FTP", self.session_sids, self.is_running)' in ftp_src, "")
     check("FTP 停止摘掉清单", 'unregister_peer_list("FTP", self.session_sids)' in ftp_src, "")
     rc_src = (ROOT / "app" / "sessionreclaim.py").read_text(encoding="utf-8")
     check("回收器里有第二证据入口", "def _second_evidence(" in rc_src, "")
-    check("空清单不作为证据", "不拿它下结论" in rc_src, "")
+    # 2.1.58：空清单只在「服务确实在运行」时才当证据，其余照旧不拿它下结论
+    check("空清单仍写明不拿它下结论", "不拿它下结论" in rc_src, "")
     check("stats 暴露清单与命中分布", '"peer_evidence"' in rc_src, "")
 
 

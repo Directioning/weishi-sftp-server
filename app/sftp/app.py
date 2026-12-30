@@ -118,7 +118,9 @@ class SFTPServerApp:
             # 2.1.38：把本实例的会话探针交给回收器（服务停了就摘掉）
             sessionreclaim.register_probe("SFTP", self.probe_session)
             # 2.1.52：再把「对端清单」（本实例当前持有的 sid）交过去当第二证据
-            sessionreclaim.register_peer_list("SFTP", self.session_sids)
+            # 2.1.58：连同「本实例是否在运行」一起交过去——服务没起来时清单本来就是空的，
+            # 只有服务确实在跑、清单又空，才能按「真没有会话」处理
+            sessionreclaim.register_peer_list("SFTP", self.session_sids, self.is_running)
             log.info("SFTP 已启动 %s:%s", self.bind_host, self.bind_port)
             db.audit("server_start", path="/", detail=f"服务启动，监听 {self.bind_host}:{self.bind_port}")
             return True, "启动成功"
