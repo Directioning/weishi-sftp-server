@@ -326,6 +326,7 @@ class Runtime:
             else:
                 db.audit("service_down", username="system",
                          detail=("FTP 启动失败：%s" % msg_ftp)[:200], success=False)
+        self.record_ports()
         return results
 
     def _maintenance_tasks(self) -> list[tuple[str, Any]]:
@@ -574,6 +575,46 @@ class Runtime:
     def stop_sftp(self) -> None:
         self.sftp.stop()
 
+    # ---------------------------------------------------- 端口记账（2.1.48）
+    @staticmethod
+    def _listen_addr(server: Any) -> str:
+        """从一个已起来的 server 对象上取「真正在用的 host:port」，取不到回空串。"""
+        try:
+            sock = getattr(server, "socket", None)
+            if sock is not None:
+                addr = sock.getsockname()
+                return "%s:%s" % (addr[0], addr[1])
+        except Exception:  # noqa: BLE001 - 取不到不影响服务
+            log.debug("读取监听地址失败", exc_info=True)
+        host = getattr(server, "effective_host", None)
+        port = getattr(server, "effective_port", None)
+        if host is not None and port is not None:
+            return "%s:%s" % (host, port)
+        return ""
+
+    def record_ports(self) -> dict:
+        """2.1.48：把本次真正在用的监听地址记进 boot.json（Muse 2026-12-30 派活 1）。
+
+        只抢在服务起来之后记一次实际绑定结果，不改任何设置；和上次不一样就写审计
+        ``port_changed``。这样「升级后端口悄悄变了」这件事现场能一眼看见。
+        """
+        ports: dict[str, str] = {}
+        for key, name in (("sftp", "sftp"), ("ftp", "ftp")):
+            server = getattr(getattr(self, name, None), "_server", None)
+            if server is not None:
+                text = self._listen_addr(server)
+                if text:
+                    ports[key] = text
+        if self.web_server is not None:
+            text = self._listen_addr(self.web_server)
+            if text:
+                ports["web"] = text
+        try:
+            return heartbeat.record_ports(ports)
+        except Exception:  # noqa: BLE001 - 记账失败不能影响服务
+            log.debug("端口记账失败", exc_info=True)
+            return {"effective": ports, "changed": []}
+
     def start_web(self, block: bool = False) -> tuple[bool, str]:
         if self.web_server:
             return True, "管理台已在运行"
@@ -602,6 +643,7 @@ class Runtime:
             log.error("管理台启动失败：%s", exc)
             return False, f"管理台端口监听失败：{exc}"
         self.web_server = server
+        self.record_ports()
         self.web_thread = threading.Thread(target=target, name="admin-web", daemon=True)
         self.web_thread.start()
         log.info("管理台已启动 %s://%s:%s", "https" if https else "http", self.web_host,

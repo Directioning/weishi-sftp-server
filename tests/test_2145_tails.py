@@ -140,8 +140,20 @@ check("提示写清「在等上一次扫描补完、不是缓存被清」",
 
 scan = dailyreport._capacity_scan()
 check("日报能看到这句弱提示", bool(scan.get("note")), str(scan.get("note")))
-check("弱提示不进 warnings（不改变 ok）", "note" not in "".join(
-    str(x) for x in (scan.get("hint") or "",)), str(scan.get("hint"))[:40])
+check("这种情形日报不判退化、hint 为空",
+      scan.get("degraded") is False and not (scan.get("hint") or ""),
+      "%s / %s" % (scan.get("degraded"), scan.get("hint")))
+# 2.1.48（Muse 派活 3）：原来只查 hint 里有没有字面量 "note"，等于没查。
+# 现在真去看日报成品：弱提示必须在 notes 里、绝不能进 warnings，也不改变 ok。
+rep = dailyreport.collect()
+check("弱提示真进日报 notes", "在等上一次扫描补完" in "".join(rep.get("notes") or []),
+      "".join(rep.get("notes") or [])[:80])
+check("弱提示真没进日报 warnings",
+      "在等上一次扫描补完" not in "".join(rep.get("warnings") or []),
+      "".join(rep.get("warnings") or [])[:80])
+check("日报 ok 仍按「有没有 warnings」判，弱提示不改 ok",
+      bool(rep.get("ok")) == (not (rep.get("warnings") or [])),
+      "%s / %s" % (rep.get("ok"), rep.get("warnings")))
 
 storage.reset_scan_stats()
 for _ in range(5):
