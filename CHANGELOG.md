@@ -1,5 +1,51 @@
 # 更新日志
 
+## 2.1.50（2026-12-30）
+
+**长稳证据与发版清单指不指同一个 exe：一条命令核到位；顺手收口 2.1.49 的 inf/NaN 尾巴**
+
+两件事，都属「验证可信度」而不是新功能：
+
+### 一、归档与 Release 资产联动核对（`tools/soak_release_check.py`，ROADMAP 2.1.50）
+
+72 小时长稳的归档里 `manifest.json` 写「测的是哪个 exe（SHA-256 / 版本）」，发版清单
+`SHA256SUMS.txt` 又写「这个版本发布的 exe 是哪个 SHA-256」。两处都是人写的，**没有任何东西
+保证它们指同一个二进制**——拿 A 版 exe 跑完长稳、Release 上传的却是 B，半年后拿这份证据去
+证明 B 稳定，谁都发现不了。
+
+新工具只做比对（不改文件、不发请求、不连网），五道判据：
+
+- **归档自检**：`manifest.files` 里每个文件都在归档目录里、字节数与 SHA-256 都对得上；
+- **实测对象落地**：`subject_check` 存在、`ok=True` 且有实测 SHA-256（2.1.44/2.1.45 的口径）；
+- **资产 exe 一致**：归档实测的 SHA-256 / 版本 与资产里 `WeishiFTP.exe` 的实际值一致
+  （版本读不出来时跳过版本这一项，不硬判红）；
+- **清单与资产一致**：`SHA256SUMS.txt` 里 `WeishiFTP.exe` 那行等于资产实际哈希，
+  `WeishiFTP-Setup-<版本>.exe` 的版本名与归档版本一致；
+- **清单与归档一致**：清单里的 exe 哈希等于归档实测哈希（这条是整件事的核心）。
+
+退出码 `0`（全对）/ `2`（有明确矛盾）/ `3`（证据不足，缺输入或缺字段，不猜）。
+`tools/longrun.py --archive` 归档完成会打印下一步该跑的命令。
+命令行：`python tools/soak_release_check.py --archive <归档目录> --assets <dist 目录>`。
+
+### 二、2.1.49 复审尾巴：`admission_wait_advice` 的 inf / NaN 收口
+
+2.1.49 承诺「非法输入按 0」，实际只挡了普通非数字与负数：
+
+- `wait=inf` 会进 warn 分支，`_num(inf)` 里 `int(inf)` 抛 `OverflowError`（设置页遇到就是 500）；
+- `client_timeout_sec=NaN` 时比较全为 False，会被判成 `ok` 并渲染「超时 nan 秒」。
+
+现在 `wait` 的 `inf / -inf / NaN`（含 `"inf"` / `"nan"` 字符串）一律按 0；
+`client_timeout_sec` 非有限或 ≤0 时回落默认 4.98 秒；`_num()` 对非有限值输出 `0` 不再抛异常。
+正常路径行为一字未改（默认 5 秒仍判 warn、自定义超时仍生效）。
+
+### 三、用例
+
+- 新增 `tests/test_2150_archive_release_check.py`：清单解析（BOM/CRLF/`*`/坏行）、manifest
+  三种坏情况、归档丢文件/改字节/改哈希、实测对象三种证据不足、资产 exe 同/异二进制与版本跳过、
+  清单三方对齐、端到端 ok/mismatch/insufficient 与 CLI 退出码、归档工具页脚接线。
+- 新增 `tests/test_2150_admission_nonfinite.py`（89 项）：`_num` 非有限值、wait 的 inf/NaN、
+  超时参数的 inf/NaN/≤0、正常路径回归。
+
 ## 2.1.49（2026-12-30）
 
 **排队等待和客户端超时谁先到：把关系写进设置页，并给一句能照做的建议**

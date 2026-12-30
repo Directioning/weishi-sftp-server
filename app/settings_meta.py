@@ -15,6 +15,7 @@
 - ``conn``：新连接生效，已建立的会话保持原值。
 """
 
+import math
 from urllib.parse import urlsplit
 
 from .config import DEFAULT_SETTINGS
@@ -644,8 +645,15 @@ ADMISSION_SAFE_MARGIN_SEC = 0.5
 
 
 def _num(value):
-    """把秒数写成「5」或「4.5」这种不带多余零的形式。"""
+    """把秒数写成「5」或「4.5」这种不带多余零的形式。
+
+    2.1.50（Muse 2.1.49 复审尾巴）：非有限值（``inf`` / ``-inf`` / ``NaN``）
+    一律写成 ``0``——``int(inf)`` 会抛 ``OverflowError``，而这里是给页面渲染用的，
+    宁可显示一个不漂亮的值也不能让设置页 500。
+    """
     number = float(value)
+    if not math.isfinite(number):
+        return "0"
     if abs(number - int(number)) < 1e-9:
         return "%d" % int(number)
     return ("%.2f" % number).rstrip("0").rstrip(".")
@@ -661,19 +669,20 @@ def admission_wait_advice(wait_seconds, client_timeout_sec=CLIENT_TIMEOUT_DEFAUL
     - ``text``：设置页直接显示的整句中文；
     - ``advice``：短句建议（表格 / 日报复用）。
 
-    取值非法（None、非数字、负数）时按 0 处理，并按「不排队」给文案，不猜用户想填多少。
+    取值非法（None、非数字、负数、`NaN`、`inf`）时按 0 处理，并按「不排队」给文案，
+    不猜用户想填多少。`client_timeout_sec` 非法（同上，或 ≤0）时回落到默认 4.98 秒。
     """
     try:
         wait = float(str(wait_seconds))
     except (TypeError, ValueError):
         wait = 0.0
-    if wait != wait:  # NaN
-        wait = 0.0
-    if wait < 0:
+    if not math.isfinite(wait) or wait < 0:  # NaN / inf / -inf / 负数
         wait = 0.0
     try:
         limit = float(str(client_timeout_sec))
     except (TypeError, ValueError):
+        limit = CLIENT_TIMEOUT_DEFAULT_SEC
+    if not math.isfinite(limit) or limit <= 0:  # 2.1.50：NaN/inf/负数一律回落默认
         limit = CLIENT_TIMEOUT_DEFAULT_SEC
     safe_max = limit - ADMISSION_SAFE_MARGIN_SEC
     if safe_max < 0:

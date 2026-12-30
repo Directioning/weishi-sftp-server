@@ -1368,6 +1368,10 @@ def archive_evidence(data_dir: Path, dest: Path) -> int:
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print("已归档到 %s：判定「%s」，样本 %d 点，对账点 %d 个"
           % (dest, verdict, len(data["samples"]), len(data["quotas"])))
+    # 2.1.50：归档完提醒下一步——归档里的实测 exe 与发版清单指不指同一个二进制，
+    # 光看两份文件看不出来，得跑一遍联动核对。
+    print("  下一步核对归档与发版清单是否指同一个 exe：")
+    print("  python tools/soak_release_check.py --archive %s --assets <dist 目录>" % dest)
     return manifest["exit_code"]
 
 
