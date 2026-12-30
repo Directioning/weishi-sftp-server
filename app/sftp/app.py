@@ -235,19 +235,22 @@ class SFTPServerApp:
     def probe_session(self, sid: str):
         """2.1.38：这条会话还在不在（True=还在 / False=已经不在 / None=判断不了）。
 
-        回收器只对连续两轮返回 False 的会话动手，所以这里宁可返回 None 也不猜。
+        2.1.47：判断「已经不在」时把原因一起回给回收器——`"missing"` 表示服务自己的
+        会话表里没有这条（登记表残留），`"gone"` 表示连接确实断了。日报按这两个口径分列，
+        现场才知道该去修登记表还是该去修探针。回收器只对连续两轮判不在的会话动手，
+        所以这里宁可返回 None 也不猜。
         """
         sess = self.sessions.get(sid)
         if sess is None:
             # 登记表里有、服务自己的会话表里没有：这就是幽灵条目
-            return False
+            return "missing"
         transport = getattr(sess, "transport", None)
         if transport is None:
             return None
         try:
             if not transport.is_active():
-                return False
-            return not netcheck.peer_gone(getattr(transport, "sock", None))
+                return "gone"
+            return "gone" if netcheck.peer_gone(getattr(transport, "sock", None)) else True
         except Exception:  # noqa: BLE001 - 判断不了就别下结论
             log.debug("SFTP 会话探针异常 sid=%s", sid, exc_info=True)
             return None

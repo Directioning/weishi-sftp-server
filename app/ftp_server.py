@@ -998,16 +998,19 @@ class FTPServerApp:
         limits.unregister(sid)
 
     def probe_session(self, sid: str):
-        """2.1.38：这条 FTP 会话还在不在（True=还在 / False=已不在 / None=判断不了）。"""
+        """2.1.38：这条 FTP 会话还在不在（True=还在 / False=已不在 / None=判断不了）。
+
+        2.1.47：判不在时带原因——`"missing"` 是服务会话表里没有，`"gone"` 是连接真断了。
+        """
         with self._session_lock:
             session = self.sessions.get(sid)
         if session is None:
-            return False
+            return "missing"
         handler = getattr(session, "handler", None)
         sock = getattr(handler, "socket", None)
         if sock is None:
             return None
-        return not netcheck.peer_gone(sock)
+        return "gone" if netcheck.peer_gone(sock) else True
 
     def count_user_sessions(self, username: str) -> int:
         with self._session_lock:

@@ -14,6 +14,7 @@
 import os
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -63,9 +64,12 @@ print("\n[2] 同步扫描出错也记账（Muse 2.1.42 尾巴 #3）")
 storage.reset_for_tests()
 storage.reset_scan_stats()
 real_walk = os.walk
+walk_calls = []          # 2.1.47（Codex 交叉审查）：记调用次数与调用线程，断言补全线程真进过
+main_thread = threading.current_thread().name
 
 
 def boom(*_a, **_k):
+    walk_calls.append(threading.current_thread().name)
     raise OSError("模拟：目录读不动（权限/拔出）")
 
 
@@ -87,9 +91,12 @@ with storage._lock:
     running_after = str(TMP) in storage._scanning
 stats = storage.scan_stats()
 check("同步扫描异常时 errors 不再为 0", int(stats.get("errors") or 0) >= 1, str(stats))
-check("补全线程已收口（两次撞 boom，记账确定：1 次同步 + 1 次补全）",
-      int(stats.get("errors") or 0) in (1, 2)
-      and not running_after, "%s / running=%s" % (stats.get("errors"), running_after))
+check("补全线程确实进过（一次同步 + 一次后台，且后台那次不在主线程）",
+      len(walk_calls) == 2 and main_thread in walk_calls
+      and any(name != main_thread for name in walk_calls), str(walk_calls))
+check("补全线程已收口（errors 恰好 2 笔，不是 1 笔蒙过去）",
+      int(stats.get("errors") or 0) == 2 and not running_after,
+      "%s / running=%s" % (stats.get("errors"), running_after))
 check("最近错误原文被记下", "目录读不动" in str(stats.get("last_error") or ""),
       str(stats.get("last_error"))[:60])
 check("出错时页面给的是「容量扫描出错」提示",
@@ -167,7 +174,6 @@ print("\n[6] kick_session 真调用：断连接 + 释放名额 + 落审计（Mus
 from app.sftp.app import SFTPServerApp  # noqa: E402
 
 app_obj = SFTPServerApp.__new__(SFTPServerApp)
-import threading  # noqa: E402
 app_obj._lock = threading.Lock()
 app_obj.sessions = {}
 app_obj.guard = None

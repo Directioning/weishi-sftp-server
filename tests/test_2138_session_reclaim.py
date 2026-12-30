@@ -197,12 +197,12 @@ def main():
     try:
         srv = _mk_sftp({"s-alive": _Sess("s-alive", _FakeTransport(a))})
         ok("SFTP：会话在、对端还活着 → True", srv.probe_session("s-alive") is True)
-        ok("SFTP：会话表里没有这条 → False", srv.probe_session("s-missing") is False)
+        ok("SFTP：会话表里没有这条 → missing（2.1.47 起带原因）", srv.probe_session("s-missing") == "missing")
         ok("SFTP：没有 transport 对象 → None（判断不了）",
            _mk_sftp({"s-x": _Sess("s-x", None)}).probe_session("s-x") is None)
-        ok("SFTP：transport 不活跃 → False",
+        ok("SFTP：transport 不活跃 → gone（2.1.47 起带原因）",
            _mk_sftp({"s-dead": _Sess("s-dead", _FakeTransport(a, active=False))})
-           .probe_session("s-dead") is False)
+           .probe_session("s-dead") == "gone")
     finally:
         a.close()
         b.close()
@@ -211,7 +211,7 @@ def main():
     srv = _mk_sftp({"s-eof": _Sess("s-eof", _FakeTransport(a))})
     b.close()
     try:
-        ok("SFTP：对端已关 → False", srv.probe_session("s-eof") is False)
+        ok("SFTP：对端已关 → gone（2.1.47 起带原因）", srv.probe_session("s-eof") == "gone")
     finally:
         a.close()
 
@@ -220,7 +220,7 @@ def main():
     try:
         ftp = _mk_ftp({"f-alive": _Sess("f-alive", handler=_Handler(a))})
         ok("FTP：会话在、对端还活着 → True", ftp.probe_session("f-alive") is True)
-        ok("FTP：会话表里没有这条 → False", ftp.probe_session("f-missing") is False)
+        ok("FTP：会话表里没有这条 → missing（2.1.47 起带原因）", ftp.probe_session("f-missing") == "missing")
         ok("FTP：拿不到套接字 → None",
            _mk_ftp({"f-x": _Sess("f-x", handler=_Handler(None))}).probe_session("f-x") is None)
     finally:
@@ -231,7 +231,7 @@ def main():
     ftp = _mk_ftp({"f-eof": _Sess("f-eof", handler=_Handler(a))})
     b.close()
     try:
-        ok("FTP：对端已关 → False", ftp.probe_session("f-eof") is False)
+        ok("FTP：对端已关 → gone（2.1.47 起带原因）", ftp.probe_session("f-eof") == "gone")
     finally:
         a.close()
 
@@ -270,3 +270,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

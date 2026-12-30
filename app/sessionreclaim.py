@@ -36,12 +36,50 @@ MIN_AGE_SECONDS = 60.0
 # 连续几轮都判「已走」才回收
 STRIKES_BEFORE_REAP = 2
 
+# 2.1.47：回收原因口径——把「为什么判这条会话不在」拆开记，不再一律算「已走」。
+# 三个口径对应三种现场真相，日报里分列出来，事后才知道是该修登记表还是该修探针。
+REASON_GONE = "gone"          # 探针判客户端已走（连接确实死了 / 对端已关）
+REASON_MISSING = "missing"    # 服务自己的会话表里根本没有这条（登记表残留）
+REASON_ERROR = "probe_error"  # 探针自己抛异常，判断不了
+REASON_NO_PROBE = "no_probe"  # 该协议没注册探针，判断不了
+REASON_LABELS = {
+    REASON_GONE: "探针判客户端已走",
+    REASON_MISSING: "服务会话表里没有",
+    REASON_ERROR: "探针异常跳过",
+    REASON_NO_PROBE: "该协议没注册探针",
+}
+_BLAME = (REASON_GONE, REASON_MISSING, REASON_ERROR, REASON_NO_PROBE)
+# 「这一轮判了还在」单独计一档：它不是问题原因，只为了让分布的总数能和检查次数对上
+REASON_ALIVE = "alive"
+
 _lock = threading.Lock()
 _probes: dict[str, Callable[[str], Any]] = {}
 _strikes: dict[str, int] = {}
 _checks = 0
 _reaped = 0
 _last_run: float = 0.0
+_reason_total: dict[str, int] = {k: 0 for k in _BLAME + (REASON_ALIVE,)}
+_reaped_by_reason: dict[str, int] = {k: 0 for k in _BLAME}
+
+
+def _norm_probe_result(result: Any) -> tuple[bool | None, str]:
+    """把探针返回值归一成 (alive, reason)。
+
+    2.1.47 之前探针只回 True / False / None；现在允许直接回原因字符串
+    （`"gone"` / `"missing"`），语义等同于「False + 说明为什么」。
+    老探针照旧工作，新探针能把「服务会话表里没有」和「客户端已走」分开。
+    """
+    if isinstance(result, str):
+        key = result.strip().lower()
+        if key in (REASON_GONE, REASON_MISSING):
+            return False, key
+        if key in (REASON_ERROR, REASON_NO_PROBE):
+            return None, key
+    if result is True:
+        return True, ""
+    if result is False:
+        return False, REASON_GONE
+    return None, REASON_ERROR
 
 
 def register_probe(protocol: str, probe: Callable[[str], Any]) -> None:
@@ -72,7 +110,20 @@ def probes() -> list[str]:
 def stats() -> dict:
     with _lock:
         return {"probes": sorted(_probes), "checks": _checks, "reaped": _reaped,
-                "strikes": len(_strikes), "last_run": _last_run}
+                "strikes": len(_strikes), "last_run": _last_run,
+                # 2.1.47：判断口径的累计分布 + 各口径实际回收了多少条
+                "reasons": dict(_reason_total),
+                "reaped_by_reason": dict(_reaped_by_reason)}
+
+
+def reason_text(reasons: dict) -> str:
+    """把口径分布压成一句人话（日报 / 页面用）。"""
+    parts = []
+    for key in _BLAME:
+        n = int((reasons or {}).get(key) or 0)
+        if n:
+            parts.append("%s %d" % (REASON_LABELS[key], n))
+    return "；".join(parts) if parts else "本轮没有需要判断的会话"
 
 
 def reset_for_tests() -> None:
@@ -83,20 +134,27 @@ def reset_for_tests() -> None:
         _checks = 0
         _reaped = 0
         _last_run = 0.0
+        for key in _BLAME + (REASON_ALIVE,):
+            _reason_total[key] = 0
+        for key in _BLAME:
+            _reaped_by_reason[key] = 0
 
 
-def _audit(sid: str, protocol: str, username: str, reason: str) -> None:
+def _audit(sid: str, protocol: str, username: str, reason: str,
+           rounds: int = STRIKES_BEFORE_REAP) -> None:
     try:
         from . import database as db
+        label = REASON_LABELS.get(reason, reason)
         db.audit("session_reclaim", username=username,
-                 detail=("回收幽灵会话 sid=%s 协议=%s：%s" % (sid, protocol, reason))[:200])
+                 detail=("回收幽灵会话 sid=%s 协议=%s：连续 %d 轮判定客户端已不在（原因：%s），"
+                         "释放并发名额" % (sid, protocol, rounds, label))[:200])
     except Exception:  # noqa: BLE001 - 审计写不进去不能反过来影响回收
         log.debug("回收会话写审计失败", exc_info=True)
 
 
 def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
               strikes: int = STRIKES_BEFORE_REAP) -> dict:
-    """扫一遍登记表，按探针结果回收幽灵会话。返回本轮结果（给日志 / 心跳用）。"""
+    """扫一遍登记表，按探针结果回收幽灵会话。返回本轮结果（给日志 / 心跳 / 日报用）。"""
     global _checks, _reaped, _last_run
     now = float(now or time.time())
     min_age = max(0.0, float(min_age))
@@ -113,6 +171,7 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
     checked = 0
     skipped = 0
     unknown = 0
+    reasons = {key: 0 for key in _BLAME}
     for item in snap:
         sid = str(item.get("sid") or "")
         if not sid:
@@ -128,17 +187,31 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
         probe = probe_map.get(proto)
         if probe is None:
             unknown += 1
+            reasons[REASON_NO_PROBE] += 1
+            with _lock:
+                _reason_total[REASON_NO_PROBE] += 1
             continue
+        reason = ""
         try:
-            alive = probe(sid)
+            alive, reason = _norm_probe_result(probe(sid))
         except Exception:  # noqa: BLE001 - 探针自己炸了只能算「判断不了」
             # 2.1.39（Muse 复审 2.1.38 尾巴 #2）：探针异常计入 unknown，不再冒充 checked
             log.debug("会话探针异常，本轮跳过 sid=%s", sid, exc_info=True)
+            alive, reason = None, REASON_ERROR
+        if alive is None:
             unknown += 1
+            reasons[reason or REASON_ERROR] += 1
+            with _lock:
+                _reason_total[reason or REASON_ERROR] += 1
             continue
         checked += 1
+        if alive is True:
+            reason = REASON_ALIVE
         with _lock:
             _checks += 1
+            _reason_total[reason] += 1
+            if reason in reasons:
+                reasons[reason] += 1
             if alive is False:
                 n = int(_strikes.get(sid, 0)) + 1
                 _strikes[sid] = n
@@ -149,13 +222,16 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
                 _strikes.pop(sid, None)
                 continue
             _reaped += 1
+            _reaped_by_reason[reason] += 1
         limits.unregister(sid)
         username = str(item.get("username") or "")
         reaped.append({"sid": sid, "protocol": proto, "username": username,
-                       "age": round(now - created, 1)})
-        log.warning("回收幽灵会话 sid=%s 协议=%s 账号=%s（连续 %d 轮探针判已走）",
-                    sid, proto, username, required)
-        _audit(sid, proto, username,
-               "连续 %d 轮探针判定客户端已不在，释放并发名额" % required)
+                       "age": round(now - created, 1), "reason": reason,
+                       "reason_text": REASON_LABELS.get(reason, reason)})
+        log.warning("回收幽灵会话 sid=%s 协议=%s 账号=%s（连续 %d 轮判 %s）",
+                    sid, proto, username, required, REASON_LABELS.get(reason, reason))
+        _audit(sid, proto, username, reason, required)
     return {"checked": checked, "skipped": skipped, "unknown": unknown,
-            "reaped": reaped, "total": len(snap)}
+            "reaped": reaped, "reasons": reasons,
+            "reasons_text": reason_text(reasons), "total": len(snap)}
+

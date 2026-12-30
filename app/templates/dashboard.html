@@ -459,7 +459,17 @@
         <div class="stat"><span class="label">流量</span><span class="value">{{ (dr.traffic or {}).get('up_text', '0 B') }} / {{ (dr.traffic or {}).get('down_text', '0 B') }}</span><span class="hint">上行 / 下行</span></div>
         <div class="stat"><span class="label">备份</span><span class="value">{{ '已验真' if (dr.backup or {}).get('verified_ok') else '未验真' }}</span>
           <span class="hint">{{ (dr.backup or {}).get('name') or '还没有备份' }}{% if (dr.backup or {}).get('stale') %}（已过期）{% endif %}</span></div>
+        {% set rc = dr.reclaim or {} %}
+        <div class="stat"><span class="label">会话回收</span>
+          <span class="value">{{ rc.get('reaped_today', 0) if rc.get('reaped_today') is not none and rc.get('reaped_today') >= 0 else '—' }} 条</span>
+          <span class="hint">今日回收；启动以来共 {{ rc.get('reaped_total', 0) }} 条</span></div>
       </div>
+      {% if rc and rc.get('available') %}
+      <div class="hint" style="padding:0 14px 6px">
+        回收口径：{{ rc.get('reasons_text') }}；已回收 {{ rc.get('reaped_text') }}
+        {% if rc.get('pending_strikes') %}（{{ rc.get('pending_strikes') }} 条已判不在、等下一轮确认）{% endif %}
+      </div>
+      {% endif %}
       {% if dr.warnings %}
       <ul class="hint" style="padding:0 14px 6px;margin:0">
         {% for w in dr.warnings %}<li>{{ w }}</li>{% endfor %}

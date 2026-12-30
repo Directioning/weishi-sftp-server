@@ -173,6 +173,52 @@ def _capacity_scan() -> dict[str, Any]:
             "note": info.get("note", "")}
 
 
+def _reclaim(day: str) -> dict[str, Any]:
+    """2.1.47：会话回收口径——今天回收了几条、每条是按哪个原因判的。
+
+    为什么：2.1.38 起的回收器只写「连续两轮探针判已走」，现场一旦出现幽灵会话，
+    分不清是「连接真断了但登记表没摘」还是「服务会话表里根本没有这条」——
+    这两件事的修法完全不同。这里把口径拆开：本轮判断分布 + 各口径累计回收条数，
+    再叠上当天审计里 `session_reclaim` 的条数（跨重启也不会丢）。
+    """
+    try:
+        from . import sessionreclaim
+        st = sessionreclaim.stats()
+    except Exception:  # noqa: BLE001 - 读不到就说读不到，不用 0 顶替
+        log.debug("读取会话回收记账失败", exc_info=True)
+        return {"available": False}
+    try:
+        with db.connect() as con:
+            row = con.execute("SELECT COUNT(*) AS n FROM audit_logs "
+                              "WHERE ts LIKE ? AND event='session_reclaim'",
+                              (day + "%",)).fetchone()
+            reaped_today = int(row["n"] or 0)
+    except Exception:  # noqa: BLE001
+        log.debug("统计当天回收审计失败", exc_info=True)
+        reaped_today = -1
+    reasons = dict(st.get("reasons") or {})
+    reaped_by_reason = {k: int(v or 0) for k, v in (st.get("reaped_by_reason") or {}).items()}
+    # 只有「探针异常跳过 / 没注册探针」非零时才值得提示：那意味着当轮判断是瞎的
+    blind = int(reasons.get("probe_error") or 0) + int(reasons.get("no_probe") or 0)
+    note = ""
+    if blind:
+        note = ("本轮有 %d 次判断没做成（探针异常或该协议没注册探针），"
+                "这些会话按「不动」处理，不会误回收" % blind)
+    return {"available": True,
+            "probes": list(st.get("probes") or []),
+            "checks": int(st.get("checks") or 0),
+            "reaped_total": int(st.get("reaped") or 0),
+            "reaped_today": reaped_today,
+            "pending_strikes": int(st.get("strikes") or 0),
+            "reasons": {k: int(v or 0) for k, v in reasons.items()},
+            "reaped_by_reason": reaped_by_reason,
+            "reasons_text": sessionreclaim.reason_text(reasons),
+            "reaped_text": "；".join(
+                "%s %d 条" % (sessionreclaim.REASON_LABELS.get(k, k), n)
+                for k, n in reaped_by_reason.items() if n) or "还没有回收过",
+            "note": note}
+
+
 def _anomalies(day: str, limit: int = 5) -> list[dict[str, Any]]:
     try:
         with db.connect() as con:
@@ -264,6 +310,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
     integrity = _integrity()
     anomalies = _anomalies(day)
     capacity_scan = _capacity_scan()
+    reclaim = _reclaim(day)
     warnings: list[str] = []
     if availability.get("degraded"):
         warnings.append("处于只读降级")
@@ -307,6 +354,9 @@ def collect(day: str | None = None) -> dict[str, Any]:
     notes = []
     if capacity_scan.get("note"):
         notes.append(capacity_scan["note"][:120])
+    # 2.1.47：回收器当轮判断做不成时，把它明说（弱提示，不判红——它反而说明没误回收）
+    if reclaim.get("note"):
+        notes.append(reclaim["note"][:120])
     return {
         "day": day,
         "generated_at": _now_text(),
@@ -318,6 +368,7 @@ def collect(day: str | None = None) -> dict[str, Any]:
         "traffic": traffic,
         "capacity": _capacity(),
         "capacity_scan": capacity_scan,
+        "reclaim": reclaim,
         "anomalies": anomalies,
         "backup": backup,
         "backup_evidence": evidence,
