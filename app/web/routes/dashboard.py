@@ -85,6 +85,18 @@ def build(app, ctx):
                 boot=boot)
         except Exception:  # noqa: BLE001 - 自检取不到不影响总览
             data["portlink"] = None
+        # 2.1.61：端口留痕三源合并——boot.json 的重启前后实际监听 + 审计的 port_changed
+        # 与「保存设置改了监听」明细，摆成一条时间线。只读；取不到就整块不显示。
+        try:
+            from ... import porttrace as _porttrace
+            try:
+                _boot = _heartbeat.read_boot()
+            except Exception:  # noqa: BLE001 - 记账读不到就按「只有审计」显示
+                _boot = {}
+            data["porttrace"] = _porttrace.timeline(
+                boot=_boot, audit=db.list_port_audit(_porttrace.AUDIT_MAX))
+        except Exception:  # noqa: BLE001 - 留痕取不到不影响总览
+            data["porttrace"] = None
         data["min_free_mb"] = diskguard.threshold_bytes() // 1024 ** 2
         data["auto_backups"] = autobackup.list_backups()[-3:]
         data["auto_backup_dir"] = str(autobackup.backup_dir())

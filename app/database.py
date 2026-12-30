@@ -1656,6 +1656,34 @@ def list_logs_cursor(limit: int = 50, before_id: int = 0, after_id: int = 0,
     return items, has_more
 
 
+def list_port_audit(limit: int = 20) -> list[dict[str, Any]]:
+    """2.1.61：只取与「端口 / 监听」有关的审计行，给端口留痕时间线用。
+
+    - ``port_changed``：服务启动时发现自己监听的端口与上次不同（整条都算）；
+    - ``settings_update``：只取 ``detail`` 里带「监听」的（2.1.51 起保存设置才记明细），
+      旧版只写「修改系统设置」的查不出来——那是历史留痕本身缺，不是本函数漏。
+
+    两条 SQL 各取最新 ``limit`` 条再合并（不共用一次 LIMIT，否则频繁保存设置的机器上
+    ``port_changed`` 会被挤掉），按时间倒序返回。只读，不写任何东西。
+    """
+    limit = max(1, min(int(limit), 200))
+    out: list[dict[str, Any]] = []
+    with connect() as con:
+        for sql, params in (
+            ("SELECT ts, event, username, ip, detail, success FROM audit_logs "
+             "WHERE event='port_changed' ORDER BY id DESC LIMIT ?", (limit,)),
+            ("SELECT ts, event, username, ip, detail, success FROM audit_logs "
+             "WHERE event='settings_update' AND detail LIKE '%监听%' "
+             "ORDER BY id DESC LIMIT ?", (limit,)),
+        ):
+            try:
+                out.extend(dict(row) for row in con.execute(sql, params).fetchall())
+            except Exception:  # noqa: BLE001 - 某一类查不到不影响另一类
+                log.debug("端口留痕审计查询失败", exc_info=True)
+    out.sort(key=lambda row: str(row.get("ts") or ""), reverse=True)
+    return out[:limit * 2]
+
+
 def iter_logs(batch_size: int = 2000, ascending: bool = True,
               **filters: Any) -> Iterator[dict[str, Any]]:
     """1.9.5 流式读取：按 id 游标一批一批吐，导出/归档不再一次读十万条进内存。"""

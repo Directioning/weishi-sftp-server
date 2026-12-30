@@ -151,6 +151,46 @@
   </section>
   {% endif %}
 
+  {% if stats.porttrace %}
+  {# 2.1.61 端口留痕三源合并：boot.json 的记账 + 审计 port_changed + 保存设置的监听明细 #}
+  <section class="card" id="porttrace-card" data-porttrace="{{ stats.porttrace.level }}">
+    <div class="card-head">
+      <h2>端口留痕时间线</h2>
+      <span class="badge {{ 'badge-ok' if stats.porttrace.level == 'ok' else ('badge-warn' if stats.porttrace.level == 'warn' else 'badge-read') }}">{{ stats.porttrace.conclusion }}</span>
+    </div>
+    <div class="card-body tight">
+      <details{% if stats.porttrace.level != 'ok' %} open{% endif %}>
+        <summary class="hint">三源合并，共 {{ stats.porttrace.total }} 条{% if stats.porttrace.total > stats.porttrace.shown %}（下表最近 {{ stats.porttrace.shown }} 条）{% endif %}：启动记账 {{ stats.porttrace.counts.boot }} 条 · 审计 {{ stats.porttrace.counts.audit }} 条</summary>
+        {% if stats.porttrace.rows %}
+        <table class="table">
+          <thead>
+            <tr>
+              <th scope="col">时间</th>
+              <th scope="col">来源</th>
+              <th scope="col">谁</th>
+              <th scope="col">内容</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in stats.porttrace.rows %}
+            <tr>
+              <td class="mono">{{ row.at or '—' }}</td>
+              <td>{{ row.source }}{% if row.level == 'read' %}<br><span class="badge badge-read">信息不足</span>{% elif row.level == 'warn' %}<br><span class="badge badge-warn">待核对</span>{% endif %}</td>
+              <td>{{ row.who or '—' }}{% if row.ip %}<br><span class="hint">{{ row.ip }}</span>{% endif %}</td>
+              <td>{{ row.what }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <p class="hint">还没有任何留痕。</p>
+        {% endif %}
+      </details>
+      <p class="hint">{{ stats.porttrace.note }}</p>
+    </div>
+  </section>
+  {% endif %}
+
   <section class="card">
     <div class="card-head"><h2>安全防护</h2><span class="badge badge-on">已启用</span></div>
     <div class="card-body">
