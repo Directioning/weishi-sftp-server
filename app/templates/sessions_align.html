@@ -1,0 +1,160 @@
+{% extends "base.html" %}
+{% block title %}会话对账 · {{ APP_NAME }}{% endblock %}
+{% block crumb %}会话对账{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>会话对账</h1>
+  <p class="subtle">
+    把三条来源摆到同一张表上对一遍：<strong>准入排队</strong>（进入 / 放行 / 超时 / 取消 / 在排）、
+    <strong>会话登记</strong>（累计登记 / 累计注销 / 现在在册）、<strong>会话回收</strong>（按原因回收了多少条）。
+    「明明没人连却提示并发已满」这类问题，先在这里看账平不平。
+    本页只读，不会清理任何会话，刷新即重新核对。
+  </p>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>结论</h2>
+    <span class="badge badge-read">2.1.54</span>
+  </div>
+  <div class="card-body">
+    <p class="hint">
+      <strong>{{ data.conclusion }}</strong>　
+      {% if data.warn == 0 %}
+      <span class="badge badge-ok">账对得上</span>
+      {% else %}
+      <span class="badge badge-warn">{{ data.warn }} 项对不上</span>
+      {% endif %}
+      核对时刻：<span class="mono">{{ data.checked_at }}</span>
+    </p>
+    <p class="hint">{{ data.note }}</p>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>两条硬核对</h2>
+    {% if data.warn %}
+    <span class="badge badge-warn">{{ data.warn }} / {{ data.total_checks }} 项</span>
+    {% else %}
+    <span class="badge badge-ok">{{ data.total_checks }} 项全过</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">核对项</th>
+          <th scope="col">结论</th>
+          <th scope="col">依据</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in data.checks %}
+        <tr>
+          <td>{{ row.name }}</td>
+          <td>
+            {% if row.level == 'ok' %}
+            <span class="badge badge-ok">通过</span>
+            {% else %}
+            <span class="badge badge-warn">对不上</span>
+            {% endif %}
+          </td>
+          <td class="hint">{{ row.text }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>按账号对齐</h2>
+    <span class="badge badge-read">{{ data.rows|length }} 个账号</span>
+  </div>
+  <div class="card-body">
+    {% if data.rows %}
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">账号</th>
+          <th scope="col">在排</th>
+          <th scope="col">排队放行</th>
+          <th scope="col">排队超时</th>
+          <th scope="col">排队取消</th>
+          <th scope="col">累计登记</th>
+          <th scope="col">累计注销</th>
+          <th scope="col">现在在册</th>
+          <th scope="col">已回收</th>
+          <th scope="col">判定</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in data.rows %}
+        <tr>
+          <td class="mono">{{ row.username }}</td>
+          <td class="mono">{{ row.waiting }}</td>
+          <td class="mono">{{ row.admitted }}</td>
+          <td class="mono">{{ row.rejected }}</td>
+          <td class="mono">{{ row.cancelled }}</td>
+          <td class="mono">{{ row.registered }}</td>
+          <td class="mono">{{ row.unregistered }}</td>
+          <td class="mono">{{ row.live }}</td>
+          <td class="mono">{{ row.reaped }}</td>
+          <td>
+            {% if row.level == 'ok' %}
+            <span class="badge badge-ok">对得上</span>
+            {% else %}
+            <span class="badge badge-warn">不平</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="hint">当前没有排队、登记或回收记录（服务刚起来或还没有人连过）。</p>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>最近回收的会话</h2>
+    <span class="badge badge-read">{{ data.rec.reaped }} 条累计</span>
+  </div>
+  <div class="card-body">
+    {% if data.ledger %}
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">sid</th>
+          <th scope="col">协议</th>
+          <th scope="col">账号</th>
+          <th scope="col">原因</th>
+          <th scope="col">回收次数</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in data.ledger %}
+        <tr>
+          <td class="mono">{{ item.sid }}</td>
+          <td class="mono">{{ item.protocol }}</td>
+          <td class="mono">{{ item.username }}</td>
+          <td class="hint">{{ item.reason }}</td>
+          <td class="mono">{{ item.count }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <p class="hint">
+      回收原因口径见会话回收器：探针判走 / 服务会话表里没有 / 第二证据（服务清单里已无此会话）。
+      同一 sid 出现两次即重复回收，此时上面的「回收没有重复计数」会点名。
+    </p>
+    {% else %}
+    <p class="hint">这段时间没有回收过会话。</p>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

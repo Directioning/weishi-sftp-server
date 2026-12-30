@@ -21,6 +21,7 @@ from . import observe  # noqa: E402  2.0.6：可观测性（/metrics、/healthz�
 from . import upgrade  # noqa: E402  2.0.10：安装与升级（快照、回滚、升级后自检）
 from . import backupx  # noqa: E402  2.1.0：备份台账的本地验真 / 演练 / 暂存恢复
 from . import setcheck  # noqa: E402  2.1.53：设置项自检面板（只读）
+from . import sessalign  # noqa: E402  2.1.54：会话对账（准入 / 登记 / 回收三来源对齐，只读）
 
 MODULES = [auth, dashboard, ops, security, api, settings, groups, users, logs, files, reports,
-           observe, upgrade, backupx, setcheck]
+           observe, upgrade, backupx, setcheck, sessalign]

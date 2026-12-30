@@ -28,6 +28,13 @@ _sess_lock = threading.Lock()
 # sid -> [protocol, username, group_id, created]
 _sessions: dict[str, list] = {}
 
+# 2.1.54：登记/注销的累计计数，用来做「登记 − 注销 = 现在还在」的守恒核对。
+# 以前只有一个当前字典，登记多了一次或注销少了一次都看不出来——两次登记会把并发
+# 名额算重，注销多打一次又会把别人的名额放掉，两种都不会自己报错。
+_SESS_BY_USER_CAP = 200
+_sess_totals = {"registered": 0, "unregistered": 0, "unknown_unreg": 0}
+_sess_by_user: dict[str, list] = {}   # username -> [registered, unregistered]
+
 # 2.0.1：并发排队（准入）的运行期计数，供界面「限速与队列」卡片使用
 # 2.1.40：补 entered / cancelled 两个计数，并把排队状态机（开始 / 获得空位 / 超时 / 取消）
 # 逐条写进日志——2.1.36 的幽灵会话就是靠日志挖出来的，这条线要常态化。
@@ -40,6 +47,9 @@ _adm_entered = 0
 _adm_cancelled = 0
 _adm_max_wait = 0.0
 _adm_waiters_by_user: dict[str, int] = {}
+# 2.1.54：每个账号的排队结局分布（放行 / 超时 / 取消），与登记、回收三条来源对齐用
+_ADM_USER_CAP = 200
+_adm_outcome_by_user: dict[str, list] = {}   # username -> [admitted, rejected, cancelled]
 
 
 def _waiters_for(username: str) -> int:
@@ -58,6 +68,22 @@ def admission_stats() -> dict:
             "cancelled": _adm_cancelled,
             "max_wait_ms": round(_adm_max_wait * 1000.0, 1),
             "by_user": dict(_adm_waiters_by_user),
+            # 2.1.54：每账号结局分布，键固定为 admitted / rejected / cancelled
+            "by_user_outcome": {u: {"admitted": v[0], "rejected": v[1], "cancelled": v[2]}
+                                for u, v in _adm_outcome_by_user.items()},
+        }
+
+
+def session_totals() -> dict:
+    """2.1.54：登记 / 注销累计与每账号明细，供「登记 − 注销 = 现在」守恒核对。"""
+    with _sess_lock:
+        return {
+            "registered": _sess_totals["registered"],
+            "unregistered": _sess_totals["unregistered"],
+            "unknown_unreg": _sess_totals["unknown_unreg"],
+            "live": len(_sessions),
+            "by_user": {u: {"registered": v[0], "unregistered": v[1]}
+                        for u, v in _sess_by_user.items()},
         }
 
 
@@ -69,6 +95,7 @@ def reset_admission_stats() -> None:
         _adm_entered = _adm_cancelled = 0
         _adm_max_wait = 0.0
         _adm_waiters_by_user.clear()
+        _adm_outcome_by_user.clear()
 
 
 def register(sid: str, protocol: str, username: str, group_id: int = 0) -> None:
@@ -76,18 +103,45 @@ def register(sid: str, protocol: str, username: str, group_id: int = 0) -> None:
     if not sid:
         return
     with _sess_lock:
-        _sessions[str(sid)] = [str(protocol), str(username), int(group_id or 0), time.time()]
+        key = str(sid)
+        if key in _sessions:
+            # 同一 sid 登记两次会把并发名额算重，以往静默覆盖；这里至少留下痕迹
+            log.warning("会话登记重复 sid=%s 账号=%s（覆盖原登记）", key, username)
+        _sessions[key] = [str(protocol), str(username), int(group_id or 0), time.time()]
+        _sess_totals["registered"] += 1
+        user = str(username)
+        rec = _sess_by_user.get(user)
+        if rec is None and len(_sess_by_user) < _SESS_BY_USER_CAP:
+            rec = _sess_by_user[user] = [0, 0]
+        if rec:
+            rec[0] += 1
 
 
 def unregister(sid: str) -> None:
     with _sess_lock:
-        _sessions.pop(str(sid), None)
+        key = str(sid)
+        removed = _sessions.pop(key, None)
+        _sess_totals["unregistered"] += 1
+        user = str(removed[1]) if removed else ""
+        if removed is None:
+            # 注销一个不在登记表里的 sid：可能是重复注销（会放掉别人的名额），留痕以便对账
+            _sess_totals["unknown_unreg"] += 1
+            log.debug("会话注销了不存在 sid=%s（重复注销或已经回收）", key)
+            return
+        rec = _sess_by_user.get(user)
+        if rec is None and len(_sess_by_user) < _SESS_BY_USER_CAP:
+            rec = _sess_by_user[user] = [0, 0]
+        if rec:
+            rec[1] += 1
 
 
 def clear() -> None:
-    """服务停止 / 测试用：清空全部登记。"""
+    """服务停止 / 测试用：清空全部登记（累计计数一并归零，守恒核对才对得上）。"""
     with _sess_lock:
         _sessions.clear()
+        _sess_totals["registered"] = _sess_totals["unregistered"] = 0
+        _sess_totals["unknown_unreg"] = 0
+        _sess_by_user.clear()
 
 
 def snapshot() -> list[dict]:
@@ -190,10 +244,19 @@ def check_admission(username: str, group_id: int = 0, user_limit: int = 0,
         _adm_max_wait = max(_adm_max_wait, waited)
         if outcome == "admit":
             _adm_admitted += 1
+            slot = 0
         elif outcome == "cancel":
             _adm_cancelled += 1
+            slot = 2
         else:
             _adm_rejected += 1
+            slot = 1
+        # 2.1.54：按账号记结局分布，和「登记 / 回收」两本账对齐时不用去翻日志
+        rec = _adm_outcome_by_user.get(username)
+        if rec is None and len(_adm_outcome_by_user) < _ADM_USER_CAP:
+            rec = _adm_outcome_by_user[username] = [0, 0, 0]
+        if rec:
+            rec[slot] += 1
     # 三条结局统一在递减之后打快照：在排不含本条，与开头那条的标注一一对应
     snap = _adm_counter_text()
     if outcome == "admit":

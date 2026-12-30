@@ -1,5 +1,5 @@
 {
-  "count": 134,
+  "count": 137,
   "rules": [
     {
       "endpoint": "account_profile",
@@ -699,6 +699,20 @@
       "rule": "/server/<action>",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "endpoint": "sessions_align_json",
+      "rule": "/sessions-align.json",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "sessions_align_page",
+      "rule": "/sessions-align",
+      "methods": [
+        "GET"
       ]
     },
     {

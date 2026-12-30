@@ -5,8 +5,9 @@
 - 四组必须齐（并发上限 / 排队时长 / 日志上限 / 保留策略），且每个键都在 DEFAULT_SETTINGS 里；
 - 推荐值自身必须落在建议区间内（否则「建议值」和「区间」互相打脸）；
 - 区间外给偏差并说明后果，偏小与偏大分别命中不同说明；
-- 0 表示不限制的项（全局并发 / 排队 / 空闲断连）给 0 时不算偏差；
-- 非数字值按偏差处理，不抛异常；
+- 0 值口径以 config 注释为准（2.1.54 修正）：只有真表示「不限制」的项（单账号并发 /
+  全站并发 / 空闲断连）给 0 不算偏差；排队等待 0 等于「立刻拒绝」，必须判偏差；
+- 非数字与负数都按偏差处理、不抛异常，且文案分开（无法识别 / 负数）；
 - snapshot 的汇总自洽（ok + warn = total），summary_line 直接可引用。
 
 运行：python tests/test_2153_settings_check.py
@@ -111,27 +112,39 @@ def case_out_of_range() -> None:
     check("[3.7] 回收站 365 天判偏差", row_of(rows, "recycle_retention_days").get("level") == "warn", "")
 
 
-# ---------------------------------------------------------------- [4] 0 = 不限制
+# ---------------------------------------------------------------- [4] 0 值口径
 def case_zero_ok() -> None:
-    print("\n[4] 0 表示不限制的项：0 不算偏差，但提示清楚")
+    print("\n[4] 0 值口径：只有 config 里真表示「不限制」的项才算 ok")
     rows = settingscheck.check(values_for(idle_timeout="0", admission_wait_seconds="0",
-                                          max_sessions_global="0"))
-    for key in ("idle_timeout", "admission_wait_seconds", "max_sessions_global"):
+                                          max_sessions_global="0", max_sessions_per_user="0"))
+    for key in ("idle_timeout", "max_sessions_global", "max_sessions_per_user"):
         row = row_of(rows, key)
         check("[4] %s 为 0 不算偏差" % key, row.get("level") == "ok", repr(row))
-    check("[4.4] 0 的说明里写清「不限制」",
-          "不限制" in row_of(rows, "max_sessions_global").get("note", ""),
+        check("[4] %s 的说明写清「不限制」" % key,
+              "不限制" in row.get("note", ""), row.get("note", ""))
+    # 2.1.54：排队等待 0 在 config 里是「立刻拒绝」，不是「不限制」，必须判偏差
+    row = row_of(rows, "admission_wait_seconds")
+    check("[4.5] 排队等待 0 判偏差", row.get("level") == "warn", repr(row))
+    check("[4.6] 排队等待 0 的说明写「不排队、立刻拒绝」",
+          "不排队" in row.get("note", "") and "立刻拒绝" in row.get("note", ""), row.get("note", ""))
+    check("[4.7] 全站上限 0 的说明不拼「设成 0 路」",
+          "设成 0" not in row_of(rows, "max_sessions_global").get("note", ""),
           row_of(rows, "max_sessions_global").get("note", ""))
 
 
-# ---------------------------------------------------------------- [5] 非数字
+# ---------------------------------------------------------------- [5] 非数字 / 负数
 def case_non_numeric() -> None:
-    print("\n[5] 非数字当前值：按偏差处理，不抛异常")
+    print("\n[5] 非数字与负数当前值：按偏差处理，不抛异常，文案分开")
     rows = settingscheck.check(values_for(max_server_threads="abc"))
     row = row_of(rows, "max_server_threads")
     check("[5.1] 判偏差", row.get("level") == "warn", repr(row))
-    check("[5.2] 说明提到不是数字", "不是数字" in row.get("note", ""), row.get("note", ""))
+    check("[5.2] 说明提到「无法识别」", "无法识别" in row.get("note", ""), row.get("note", ""))
     check("[5.3] 当前值原样展示", "abc" in str(row.get("current")), repr(row.get("current")))
+    rows = settingscheck.check(values_for(max_server_threads="-5"))
+    row = row_of(rows, "max_server_threads")
+    check("[5.4] 负数判偏差", row.get("level") == "warn", repr(row))
+    check("[5.5] 负数说明写「负数」而不是「无法识别」",
+          "负数" in row.get("note", "") and "无法识别" not in row.get("note", ""), row.get("note", ""))
 
 
 # ---------------------------------------------------------------- [6] 读库路径与一行摘要

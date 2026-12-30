@@ -28,7 +28,7 @@ GROUP_ORDER = ("并发上限", "排队时长", "日志上限", "保留策略")
 # low..high 是「不必改的区间」；落在区间外才算偏差，偏差按偏小 / 偏大分别给后果。
 ITEMS = [
     dict(key="max_sessions_per_user", group="并发上限", label="单账号并发连接上限",
-         unit="路", recommend=3, low=1, high=10,
+         unit="路", recommend=3, low=1, high=10, zero_ok=True,
          low_note="1 路时，同一个账号开第二个窗口（或同时跑脚本与客户端）就必然被拒，"
                   "用户会以为是服务坏了",
          high_note="超过 10 路时，一个账号就能把出口带宽与文件句柄吃满，其他用户的新会话"
@@ -43,8 +43,9 @@ ITEMS = [
          low_note="低于 64 时并发稍高就会排队等线程，表现为「连上了但很慢」",
          high_note="超过 512 时线程切换开销盖过收益，故障时也更容易把内存撑爆"),
     dict(key="admission_wait_seconds", group="排队时长", label="并发超额时的排队等待",
-         unit="秒", recommend=5, low=1, high=10, zero_ok=True,
-         low_note="排队不到 1 秒等于不排队：客户端会立刻收到拒绝，看起来像「服务端抽风」",
+         unit="秒", recommend=5, low=1, high=10,
+         low_note="0 表示不排队、并发一满就立刻拒绝（与 0 秒同义），小于 1 秒也几乎等于不排队："
+                  "客户端只看到「并发已达上限」，现场容易被当成服务端抽风",
          high_note="超过 10 秒时客户端多半已经先超时断开，服务端还在替它排队，"
                    "队列里堆着没人要的空位"),
     dict(key="idle_timeout", group="排队时长", label="空闲断连",
@@ -86,11 +87,13 @@ ITEMS = [
 ]
 
 
-def _as_int(value, fallback: int = -1) -> int:
+def _as_int(value):
+    """能解析成整数就返回整数，否则返回 None。2.1.54：不再用 -1 当哨兵，
+    免得「负数」和「不是数字」被混成一句话（负数也是数字，只是不能用）。"""
     try:
         return int(str(value).strip())
     except (TypeError, ValueError):
-        return fallback
+        return None
 
 
 def _current_values(values: dict | None) -> dict:
@@ -113,11 +116,18 @@ def check_item(item: dict, values: dict) -> dict:
     rec = int(item["recommend"])
     level = "ok"
     note = ""
-    if cur < 0:
+    if cur is None:
         level = "warn"
-        note = "当前值不是数字（%s），保存后会被当成 0 处理，先改回数字" % (str(raw) or "空")
+        note = "当前值无法识别（%s），保存后会被当成 0 处理，先改回数字" % (str(raw) or "空")
+    elif cur < 0:
+        level = "warn"
+        note = "当前值是负数（%s），保存后会被当成 0 处理，先改回非负数" % cur
     elif item.get("zero_ok") and cur == 0:
-        note = "0 表示不限制（按默认取舍）；想约束就设成 %s %s" % (rec, item["unit"])
+        # 2.1.54（Muse 复审）：0 只在 config 里真表示「不限制」的项才算 ok；
+        # 参考值本身为 0（如全站上限）时不再拼「想约束就设成 0 路」这种读不通的话
+        note = "0 表示不限制（按默认取舍）"
+        if rec > 0:
+            note += "；想约束就设成 %s %s" % (rec, item["unit"])
     elif cur < int(item["low"]):
         level = "warn"
         note = item["low_note"]
@@ -128,8 +138,8 @@ def check_item(item: dict, values: dict) -> dict:
         note = "在建议区间内（%s ~ %s %s）" % (item["low"], item["high"], item["unit"])
     return {
         "key": item["key"], "group": item["group"], "label": item["label"],
-        "unit": item["unit"], "current": cur if cur >= 0 else str(raw),
-        "current_text": ("%s %s" % (cur, item["unit"]) if cur >= 0
+        "unit": item["unit"], "current": cur if cur is not None and cur >= 0 else str(raw),
+        "current_text": ("%s %s" % (cur, item["unit"]) if cur is not None and cur >= 0
                          else "（无法识别）%s" % str(raw)),
         "recommend": rec, "recommend_text": "%s %s" % (rec, item["unit"]),
         "low": int(item["low"]), "high": int(item["high"]),

@@ -70,6 +70,12 @@ _reaped_by_reason: dict[str, int] = {k: 0 for k in _BLAME}
 # 第二证据的命中分布：absent=清单里没有（按不在处理）/ present=清单里还有 / none=问不到
 _evidence: dict[str, int] = {"absent": 0, "present": 0, "none": 0}
 
+# 2.1.54：最近回收台账（sid → 记录）。回收器以前只累加计数，问不到「这条是不是被回收过」，
+# 也就没法回答「有没有重复回收 / 回收之后又出现同一条」。台账有上限，服务重启即清空。
+_REAPED_LEDGER_MAX = 200
+_reaped_ledger: dict[str, dict] = {}
+_reap_dupes = 0
+
 
 def _norm_probe_result(result: Any) -> tuple[bool | None, str]:
     """把探针返回值归一成 (alive, reason)。
@@ -177,7 +183,17 @@ def stats() -> dict:
                 "reasons": dict(_reason_total),
                 "reaped_by_reason": dict(_reaped_by_reason),
                 # 2.1.52：第二证据（对端清单）的命中分布与已注册清单
-                "peer_lists": sorted(_peer_lists), "peer_evidence": dict(_evidence)}
+                "peer_lists": sorted(_peer_lists), "peer_evidence": dict(_evidence),
+                # 2.1.54：回收台账规模与重复回收次数
+                "ledger_size": len(_reaped_ledger), "reap_dupes": _reap_dupes}
+
+
+def reaped_ledger(limit: int = 50) -> list[dict]:
+    """2.1.54：最近被回收的会话（新的在前），给对账页与日报用。"""
+    with _lock:
+        items = [dict(v) for v in _reaped_ledger.values()]
+    items.sort(key=lambda v: float(v.get("last") or 0), reverse=True)
+    return items[:max(0, int(limit))]
 
 
 def reason_text(reasons: dict) -> str:
@@ -191,7 +207,7 @@ def reason_text(reasons: dict) -> str:
 
 
 def reset_for_tests() -> None:
-    global _checks, _reaped, _last_run
+    global _checks, _reaped, _last_run, _reap_dupes
     with _lock:
         _probes.clear()
         _peer_lists.clear()
@@ -199,6 +215,8 @@ def reset_for_tests() -> None:
         _checks = 0
         _reaped = 0
         _last_run = 0.0
+        _reaped_ledger.clear()
+        _reap_dupes = 0
         for key in _BLAME + (REASON_ALIVE,):
             _reason_total[key] = 0
         for key in _BLAME:
@@ -222,7 +240,7 @@ def _audit(sid: str, protocol: str, username: str, reason: str,
 def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
               strikes: int = STRIKES_BEFORE_REAP) -> dict:
     """扫一遍登记表，按探针结果回收幽灵会话。返回本轮结果（给日志 / 心跳 / 日报用）。"""
-    global _checks, _reaped, _last_run
+    global _checks, _reaped, _last_run, _reap_dupes
     now = float(now or time.time())
     min_age = max(0.0, float(min_age))
     required = max(1, int(strikes))
@@ -292,6 +310,7 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
         checked += 1
         if alive is True:
             reason = REASON_ALIVE
+        username = str(item.get("username") or "")
         with _lock:
             _checks += 1
             _reason_total[reason] += 1
@@ -308,8 +327,20 @@ def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
                 continue
             _reaped += 1
             _reaped_by_reason[reason] += 1
+            # 2.1.54：记进台账，重复回收（同一 sid 回收两次）单独计数，供对账页点名
+            prev = _reaped_ledger.get(sid)
+            if prev is not None:
+                prev["count"] = int(prev.get("count") or 1) + 1
+                prev["last"] = now
+                _reap_dupes += 1
+            else:
+                if len(_reaped_ledger) >= _REAPED_LEDGER_MAX:
+                    oldest = min(_reaped_ledger.items(),
+                                 key=lambda kv: float(kv[1].get("last") or 0))
+                    _reaped_ledger.pop(oldest[0], None)
+                _reaped_ledger[sid] = {"sid": sid, "protocol": proto, "username": username,
+                                       "reason": reason, "first": now, "last": now, "count": 1}
         limits.unregister(sid)
-        username = str(item.get("username") or "")
         reaped.append({"sid": sid, "protocol": proto, "username": username,
                        "age": round(now - created, 1), "reason": reason,
                        "reason_text": REASON_LABELS.get(reason, reason)})
