@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}设置自检 · {{ APP_NAME }}{% endblock %}
+{% block crumb %}设置自检{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>设置项自检</h1>
+  <p class="subtle">
+    把四类最容易改歪的关键设置（并发上限 / 排队时长 / 日志上限 / 保留策略）与建议值对一遍：
+    当前值落在建议区间外就说明后果，不用自己去猜「这个数到底合不合适」。
+    本页只读，不会改任何设置，刷新即重新核对。
+  </p>
+</div>
+
+<section class="card">
+  <div class="card-head">
+    <h2>结论</h2>
+    <span class="badge badge-read">2.1.53</span>
+  </div>
+  <div class="card-body">
+    <p class="hint">
+      <strong>{{ data.conclusion }}</strong>　
+      {% if data.warn == 0 %}
+      <span class="badge badge-ok">全部在建议区间</span>
+      {% else %}
+      <span class="badge badge-warn">{{ data.warn }} 项需看一眼</span>
+      {% endif %}
+      核对时刻：<span class="mono">{{ data.checked_at }}</span>
+    </p>
+    <p class="hint">
+      建议区间是「按本产品默认口径 + 写字楼客户装机场景」给出的：区间内不必动；
+      落在区间外先看后果，再决定是改设置还是接受这个取舍。改设置仍在
+      <a href="{{ url_for('settings') }}">设置页</a>，保存后回来刷新即为最新。
+    </p>
+  </div>
+</section>
+
+{% for group in data.groups %}
+<section class="card" style="margin-top:18px">
+  <div class="card-head">
+    <h2>{{ group.name }}</h2>
+    {% if group.warn %}
+    <span class="badge badge-warn">{{ group.warn }} 项偏差</span>
+    {% else %}
+    <span class="badge badge-ok">无偏差</span>
+    {% endif %}
+  </div>
+  <div class="card-body">
+    <table class="table">
+      <thead>
+        <tr>
+          <th scope="col">设置项</th>
+          <th scope="col">当前值</th>
+          <th scope="col">建议值</th>
+          <th scope="col">建议区间</th>
+          <th scope="col">结论与后果</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in group.rows %}
+        <tr>
+          <td>
+            {{ row.label }}
+            <div class="subtle mono">{{ row.key }}{% if row.changed %} · 已改过{% endif %}</div>
+          </td>
+          <td class="mono">{{ row.current_text }}</td>
+          <td class="mono">{{ row.recommend_text }}</td>
+          <td class="mono">{{ row.low }} ~ {{ row.high }} {{ row.unit }}</td>
+          <td>
+            {% if row.level == 'ok' %}
+            <span class="badge badge-ok">正常</span>
+            {% else %}
+            <span class="badge badge-warn">偏差</span>
+            {% endif %}
+            <div class="hint">{{ row.note }}</div>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endfor %}
+{% endblock %}

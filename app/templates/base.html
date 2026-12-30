@@ -92,6 +92,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M6 3h9l4 4v14H6z"/><path d="M9 8h6M9 12h6M9 16h3"/><path d="M15 3v5h4"/></svg>
         审计报表
       </a>
+      <a href="{{ url_for('settings_check_page') }}" class="{{ 'active' if active == 'setcheck' }}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3 6 1.6 1.6L7 5"/><path d="m3 12 1.6 1.6L7 11"/><path d="m3 18 1.6 1.6L7 17"/></svg>
+        设置自检
+      </a>
       {% if not is_auditor %}
       <a href="{{ url_for('versions') }}" class="{{ 'active' if active == 'versions' }}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>

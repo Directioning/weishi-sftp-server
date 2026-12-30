@@ -218,6 +218,9 @@ def begin_start(reason: str = "", pid: int | None = None,
         "ports_baseline": dict(baseline),
         "ports_reported": [],
         "ports_pending": ["sftp", "ftp", "web"],
+        # 2.1.53（Muse 2.1.52 复审尾巴）：ports_changed 每次启动清零，
+        # 段内由 record_ports() 累积，不再被后一段整体覆盖。
+        "ports_changed": [],
         "ports_prev_at": str(prev.get("ports_at") or ""),
     }
     _write_json(path_of(BOOT_NAME), boot)
@@ -270,6 +273,11 @@ def record_ports(ports: dict[str, str], actor: str = "system", version: str = ""
     - 「上一次」单独存一份 ``ports_baseline``（``begin_start()`` 写入，整次启动不覆盖）；
     - ``ports_effective`` 合并写入：本次没报到的键沿用已记下的值，不整体替换；
     - 只对**本次报到**的键做差异比对；本次全部报到完（``ports_pending`` 空）才算核对完成。
+
+    2.1.53 修（Muse 2.1.52 复审尾巴）：``ports_changed`` 以前每段都整体换成
+    这一段的差异——第一段 SFTP/FTP 变了、第二段管理台没变时，boot.json 里的
+    差异被第二段的空表覆盖，第一段的变化只剩审计和日志里有。现在同一启动内
+    **累积并去重**（``begin_start()`` 清零），两段的变化都留在 boot.json 里。
     """
     reported = {str(k): str(v) for k, v in (ports or {}).items() if v}
     boot = read_boot()
@@ -299,12 +307,22 @@ def record_ports(ports: dict[str, str], actor: str = "system", version: str = ""
         if key not in done:
             done.append(key)
     pending = [k for k in ("sftp", "ftp", "web") if k not in done]
+    # 2.1.53：同一启动内累积差异，去重保序，不让后一段把前一段的留痕覆盖掉
+    accumulated: list[str] = []
+    old_changed = boot.get("ports_changed")
+    for row in (old_changed if isinstance(old_changed, list) else []):
+        text = str(row or "")
+        if text and text not in accumulated:
+            accumulated.append(text)
+    for text in changed:
+        if text not in accumulated:
+            accumulated.append(text)
     boot["ports_effective"] = effective
     boot["ports_prev"] = prev
     boot["ports_baseline"] = prev
     boot["ports_reported"] = done
     boot["ports_pending"] = pending
-    boot["ports_changed"] = changed
+    boot["ports_changed"] = accumulated
     boot["ports_at"] = now_text()
     boot["ports_version"] = str(version or prev_version or "")
     boot["ports_after_upgrade"] = upgraded
@@ -330,8 +348,8 @@ def record_ports(ports: dict[str, str], actor: str = "system", version: str = ""
     if pending:
         log.info("端口记账：本次报到 %s，%s 尚未起服务，留待下一段再记",
                  "/".join(sorted(reported)) or "无", "/".join(pending))
-    return {"effective": effective, "changed": changed, "prev": prev,
-            "upgraded": upgraded, "version": str(version or ""),
+    return {"effective": effective, "changed": changed, "changed_all": accumulated,
+            "prev": prev, "upgraded": upgraded, "version": str(version or ""),
             "reported": list(done), "pending": pending}
 
 

@@ -2,21 +2,6 @@
   "count": 134,
   "rules": [
     {
-      "endpoint": "dashboard",
-      "rule": "/",
-      "methods": [
-        "GET"
-      ]
-    },
-    {
-      "endpoint": "change_password",
-      "rule": "/account/password",
-      "methods": [
-        "GET",
-        "POST"
-      ]
-    },
-    {
       "endpoint": "account_profile",
       "rule": "/account/profile",
       "methods": [
@@ -47,15 +32,15 @@
       ]
     },
     {
-      "endpoint": "accounts_lifecycle_restore",
-      "rule": "/accounts/lifecycle/<int:user_id>/restore",
+      "endpoint": "accounts_lifecycle_disable_idle",
+      "rule": "/accounts/lifecycle/idle/disable",
       "methods": [
         "POST"
       ]
     },
     {
-      "endpoint": "accounts_lifecycle_disable_idle",
-      "rule": "/accounts/lifecycle/idle/disable",
+      "endpoint": "accounts_lifecycle_restore",
+      "rule": "/accounts/lifecycle/<int:user_id>/restore",
       "methods": [
         "POST"
       ]
@@ -68,10 +53,10 @@
       ]
     },
     {
-      "endpoint": "admins_page",
-      "rule": "/admins",
+      "endpoint": "admins_create",
+      "rule": "/admins/create",
       "methods": [
-        "GET"
+        "POST"
       ]
     },
     {
@@ -79,6 +64,13 @@
       "rule": "/admins/<int:admin_id>/delete",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "endpoint": "admins_page",
+      "rule": "/admins",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -91,27 +83,6 @@
     {
       "endpoint": "admins_role",
       "rule": "/admins/<int:admin_id>/role",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "admins_create",
-      "rule": "/admins/create",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "browse_api",
-      "rule": "/api/browse",
-      "methods": [
-        "GET"
-      ]
-    },
-    {
-      "endpoint": "browse_mkdir_api",
-      "rule": "/api/browse/mkdir",
       "methods": [
         "POST"
       ]
@@ -152,13 +123,6 @@
       ]
     },
     {
-      "endpoint": "backup_page",
-      "rule": "/backup",
-      "methods": [
-        "GET"
-      ]
-    },
-    {
       "endpoint": "backup_cancel",
       "rule": "/backup/cancel",
       "methods": [
@@ -194,6 +158,13 @@
       ]
     },
     {
+      "endpoint": "backup_page",
+      "rule": "/backup",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "endpoint": "backup_plan",
       "rule": "/backup/plan",
       "methods": [
@@ -222,13 +193,6 @@
       ]
     },
     {
-      "endpoint": "batches",
-      "rule": "/batches",
-      "methods": [
-        "GET"
-      ]
-    },
-    {
       "endpoint": "batch_detail",
       "rule": "/batches/<batch_no>",
       "methods": [
@@ -250,8 +214,22 @@
       ]
     },
     {
+      "endpoint": "batches",
+      "rule": "/batches",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "endpoint": "browse",
       "rule": "/browse",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "browse_api",
+      "rule": "/api/browse",
       "methods": [
         "GET"
       ]
@@ -264,8 +242,37 @@
       ]
     },
     {
+      "endpoint": "browse_mkdir_api",
+      "rule": "/api/browse/mkdir",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "change_password",
+      "rule": "/account/password",
+      "methods": [
+        "GET",
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "dashboard",
+      "rule": "/",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
       "endpoint": "degrade_clear",
       "rule": "/degrade/clear",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "diagnostics_export",
+      "rule": "/diagnostics/export",
       "methods": [
         "POST"
       ]
@@ -275,13 +282,6 @@
       "rule": "/diagnostics",
       "methods": [
         "GET"
-      ]
-    },
-    {
-      "endpoint": "diagnostics_export",
-      "rule": "/diagnostics/export",
-      "methods": [
-        "POST"
       ]
     },
     {
@@ -301,10 +301,10 @@
       ]
     },
     {
-      "endpoint": "groups",
-      "rule": "/groups",
+      "endpoint": "ftp_control",
+      "rule": "/server/ftp/<action>",
       "methods": [
-        "GET"
+        "POST"
       ]
     },
     {
@@ -340,6 +340,13 @@
       "rule": "/groups/save",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "endpoint": "groups",
+      "rule": "/groups",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -505,10 +512,10 @@
       ]
     },
     {
-      "endpoint": "pending_page",
-      "rule": "/pending",
+      "endpoint": "pending_cleanup_now",
+      "rule": "/pending/cleanup",
       "methods": [
-        "GET"
+        "POST"
       ]
     },
     {
@@ -526,10 +533,10 @@
       ]
     },
     {
-      "endpoint": "pending_cleanup_now",
-      "rule": "/pending/cleanup",
+      "endpoint": "pending_page",
+      "rule": "/pending",
       "methods": [
-        "POST"
+        "GET"
       ]
     },
     {
@@ -582,10 +589,10 @@
       ]
     },
     {
-      "endpoint": "reports_page",
-      "rule": "/reports",
+      "endpoint": "regenerate_hostkey",
+      "rule": "/settings/regenerate-hostkey",
       "methods": [
-        "GET"
+        "POST"
       ]
     },
     {
@@ -614,6 +621,13 @@
       "rule": "/reports/generate",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "endpoint": "reports_page",
+      "rule": "/reports",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -688,18 +702,25 @@
       ]
     },
     {
-      "endpoint": "ftp_control",
-      "rule": "/server/ftp/<action>",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
       "endpoint": "settings",
       "rule": "/settings",
       "methods": [
         "GET",
         "POST"
+      ]
+    },
+    {
+      "endpoint": "settings_check_json",
+      "rule": "/settings-check.json",
+      "methods": [
+        "GET"
+      ]
+    },
+    {
+      "endpoint": "settings_check_page",
+      "rule": "/settings-check",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -712,13 +733,6 @@
     {
       "endpoint": "settings_lan_access",
       "rule": "/settings/lan-access",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "regenerate_hostkey",
-      "rule": "/settings/regenerate-hostkey",
       "methods": [
         "POST"
       ]
@@ -738,15 +752,8 @@
       ]
     },
     {
-      "endpoint": "templates",
-      "rule": "/templates",
-      "methods": [
-        "GET"
-      ]
-    },
-    {
-      "endpoint": "template_delete",
-      "rule": "/templates/<int:template_id>/delete",
+      "endpoint": "template_batch_apply",
+      "rule": "/templates/batch/apply",
       "methods": [
         "POST"
       ]
@@ -760,8 +767,8 @@
       ]
     },
     {
-      "endpoint": "template_batch_apply",
-      "rule": "/templates/batch/apply",
+      "endpoint": "template_delete",
+      "rule": "/templates/<int:template_id>/delete",
       "methods": [
         "POST"
       ]
@@ -774,15 +781,15 @@
       ]
     },
     {
-      "endpoint": "traffic",
-      "rule": "/traffic",
+      "endpoint": "templates",
+      "rule": "/templates",
       "methods": [
         "GET"
       ]
     },
     {
-      "endpoint": "upgrade_page",
-      "rule": "/upgrade",
+      "endpoint": "traffic",
+      "rule": "/traffic",
       "methods": [
         "GET"
       ]
@@ -799,6 +806,13 @@
       "rule": "/upgrade/drill/promote",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "endpoint": "upgrade_page",
+      "rule": "/upgrade",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -820,13 +834,6 @@
       "rule": "/upgrade/snapshot",
       "methods": [
         "POST"
-      ]
-    },
-    {
-      "endpoint": "users",
-      "rule": "/users",
-      "methods": [
-        "GET"
       ]
     },
     {
@@ -858,10 +865,10 @@
       ]
     },
     {
-      "endpoint": "user_root_delete",
-      "rule": "/users/<int:user_id>/roots/<int:root_id>/delete",
+      "endpoint": "user_new",
+      "rule": "/users/new",
       "methods": [
-        "POST"
+        "GET"
       ]
     },
     {
@@ -869,6 +876,34 @@
       "rule": "/users/<int:user_id>/roots/add",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "endpoint": "user_root_delete",
+      "rule": "/users/<int:user_id>/roots/<int:root_id>/delete",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "user_save",
+      "rule": "/users/save",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "user_temp",
+      "rule": "/users/temp",
+      "methods": [
+        "POST"
+      ]
+    },
+    {
+      "endpoint": "users",
+      "rule": "/users",
+      "methods": [
+        "GET"
       ]
     },
     {
@@ -894,36 +929,8 @@
       ]
     },
     {
-      "endpoint": "user_new",
-      "rule": "/users/new",
-      "methods": [
-        "GET"
-      ]
-    },
-    {
-      "endpoint": "user_save",
-      "rule": "/users/save",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
-      "endpoint": "user_temp",
-      "rule": "/users/temp",
-      "methods": [
-        "POST"
-      ]
-    },
-    {
       "endpoint": "users_template",
       "rule": "/users/template.csv",
-      "methods": [
-        "GET"
-      ]
-    },
-    {
-      "endpoint": "versions",
-      "rule": "/versions",
       "methods": [
         "GET"
       ]
@@ -947,6 +954,13 @@
       "rule": "/versions/<int:snap_id>/restore",
       "methods": [
         "POST"
+      ]
+    },
+    {
+      "endpoint": "versions",
+      "rule": "/versions",
+      "methods": [
+        "GET"
       ]
     }
   ]

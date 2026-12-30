@@ -154,7 +154,7 @@ def main():
 
     # ------------------------------------------------------------------ 4. 全部模板体检
     problems, count = a11y.audit_templates(TPL)
-    ok("模板数量 36", count == 36, count)
+    ok("模板数量 37（2.1.53 加 settings_check.html）", count == 37, count)
     ok("全部模板 0 问题", problems == [], problems[:5])
     problems, count = a11y.audit_templates(os.path.join(BASE, "no-such-dir"))
     ok("目录不存在报问题", count == 0 and problems != [], problems)

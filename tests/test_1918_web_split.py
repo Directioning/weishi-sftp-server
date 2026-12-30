@@ -58,8 +58,9 @@ def main():
         ok("#58 存在 web/%s" % name, os.path.exists(os.path.join(WEB, name)))
     route_mods = sorted(f[:-3] for f in os.listdir(os.path.join(WEB, "routes")) if f.endswith(".py"))
     expected_mods = ["__init__", "api", "auth", "backupx", "dashboard", "files", "groups", "logs",
-                     "observe", "ops", "reports", "security", "settings", "upgrade", "users"]
-    ok("#58 路由按业务分 14 组（2.0.6 observe、2.0.10 upgrade、2.1.0 backupx）",
+                     "observe", "ops", "reports", "security", "setcheck", "settings", "upgrade",
+                     "users"]
+    ok("#58 路由按业务分 15 组（2.0.6 observe、2.0.10 upgrade、2.1.0 backupx、2.1.53 setcheck）",
        route_mods == expected_mods, str(route_mods))
 
     init_py = read(os.path.join(WEB, "__init__.py"))
@@ -152,7 +153,8 @@ def main():
     # 2.1.8 加 /onepager/export（一页纸）→ 130 条
     # 2.1.9 加 /upgrade/drill 与 /upgrade/drill/promote（沙盘回退演练 + 转正）→ 132 条
     # 2.1.21 加 /backup/offsite（登记异地留档）→ 133 条
-    ok("#58 路由总数与基线一致（133）", len(live) == 133 and len(expected) == 133,
+    # 2.1.53 加 /settings-check 与 /settings-check.json（设置项自检面板）→ 135 条
+    ok("#58 路由总数与基线一致（135）", len(live) == 135 and len(expected) == 135,
        "live=%d expected=%d" % (len(live), len(expected)))
     ok("#58 endpoint 集合完全一致", set(live) == set(expected),
        "缺 %s 多 %s" % (sorted(set(expected) - set(live)), sorted(set(live) - set(expected))))
