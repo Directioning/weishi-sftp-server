@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -55,21 +56,105 @@ def count_output(text: str, code: int) -> tuple[int, int, str]:
     return (1, 0, "整体通过") if code == 0 else (0, 1, "无输出")
 
 
+def live_ports() -> list[int]:
+    """看一眼本机有哪些「真实实例端口」在监听（2.1.47 硬隔离用）。"""
+    import socket
+    hits = []
+    for port in (8080, 2222, 2121):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.4):
+                hits.append(port)
+        except OSError:
+            continue
+    return hits
+
+
+ISOLATE_DIR = ROOT / "tools" / "ci_isolate"
+
+# 本机的 py38/py312 目录里都有 `python3xx._pth`（嵌入式布局），这时 PYTHONPATH 会被
+# 忽略，sitecustomize 不会被自动加载。所以隔离钩子改成用 `-c` 引导脚本显式导入，
+# 再 runpy 跑测试文件——脚本里的 `__file__` / `__name__ == "__main__"` 行为不变。
+ISOLATE_BOOT = (
+    "import os, runpy, sys\n"
+    "iso = os.environ.get('CI_ISOLATE_DIR')\n"
+    "if iso:\n"
+    "    sys.path.insert(0, iso)\n"
+    "    try:\n"
+    "        import sitecustomize  # noqa: F401  # 装上连接隔离\n"
+    "    except Exception as exc:\n"
+    "        print('[隔离失败] 钩子没装上：%r' % (exc,))\n"
+    "script = sys.argv[1]\n"
+    "sys.argv = [script]\n"
+    "runpy.run_path(script, run_name='__main__')\n"
+)
+
+
+def isolate_env(hits: list[int]) -> dict[str, str]:
+    """给子进程加上「禁止连接本机真实实例端口」的钩子环境。"""
+    env = dict(os.environ)
+    env["CI_ISOLATE_LIVE_PORTS"] = ",".join(str(p) for p in hits)
+    env["CI_ISOLATE_DIR"] = str(ISOLATE_DIR)
+    old = env.get("PYTHONPATH") or ""
+    env["PYTHONPATH"] = (str(ISOLATE_DIR) + (os.pathsep + old if old else ""))
+    return env
+
+
+def live_instance_hint(hits: list[int]) -> str:
+    """起跑前说明这一轮怎么隔离——别让回归的探针打到线上实例。
+
+    2026-12-30 的教训：升级当天回归跑着，服务端 2222/8080 上挂着真实实例，
+    日志里出现「真实实例被外部连接」的痕迹，事后分不清是测试还是用户。
+    2.1.47 起默认直接挡掉，不再只是提醒。
+    """
+    if not hits:
+        return ""
+    return ("[隔离] 本机 127.0.0.1 上已有实例在监听 %s——本轮回归禁止连接这些端口"
+            "（测试自己的临时端口不受影响）。要放行某个端口：设 CI_ISOLATE_ALLOW_PORTS。"
+            % "/".join(str(p) for p in hits))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--quiet", action="store_true")
+    parser.add_argument("--require-clean", action="store_true",
+                        help="（保留兼容）本机有真实实例即拒绝起跑；2.1.48 起这是默认行为")
+    parser.add_argument("--isolate", action="store_true",
+                        help="本机有真实实例时，隔离掉对这些端口的连接后照跑（推荐）")
+    parser.add_argument("--no-isolate", action="store_true",
+                        help="本机有真实实例时也照跑、且不隔离（确认要连线上才用）")
     args = parser.parse_args()
 
     scripts = sorted(TESTS.glob("test_*.py"))
     if not scripts:
         print("没有找到测试脚本")
         return 1
+    hits = live_ports()
+    # 2.1.48（Muse 2026-12-30 派活 1）：有真实实例在监听时，默认直接拒绝起跑并写明原因，
+    # 不再「悄悄隔离照跑」——悄悄跑过一次，事后就分不清谁连了线上实例、谁把端口写坏了。
+    if hits and not (args.isolate or args.no_isolate):
+        print("[拒绝起跑] 本机 127.0.0.1 上已有实例在监听 %s。" % "/".join(str(p) for p in hits))
+        print("          这轮回归会打到真实实例上，或者把它的设置改坏，所以默认不跑。")
+        print("          三选一：")
+        print("            1) 停掉真实实例再跑：Stop-Service WeishiFTP")
+        print("            2) 照跑但禁止连这些端口：加 --isolate")
+        print("            3) 确实要连线上实例：加 --no-isolate（会在日志里留下痕迹）")
+        return 2
+    env = dict(os.environ)
+    isolated = bool(hits) and not args.no_isolate
+
+    if isolated:
+        print(live_instance_hint(hits))
+        if not ISOLATE_DIR.exists():
+            print("[拒绝起跑] 找不到隔离钩子 %s，不敢在不隔离的情况下跑。" % ISOLATE_DIR)
+            return 2
+        env = isolate_env(hits)
     total = 0
     bad: list[str] = []
     for script in scripts:
-        proc = subprocess.run([args.python, str(script)], capture_output=True,
-                              cwd=str(ROOT))
+        cmd = [args.python, "-c", ISOLATE_BOOT, str(script)] if isolated \
+            else [args.python, str(script)]
+        proc = subprocess.run(cmd, capture_output=True, cwd=str(ROOT), env=env)
         raw = (proc.stdout or b"") + (proc.stderr or b"")
         text = raw.decode("utf-8", "replace")
         if "�" in text:
