@@ -1,5 +1,38 @@
 # 更新日志
 
+## 2.1.51（2026-12-30）
+
+**升级后端口被改写，这次真能看见「和升级前不一样」；设置里改端口也留痕**
+
+2.1.48 记了「本次生效端口」并和上次比，但那份记账有两个洞，正好落在最需要它的场景上：
+
+### 一、跨重启的「上一次」以前是丢的（`app/heartbeat.py`）
+
+`begin_start()` 每次启动都重建 `boot.json` 字典，把 `ports_effective` 一起丢掉。于是
+「上次启动用的是 2222，这次变成 62871」只能在同一进程内比到，换一次重启就什么都不剩——
+升级后首启恰恰是重启。现在启动时把上次的端口与版本带过来（`ports_effective` /
+`ports_prev_at` / `prev_app_version`），重启后照样能比。
+
+### 二、升级后首启的差异单独说明
+
+`record_ports(ports, version=...)` 现在能判断「这次是不是升级后的首启」（本次版本与上次记录
+的 `prev_app_version` 不同）。若同时端口也变了，审计 `port_changed` 与启动日志都写成
+「升级后首启（2.1.50 → 2.1.51）监听端口与上次不同：SFTP 上次 … → 本次 …」；端口没变则只写
+一条 info 日志并留 `ports_after_upgrade=True`，表示「升级后核对过、一致」。`boot.json` 新增
+`ports_prev` / `ports_version` / `ports_after_upgrade` / `ports_upgrade_from`，现场一眼可查。
+
+旧格式（2.1.48 那版没有 `prev_app_version`）的 `boot.json` 不误判升级，行为与以前一致。
+
+### 三、设置保存路径补端口变更审计（原 ROADMAP 2.1.55，并入本版）
+
+62871/62872 那次根因定位不到，症结是审计只写一句「修改系统设置」，不记是哪一项从什么改成
+什么。新增纯函数 `settings_meta.listen_diff(old, new)`，对 `sftp_host` / `sftp_port` /
+`ftp_host` / `ftp_port` / `web_host` / `web_port` 六个键逐一比对；保存设置时若有变化，额外
+写一条 `settings_update` 审计（带操作人与来源 IP，detail 形如「监听地址/端口变更：SFTP 端口
+2222 → 62871」），页面同时给出黄色提示「如非本人操作，请到审计日志核对」。
+
+只做比对与留痕，**不改任何设置值**。
+
 ## 2.1.50（2026-12-30）
 
 **长稳证据与发版清单指不指同一个 exe：一条命令核到位；顺手收口 2.1.49 的 inf/NaN 尾巴**

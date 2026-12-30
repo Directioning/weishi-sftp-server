@@ -569,6 +569,39 @@ def restart_targets(old, new):
     return order
 
 
+# ---------------------------------------------------------------- 监听变更留痕（2.1.51）
+LISTEN_KEYS = (
+    ("sftp_host", "SFTP 监听地址"),
+    ("sftp_port", "SFTP 端口"),
+    ("ftp_host", "FTP 监听地址"),
+    ("ftp_port", "FTP 端口"),
+    ("web_host", "管理台监听地址"),
+    ("web_port", "管理台端口"),
+)
+
+
+def _plain(value) -> str:
+    """把设置值压成可比较的短字符串：None 当空串，去首尾空白；不做类型改写。"""
+    return "" if value is None else str(value).strip()
+
+
+def listen_diff(old, new):
+    """2.1.51：保存设置时把「监听地址 / 端口」这几项的变化单独列出来。
+
+    为什么单列：某次升级后端口被写成了 62871 / 62872，根因至今没定位到，症结是
+    审计只写「修改系统设置」，不记是哪一项、从什么改成了什么。这里只做比对，
+    不改任何值；没有变化返回空列表。
+    """
+    out = []
+    for key, label in LISTEN_KEYS:
+        if key not in new:
+            continue
+        before, after = _plain(old.get(key)), _plain(new.get(key))
+        if before != after:
+            out.append("%s %s → %s" % (label, before or "（空）", after or "（空）"))
+    return out
+
+
 # ---------------------------------------------------------------- 生效值可核验（2.1.35）
 def _display(key, value):
     """把值翻成页面上能看的短句；密钥类只说「配没配、几个字符」，URL 类只留 host + 末 4 位。"""

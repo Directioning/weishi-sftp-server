@@ -193,6 +193,10 @@ def begin_start(reason: str = "", pid: int | None = None,
     text = (reason or "服务启动").strip()
     if streak:
         text = "%s（%s，连续第 %d 次）" % (text, last_exit, streak)
+    # 2.1.51：把上次启动记下的监听端口与版本带过来。以前这里重建 boot 字典会把
+    # ports_effective 丢掉，等于每次重启都「没有上一次可比」，升级后端口悄然改变
+    # 这件事永远只能在同一进程内比到——那正是 62871/62872 当时查不出的原因。
+    prev_ports = prev.get("ports_effective")
     boot = {
         "version": STATE_VERSION,
         "started_ts": now,
@@ -205,6 +209,9 @@ def begin_start(reason: str = "", pid: int | None = None,
         "crash_streak": streak,
         "clean_exit": False,
         "run_count": int(prev.get("run_count") or 0) + 1,
+        "prev_app_version": str(prev.get("app_version") or ""),
+        "ports_effective": prev_ports if isinstance(prev_ports, dict) else {},
+        "ports_prev_at": str(prev.get("ports_at") or ""),
     }
     _write_json(path_of(BOOT_NAME), boot)
     write_heartbeat(pid=boot["pid"], version=version)
@@ -226,11 +233,12 @@ def boot_info() -> dict:
     if not boot:
         return {"started_at": "", "reason": "", "crash_streak": 0, "clean_exit": False,
                 "run_count": 0, "last_exit": "", "ports_effective": {},
-                "ports_changed": []}
+                "ports_changed": [], "ports_prev": {}, "ports_after_upgrade": False,
+                "prev_app_version": ""}
     return boot
 
 
-def record_ports(ports: dict[str, str], actor: str = "system") -> dict:
+def record_ports(ports: dict[str, str], actor: str = "system", version: str = "") -> dict:
     """2.1.48：把本次实际监听的地址端口记进 ``boot.json``，并和上一次的比。
 
     为什么：升级安装不碰端口设置，端口只可能被别的东西写坏（例如某次临时脚本把
@@ -240,10 +248,15 @@ def record_ports(ports: dict[str, str], actor: str = "system") -> dict:
     ``ports`` 形如 ``{"sftp": "127.0.0.1:2222", "ftp": ..., "web": ...}``；
     同一个键上次有值、这次也有值、但不一样，就记一条差异并写审计事件
     ``port_changed``。返回 ``{"effective": ..., "changed": [...]}``。
+
+    2.1.51 加：传入 ``version`` 时，与 ``boot.json`` 里上次启动的版本比，能判断
+    「这次是不是升级后的首启」。升级后首启若端口也变了，审计与日志都写明
+    「升级后首启（旧版 → 新版）」，避免把升级背锅或漏掉线索。
     """
     effective = {str(k): str(v) for k, v in (ports or {}).items() if v}
     boot = read_boot()
     prev = {str(k): str(v) for k, v in (boot.get("ports_effective") or {}).items() if v}
+    prev_version = str(boot.get("prev_app_version") or "") or str(boot.get("app_version") or "")
     labels = {"sftp": "SFTP", "ftp": "FTP", "web": "管理台"}
     changed: list[str] = []
     for key in ("sftp", "ftp", "web"):
@@ -251,20 +264,34 @@ def record_ports(ports: dict[str, str], actor: str = "system") -> dict:
         old = prev.get(key) or ""
         if old and new and old != new:
             changed.append("%s 上次 %s → 本次 %s" % (labels.get(key, key.upper()), old, new))
+    upgraded = bool(version and prev_version and str(version) != prev_version)
     boot["ports_effective"] = effective
+    boot["ports_prev"] = prev
     boot["ports_changed"] = changed
     boot["ports_at"] = now_text()
+    boot["ports_version"] = str(version or prev_version or "")
+    boot["ports_after_upgrade"] = upgraded
+    if upgraded:
+        boot["ports_upgrade_from"] = prev_version
     _write_json(path_of(BOOT_NAME), boot)
     if changed:
         text = "；".join(changed)
-        log.warning("本次启动监听端口与上次不同：%s", text)
+        if upgraded:
+            head = "升级后首启（%s → %s）监听端口与上次不同：" % (prev_version, version)
+        else:
+            head = "本次启动监听端口与上次不同："
+        log.warning("%s%s", head, text)
         try:
             from . import database as db
             db.audit("port_changed", username=actor,
-                     detail=("本次启动监听端口与上次不同：" + text)[:200], success=False)
+                     detail=(head + text)[:200], success=False)
         except Exception:  # noqa: BLE001 - 库没起来也只丢审计，不影响启动
             log.debug("写端口差异审计失败", exc_info=True)
-    return {"effective": effective, "changed": changed}
+    elif upgraded:
+        log.info("升级后首启（%s → %s），监听端口与上次一致：%s",
+                 prev_version, version, effective)
+    return {"effective": effective, "changed": changed, "prev": prev,
+            "upgraded": upgraded, "version": str(version or "")}
 
 
 # ------------------------------------------------------------------ 只读降级

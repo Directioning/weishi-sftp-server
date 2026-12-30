@@ -610,7 +610,7 @@ class Runtime:
             if text:
                 ports["web"] = text
         try:
-            return heartbeat.record_ports(ports)
+            return heartbeat.record_ports(ports, version=APP_VERSION)
         except Exception:  # noqa: BLE001 - 记账失败不能影响服务
             log.debug("端口记账失败", exc_info=True)
             return {"effective": ports, "changed": []}

@@ -410,6 +410,14 @@ def build(app, ctx):
             policy.reset()
             geo.get_filter().reload(force=True)
             db.audit("settings_update", username=session["admin"], detail="修改系统设置")
+            # 2.1.51：监听地址/端口单独留痕——62871/62872 那次就是栽在「审计只说改了设置」
+            listen_changes = settings_meta.listen_diff(old_values, saved)
+            if listen_changes:
+                db.audit("settings_update", username=session["admin"], ip=_client_ip(),
+                         detail=("监听地址/端口变更：" + "；".join(listen_changes))[:200],
+                         success=False)
+                flash("注意：本次保存改动了监听地址/端口 —— " + "；".join(listen_changes)
+                      + "。如非本人操作，请到「审计日志」核对这条记录。", "warning")
             # 1.9.17（审查意见 #55）：保存后先说清哪些立即生效、哪些要重启哪个服务。
             change_note = settings_meta.describe_changes(old_values, saved)
             if change_note:
