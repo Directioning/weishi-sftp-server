@@ -190,6 +190,7 @@ def _backup_evidence() -> dict[str, Any]:
             "headline": info.get("headline", ""),
             "lines": list(info.get("lines") or []),
             "missing": list(info.get("missing") or []),
+            "backups_total": int(info.get("backups_total") or 0),
             "backups_in_window": int(info.get("backups_in_window") or 0),
             "latest_success": info.get("latest_success") or {},
             "oldest": info.get("oldest") or {},
@@ -249,8 +250,11 @@ def collect(day: str | None = None) -> dict[str, Any]:
     # 2.1.33：本周备份证据不齐或不可还原，按等级进提示（缺证据照样提示，不用 0 顶替）
     # 目录里一份备份都没有时，上面那条「备份未验真或已过期」已经说清了，这里不重复占提示位；
     # 窗口里有备份但没验真/超期的，这条仍然要说（它讲的是「最近一周」而不是「有没有备份」）。
+    # 2.1.38（Muse 2.1.33 尾巴）：抑制条件原来认的是「窗口内 0 份」，于是
+    # 窗口外有旧备份（`backup_verify_stale_hours` 调大、最新那份已验真）时两条提示都不出现。
+    # 现在只认「目录里一份备份都没有」（backups_total == 0），其余一律照实提示。
     _ev_no_backup = (evidence.get("level") == "missing"
-                     and int(evidence.get("backups_in_window") or 0) == 0
+                     and int(evidence.get("backups_total") or 0) == 0
                      and bool(backup))
     if evidence.get("level") in ("bad", "missing") and not _ev_no_backup:
         warnings.append(("本周备份证据：%s" % (evidence.get("headline") or "缺证据"))[:80])

@@ -12,7 +12,7 @@ from typing import Any
 import paramiko
 
 from .. import database as db
-from .. import limits, storage
+from .. import limits, netcheck, sessionreclaim, storage
 from ..config import HOST_KEY_PATH
 from ..security import AdmissionGuard
 from .session import _Session
@@ -115,11 +115,14 @@ class SFTPServerApp:
                 self._watchdog = threading.Thread(target=self._idle_watchdog, name="sftp-watchdog",
                                                   daemon=True)
                 self._watchdog.start()
+            # 2.1.38：把本实例的会话探针交给回收器（服务停了就摘掉）
+            sessionreclaim.register_probe("SFTP", self.probe_session)
             log.info("SFTP 已启动 %s:%s", self.bind_host, self.bind_port)
             db.audit("server_start", path="/", detail=f"服务启动，监听 {self.bind_host}:{self.bind_port}")
             return True, "启动成功"
 
     def stop(self) -> tuple[bool, str]:
+        sessionreclaim.unregister_probe("SFTP", self.probe_session)
         with self._lock:
             server, self._server = self._server, None
             if server:
@@ -228,6 +231,26 @@ class SFTPServerApp:
                 "idle_text": idle_text(now - s.last),
                 "bytes_in": s.bytes_in, "bytes_out": s.bytes_out,
             } for s in self.sessions.values()]
+
+    def probe_session(self, sid: str):
+        """2.1.38：这条会话还在不在（True=还在 / False=已经不在 / None=判断不了）。
+
+        回收器只对连续两轮返回 False 的会话动手，所以这里宁可返回 None 也不猜。
+        """
+        sess = self.sessions.get(sid)
+        if sess is None:
+            # 登记表里有、服务自己的会话表里没有：这就是幽灵条目
+            return False
+        transport = getattr(sess, "transport", None)
+        if transport is None:
+            return None
+        try:
+            if not transport.is_active():
+                return False
+            return not netcheck.peer_gone(getattr(transport, "sock", None))
+        except Exception:  # noqa: BLE001 - 判断不了就别下结论
+            log.debug("SFTP 会话探针异常 sid=%s", sid, exc_info=True)
+            return None
 
     def _idle_watchdog(self) -> None:
         while True:

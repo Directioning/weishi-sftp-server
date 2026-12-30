@@ -15,7 +15,7 @@ from typing import Any
 
 from . import database as db
 from .config import APP_NAME, APP_VERSION, DATA_DIR, LOG_PATH
-from . import autobackup, diskguard, heartbeat, limits, storage
+from . import autobackup, diskguard, heartbeat, limits, sessionreclaim, storage
 from .maintenance import MaintenanceLoop
 from .monitor import start_samples
 from .security import LoginGuard, hash_password
@@ -118,6 +118,9 @@ class Runtime:
         self.boot = heartbeat.begin_start(reason=reason)
         self._hb_stop = threading.Event()
         self._hb_thread: threading.Thread | None = None
+        # 2.1.38：会话回收兜底——登记表里有、连接其实已经不在的会话，每 30 秒对账一次
+        self._rc_stop = threading.Event()
+        self._rc_thread: threading.Thread | None = None
         # 1.9.0：恢复包必须在初始化数据库之前落盘，否则会被已存在的库覆盖
         from .backup import apply_pending_restore
         restored = apply_pending_restore()
@@ -202,6 +205,43 @@ class Runtime:
         self.maintenance = MaintenanceLoop(self._maintenance_tasks(), interval=3600.0)
         self.maintenance.start()
         self._start_heartbeat()
+        self._start_reclaim()
+
+    # ---------------------------------------------------- 会话回收（2.1.38）
+    def _start_reclaim(self, interval: float = 30.0) -> None:
+        """独立的回收线程：定期探一遍登记表，把幽灵会话放回去。
+
+        不复用心跳线程：心跳的职责是「只写心跳文件」，它得在被卡死时诚实暴露真相，
+        探套接字可能阻塞，不能拖累它。
+        """
+        if self._rc_thread and self._rc_thread.is_alive():
+            return
+        self._rc_stop.clear()
+
+        def _loop() -> None:
+            while not self._rc_stop.is_set():
+                try:
+                    info = sessionreclaim.reconcile()
+                    if info.get("reaped"):
+                        log.warning("会话回收：本轮清掉 %d 条幽灵会话（检查 %d 条）",
+                                    len(info["reaped"]), int(info.get("checked") or 0))
+                except Exception:  # noqa: BLE001 - 回收失败不能拖垮进程
+                    log.exception("会话回收执行失败")
+                self._rc_stop.wait(interval)
+            log.info("会话回收线程已停止")
+
+        self._rc_thread = threading.Thread(target=_loop, name="session-reclaim", daemon=True)
+        self._rc_thread.start()
+        log.info("会话回收已启动（每 %d 秒对账一次）", int(interval))
+
+    def _stop_reclaim(self, timeout: float = 3.0) -> None:
+        thread = self._rc_thread
+        self._rc_thread = None
+        if thread is None:
+            return
+        self._rc_stop.set()
+        if thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
 
     # ---------------------------------------------------- 心跳（2.1.1）
     def kick_user_everywhere(self, username: str) -> int:
@@ -621,6 +661,10 @@ class Runtime:
             self._stop_heartbeat()
         except Exception:  # noqa: BLE001
             log.exception("停止心跳线程失败")
+        try:
+            self._stop_reclaim()
+        except Exception:  # noqa: BLE001
+            log.exception("停止会话回收线程失败")
         # 1.9.6：先停维护线程，避免它在关库之后还去写数据库或备份文件
         try:
             self.maintenance.stop(timeout=5)

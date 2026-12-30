@@ -26,7 +26,8 @@ from pyftpdlib.servers import ThreadedFTPServer
 
 from . import database as db
 from . import (accounts, diskguard, exts, geo, limits, migrate, mounts, nameguard, netcheck,
-               netlog, pending, policy, protection, resume, sched, storage, transfers)
+               netlog, pending, policy, protection, resume, sched, sessionreclaim, storage,
+               transfers)
 from .config import DATA_DIR
 from .fileservice import Denied, FileService
 from .security import (
@@ -916,6 +917,8 @@ class FTPServerApp:
             self._thread.start()
             self.started_at = time.time()
             self.error = ""
+            # 2.1.38：把本实例的会话探针交给回收器（服务停了就摘掉）
+            sessionreclaim.register_probe("FTP", self.probe_session)
             db.audit("server_start", path="/",
                      detail=f"FTP 服务启动，监听 {self.host}:{self.port}，"
                             f"明文 {'允许' if self.plain_enabled else '禁止'}")
@@ -923,6 +926,7 @@ class FTPServerApp:
             return True, "FTP 启动成功"
 
     def stop(self) -> tuple[bool, str]:
+        sessionreclaim.unregister_probe("FTP", self.probe_session)
         with self._lock:
             server, self._server = self._server, None
             if server is not None:
@@ -992,6 +996,18 @@ class FTPServerApp:
             if current is not None:
                 self.sessions.pop(sid, None)
         limits.unregister(sid)
+
+    def probe_session(self, sid: str):
+        """2.1.38：这条 FTP 会话还在不在（True=还在 / False=已不在 / None=判断不了）。"""
+        with self._session_lock:
+            session = self.sessions.get(sid)
+        if session is None:
+            return False
+        handler = getattr(session, "handler", None)
+        sock = getattr(handler, "socket", None)
+        if sock is None:
+            return None
+        return not netcheck.peer_gone(sock)
 
     def count_user_sessions(self, username: str) -> int:
         with self._session_lock:

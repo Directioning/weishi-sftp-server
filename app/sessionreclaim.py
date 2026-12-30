@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+"""2.1.38：会话回收兜底——登记表里有、实际连接已经不在的会话，周期性清掉。
+
+为什么做：2.1.36 / 2.1.37 的「幽灵会话」（客户端已经走了、服务端还登记着这条会话）
+是照着现场日志一点点挖出来的，两次都发生在「登记之后、连接刚断」的窗口里。
+2.1.36 / 2.1.37 已经在握手前后和排队准入时各补了一次探测，但那都只是某个时刻的检查：
+只要还有任何一条路径漏掉一次 `remove_session`，这条幽灵会话就会一直占着账号的并发名额，
+现场表现就是「明明没人连，却提示并发上限」。
+
+做法：不改共享登记表（`limits`）的语义，只在它旁边加一个回收器：
+
+- 各协议在自己的服务对象上注册探针 `probe(sid) -> True / False / None`：
+  True = 这条连接确实还在；False = 这条连接已经不在了（包括服务自己的会话表里没有）；
+  None = 这一轮判断不了（探针异常 / 拿不到套接字），**不猜，不动**；
+- 回收器每 30 秒扫一遍登记表，只看创建超过 60 秒的会话；
+- 连续两轮都判 False 才回收——单次误判不动手，避免把正在握手中、
+  或会话表正在增删的瞬间误伤；
+- 回收时写审计 `session_reclaim`，带协议 / 账号 / 原因，事后能查是哪条被清掉的。
+
+为什么放独立线程而不是塞进心跳：心跳线程的约定是「只写心跳文件，别的什么都不做」，
+它负责在被卡死时诚实暴露真相；回收要探套接字，可能阻塞，不能拖累心跳。
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any, Callable
+
+from . import limits
+
+log = logging.getLogger("sessionreclaim")
+
+# 只在登记超过这么久之后才探：握手 / 认证刚登记完的会话先给足时间
+MIN_AGE_SECONDS = 60.0
+# 连续几轮都判「已走」才回收
+STRIKES_BEFORE_REAP = 2
+
+_lock = threading.Lock()
+_probes: dict[str, Callable[[str], Any]] = {}
+_strikes: dict[str, int] = {}
+_checks = 0
+_reaped = 0
+_last_run: float = 0.0
+
+
+def register_probe(protocol: str, probe: Callable[[str], Any]) -> None:
+    """注册某协议的会话探针（重复注册以后来的为准）。"""
+    if not protocol or not callable(probe):
+        return
+    with _lock:
+        _probes[str(protocol).upper()] = probe
+
+
+def unregister_probe(protocol: str, probe: Callable[[str], Any] | None = None) -> None:
+    """注销探针。传了 probe 就只在同一个探针对象时才注销（避免新实例的探针被老实例摘掉）。"""
+    key = str(protocol or "").upper()
+    with _lock:
+        current = _probes.get(key)
+        if current is None:
+            return
+        if probe is not None and current is not probe:
+            return
+        _probes.pop(key, None)
+
+
+def probes() -> list[str]:
+    with _lock:
+        return sorted(_probes)
+
+
+def stats() -> dict:
+    with _lock:
+        return {"probes": sorted(_probes), "checks": _checks, "reaped": _reaped,
+                "strikes": len(_strikes), "last_run": _last_run}
+
+
+def reset_for_tests() -> None:
+    global _checks, _reaped, _last_run
+    with _lock:
+        _probes.clear()
+        _strikes.clear()
+        _checks = 0
+        _reaped = 0
+        _last_run = 0.0
+
+
+def _audit(sid: str, protocol: str, username: str, reason: str) -> None:
+    try:
+        from . import database as db
+        db.audit("session_reclaim", username=username,
+                 detail=("回收幽灵会话 sid=%s 协议=%s：%s" % (sid, protocol, reason))[:200])
+    except Exception:  # noqa: BLE001 - 审计写不进去不能反过来影响回收
+        log.debug("回收会话写审计失败", exc_info=True)
+
+
+def reconcile(now: float | None = None, min_age: float = MIN_AGE_SECONDS,
+              strikes: int = STRIKES_BEFORE_REAP) -> dict:
+    """扫一遍登记表，按探针结果回收幽灵会话。返回本轮结果（给日志 / 心跳用）。"""
+    global _checks, _reaped, _last_run
+    now = float(now or time.time())
+    min_age = max(0.0, float(min_age))
+    required = max(1, int(strikes))
+    snap = limits.snapshot()
+    live_sids = {str(item.get("sid")) for item in snap}
+    with _lock:
+        _last_run = now
+        probe_map = dict(_probes)
+        # 已经不在登记表里的 sid，连同它的记账一起清掉，账本不越攒越大
+        for sid in [k for k in _strikes if k not in live_sids]:
+            _strikes.pop(sid, None)
+    reaped: list[dict] = []
+    checked = 0
+    skipped = 0
+    unknown = 0
+    for item in snap:
+        sid = str(item.get("sid") or "")
+        if not sid:
+            continue
+        proto = str(item.get("protocol") or "").upper()
+        try:
+            created = float(item.get("created") or now)
+        except (TypeError, ValueError):
+            created = now
+        if now - created < min_age:
+            skipped += 1
+            continue
+        probe = probe_map.get(proto)
+        if probe is None:
+            unknown += 1
+            continue
+        checked += 1
+        try:
+            alive = probe(sid)
+        except Exception:  # noqa: BLE001 - 探针自己炸了只能算「判断不了」
+            log.debug("会话探针异常，本轮跳过 sid=%s", sid, exc_info=True)
+            alive = None
+        with _lock:
+            _checks += 1
+            if alive is False:
+                n = int(_strikes.get(sid, 0)) + 1
+                _strikes[sid] = n
+                if n < required:
+                    continue
+                _strikes.pop(sid, None)
+            else:
+                _strikes.pop(sid, None)
+                continue
+            _reaped += 1
+        limits.unregister(sid)
+        username = str(item.get("username") or "")
+        reaped.append({"sid": sid, "protocol": proto, "username": username,
+                       "age": round(now - created, 1)})
+        log.warning("回收幽灵会话 sid=%s 协议=%s 账号=%s（连续 %d 轮探针判已走）",
+                    sid, proto, username, required)
+        _audit(sid, proto, username,
+               "连续 %d 轮探针判定客户端已不在，释放并发名额" % required)
+    return {"checked": checked, "skipped": skipped, "unknown": unknown,
+            "reaped": reaped, "total": len(snap)}
