@@ -32,6 +32,7 @@ from . import backupwatch
 from . import database as db
 from . import heartbeat
 from . import integrity
+from . import portlink
 from .config import DATA_DIR
 
 log = logging.getLogger("selfcheck")
@@ -195,19 +196,74 @@ def _stability_note() -> dict[str, Any]:
                                       "watchdog": info.get("watchdog")}}
 
 
-def _headline(counts: dict[str, int], note: dict[str, Any]) -> tuple[str, str]:
+def _headline(counts: dict[str, int], note: dict[str, Any],
+              ports: dict[str, Any] | None = None) -> tuple[str, str]:
     bad, warn = int(counts.get(BAD) or 0), int(counts.get(WARN) or 0)
     if bad:
-        names = []
-        return BAD, "需要处理：%d 项异常，先别走开" % bad
+        return BAD, "需要处理：%d 项异常，先别走开%s" % (bad, _ports_tail(ports))
     if warn:
-        return WARN, "需要看一眼：%d 项注意，其余正常" % warn
+        return WARN, "需要看一眼：%d 项注意，其余正常%s" % (warn, _ports_tail(ports))
     tail = ""
     if note.get("crashed"):
         tail = "；上次崩溃已自愈"
     elif note.get("degraded"):
-        return WARN, "全部检查正常，但当前处于只读降级"
-    return OK, "全部正常" + tail
+        return WARN, "全部检查正常，但当前处于只读降级%s" % _ports_tail(ports)
+    return OK, "全部正常" + tail + _ports_tail(ports)
+
+
+# ------------------------------------------------------------ 2.1.62 端口附注
+def ports_note(boot: dict | None = None) -> dict[str, Any]:
+    """2.1.62：把 2.1.57 的「端口核对完整度」压成总评里的一句附注。
+
+    为什么单拎出来：五类检查只看备份、完整性、审计链、磁盘、授权，**没有一项
+    管端口**。而总评的「全部正常」很容易被读成「这台机器哪儿都核对过了」——
+    实际端口是分两段记的，某段服务没起来就压根没报到，这时「没报到」会被误读
+    成「没变化」。这里不改总评档位（2.1.57 已在总览页给过提示，不重复告警），
+    只在总评文案尾巴点一句，并且明说「这里的结论不含端口核对」。
+
+    :param boot: ``heartbeat.read_boot()`` 的结果；省略时自己读
+    """
+    try:
+        if boot is None:
+            boot = heartbeat.read_boot()
+        cov = portlink.coverage(boot)
+    except Exception:  # noqa: BLE001 - 附注算不出来不该把总评整个带崩
+        log.debug("端口核对附注算不出来", exc_info=True)
+        return {}
+    if not isinstance(cov, dict):
+        return {}
+    level = str(cov.get("level") or "")
+    labels = str(cov.get("pending_text") or "") or "全部段"
+    base = {
+        "level": level,
+        "label": str(cov.get("label") or ""),
+        "pending_text": str(cov.get("pending_text") or ""),
+        "at": str(cov.get("at") or ""),
+        "text": "",
+    }
+    if level == "warn":
+        base["text"] = ("本次启动的端口核对还没做完：%s 还没报到（那段服务可能没起来或还在启动中）。"
+                        "没报到不等于没变化，端口有没有被改过要另外看总览页的「端口留痕时间线」。"
+                        % labels)
+        return base
+    if level == "read":
+        base["text"] = ("还没读到本次启动的端口记账（boot.json 缺失或还是旧格式），"
+                        "这次端口核对完整了没有看不出来。")
+        return base
+    return base
+
+
+def _ports_tail(ports: dict[str, Any] | None) -> str:
+    """总评 headline 的端口尾巴；核对完整时不加（不制造噪音）。"""
+    if not isinstance(ports, dict):
+        return ""
+    level = str(ports.get("level") or "")
+    if level == "warn":
+        return "；但本次启动的端口核对没做完（%s 还没报到），这里的结论不含端口核对" \
+               % (str(ports.get("pending_text") or "") or "有段")
+    if level == "read":
+        return "；端口记账没读到、端口核对未知，这里的结论不含端口核对"
+    return ""
 
 
 def run(trigger: str = "manual") -> dict[str, Any]:
@@ -226,7 +282,9 @@ def run(trigger: str = "manual") -> dict[str, Any]:
     for item in items:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
     note = _stability_note()
-    level, headline = _headline(counts, note)
+    ports = ports_note()
+    level, headline_base = _headline(counts, note, None)
+    headline = headline_base + _ports_tail(ports)
     report = {
         "at": started,
         "at_text": _now_text(started),
@@ -236,6 +294,9 @@ def run(trigger: str = "manual") -> dict[str, Any]:
         "level": level,
         "level_text": LEVEL_TEXT.get(level, level),
         "headline": headline,
+        # 2.1.62：不带端口尾巴的原始句 + 当时算的端口附注，页面可拿现算值重拼
+        "headline_base": headline_base,
+        "ports": ports,
         "note": note,
         "elapsed_ms": int((time.time() - started) * 1000),
     }
@@ -260,14 +321,19 @@ def summary() -> dict[str, Any]:
     report = last()
     if not report:
         return {"available": False, "level": "unknown", "level_text": "未跑过",
-                "headline": "还没跑过自检总入口", "items": [], "counts": {},
+                "headline": "还没跑过自检总入口", "headline_base": "",
+                "ports": {}, "items": [], "counts": {},
                 "at": "", "age_text": ""}
     at = float(report.get("at") or 0)
+    headline = report.get("headline", "")
     return {
         "available": True,
         "level": report.get("level", ""),
         "level_text": report.get("level_text", ""),
-        "headline": report.get("headline", ""),
+        "headline": headline,
+        # 旧版报告没有 headline_base / ports 两个键，回退不影响读
+        "headline_base": report.get("headline_base") or headline,
+        "ports": report.get("ports") if isinstance(report.get("ports"), dict) else {},
         "items": report.get("items") or [],
         "counts": report.get("counts") or {},
         "note": report.get("note") or {},
@@ -278,10 +344,23 @@ def summary() -> dict[str, Any]:
 
 
 def overall() -> dict[str, Any]:
-    """状态页总评：优先用最近一次报告，没有就现场算一遍（不落盘）。"""
+    """状态页总评：优先用最近一次报告，没有就现场算一遍（不落盘）。
+
+    2.1.62：端口附注一律**现算**（端口记账是「本次启动」的状态，落盘报告可能是
+    上一次启动时算的，拿旧的来点会把「这次没报到」说成「报到了」）。现算值与落盘
+    结论不一致时，按现算的尾巴重拼 headline，并把 ports 换成现算值。
+    """
+    def _with_ports(info: dict[str, Any]) -> dict[str, Any]:
+        ports = ports_note()
+        info["ports"] = ports
+        base = str(info.get("headline_base") or "")
+        if base:
+            info["headline"] = base + _ports_tail(ports)
+        return info
+
     info = summary()
     if info.get("available"):
-        return info
+        return _with_ports(info)
     items = []
     for func in CHECKS:
         try:
@@ -292,7 +371,11 @@ def overall() -> dict[str, Any]:
     for item in items:
         counts[item["status"]] = counts.get(item["status"], 0) + 1
     note = _stability_note()
-    level, headline = _headline(counts, note)
+    ports = ports_note()
+    level, headline_base = _headline(counts, note, None)
     return {"available": False, "level": level, "level_text": LEVEL_TEXT.get(level, level),
-            "headline": headline, "items": items, "counts": counts, "note": note,
+            "headline": headline_base + _ports_tail(ports),
+            "headline_base": headline_base,
+            "ports": ports,
+            "items": items, "counts": counts, "note": note,
             "at": _now_text(), "age_text": "现场计算"}

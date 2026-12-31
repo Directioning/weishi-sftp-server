@@ -37,6 +37,9 @@
     {% if selfcheck_overall.note and selfcheck_overall.note.text %}
     <p class="muted">稳定性附注：{{ selfcheck_overall.note.text }}</p>
     {% endif %}
+    {% if selfcheck_overall.ports and selfcheck_overall.ports.text %}
+    <p class="muted" data-ports-note="{{ selfcheck_overall.ports.level or '' }}">端口核对附注：{{ selfcheck_overall.ports.text }}</p>
+    {% endif %}
     <table class="table">
       <thead><tr><th scope="col">检查项</th><th scope="col">结论</th><th scope="col">看到什么</th><th scope="col">要做什么</th></tr></thead>
       <tbody>
